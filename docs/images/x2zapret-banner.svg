@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" role="img" aria-labelledby="title desc">
+  <title id="title">x2zapret — X2AIR connection utility</title>
+  <desc id="desc">Монохромный фирменный баннер x2zapret для Windows</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#171719"/>
+      <stop offset="1" stop-color="#080809"/>
+    </linearGradient>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#fff" opacity=".09"/>
+    </pattern>
+    <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".18"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1198" height="328" rx="25" fill="url(#bg)" stroke="#343437"/>
+  <path d="M675 2H1174Q1198 2 1198 26V303Q1198 328 1174 328H675Z" fill="url(#grid)"/>
+  <g fill="none" stroke="url(#fade)" stroke-width="1.2">
+    <path d="M670 272L870 72H1198"/>
+    <path d="M740 328L982 86H1198"/>
+    <path d="M822 328L1070 80H1198"/>
+    <path d="M923 328L1140 111H1198"/>
+  </g>
+  <g transform="translate(954 164)" fill="none" stroke="#77777b">
+    <circle r="101" stroke-opacity=".40"/>
+    <circle r="74" stroke-opacity=".25" stroke-dasharray="4 7"/>
+    <circle r="45" stroke-opacity=".23"/>
+    <path d="M-101 0H101M0-101V101" stroke-opacity=".17"/>
+    <circle cx="0" cy="-101" r="4" fill="#e8e8eb" stroke="none"/>
+    <circle cx="101" cy="0" r="3" fill="#e8e8eb" stroke="none"/>
+    <circle cx="-74" cy="0" r="3" fill="#e8e8eb" stroke="none"/>
+  </g>
+  <g transform="translate(954 164)" fill="#f3f3f4">
+    <path d="M-81-36h22l23 25 23-25H9l-35 37L9 38h-22L-36 13l-23 25h-22l35-37z"/>
+    <path d="M22-36H72Q85-36 85-22V-7Q85 0 78 5L43 28H85V39H21V24L62-4Q65-6 65-11V-19Q65-23 61-23H22Z"/>
+  </g>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="62" y="66" font-size="15" fill="#aaaab0" letter-spacing="4" font-weight="600">X2AIR  /  CONNECTION UTILITY</text>
+    <text x="57" y="164" font-size="82" font-weight="700" fill="#f6f6f7" letter-spacing="-3">x2zapret</text>
+    <text x="63" y="208" font-size="22" fill="#bdbdc3">Подключение · Диагностика · X2 Tools</text>
+    <rect x="63" y="242" width="224" height="39" rx="10" fill="#222225" stroke="#444449"/>
+    <text x="175" y="267" text-anchor="middle" fill="#eeeef0" font-size="16" font-weight="600">WINDOWS 10 / 11 · x64</text>
+    <text x="309" y="267" font-size="15" font-weight="600" fill="#adadb3">by Zuya</text>
+  </g>
+</svg>
