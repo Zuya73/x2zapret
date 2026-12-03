@@ -1,6 +1,6 @@
 {
-  "version": "0.2.14",
-  "inputs_sha256": "890674dc218dbd4780cc2d187912d9f3f613beb5773ca3f65f6aba9f5eee2659",
-  "exe_sha256": "67154df19d8532dd5bed1dc7a9a23de1a3a98068921f3468ec9bd11004e62a52",
-  "built_from": "bbe26423a6261adc703031abf6c5b04feacf3630"
+  "version": "0.2.15",
+  "inputs_sha256": "3fc6110a5f3ee1b5f9690917d1ed4fd31002679bdc2542306feb3a721a70e683",
+  "exe_sha256": "585273dec3263d99a11406c67015a1fd1200ab0ae5f823b5c4bd14c83df973ec",
+  "built_from": "0938970ed65cbbdcf609e44cb358ae0044896119"
 }
