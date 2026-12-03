@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<ProbeTarget> targets = [];
     private AppSettings settings = new();
     private EngineController? engine;
+    private EngineFileInUseException? pendingComponents;
     private Maintenance? maintenance;
     private Forms.NotifyIcon? tray;
     private CancellationTokenSource? operationCancellation;
@@ -58,6 +59,7 @@ public partial class MainWindow : Window
 
     internal bool StartupSucceeded => ready && ErrorBanner.Visibility != Visibility.Visible;
     internal string StartupError => ErrorText.Text;
+    internal bool EngineUpdatePending => pendingComponents != null;
     internal void ShowSettingsPreview()
     {
         Navigate_Click(new Button { Tag = "Settings" }, new RoutedEventArgs());
@@ -135,26 +137,12 @@ public partial class MainWindow : Window
                 Log("Недоступные или некорректные параметры заменены. Прежние настройки сохранены в резервной копии.");
             }
             engine = new(paths, strategies, Log);
-            EngineSnapshot? componentSnapshot = null;
-            bool migrateService = engine.ServiceNeedsMigration;
-            if ((await Task.Run(() => paths.EngineUpdateRequired) || migrateService) && engine.OwnsService && engine.IsRunning)
+            await Task.Run(paths.InitializeData, lifetime.Token);
+            try { await engine.SynchronizeComponentsAsync(settings, false, lifetime.Token); }
+            catch (EngineFileInUseException error)
             {
-                componentSnapshot = await engine.CaptureAsync(lifetime.Token);
-                await engine.StopAsync(lifetime.Token);
-            }
-            try { await Task.Run(paths.Initialize); }
-            catch (Exception componentError)
-            {
-                // EngineFiles rolls back file replacements before an old service is resumed.
-                if (componentError is not AggregateException && componentSnapshot is { WasRunning: true })
-                    using (var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
-                        await engine.ResumeConfiguredServiceAsync(recovery.Token);
-                throw;
-            }
-            if (migrateService || componentSnapshot is { WasRunning: true })
-            {
-                await engine.MigrateServiceAsync(settings, componentSnapshot is { WasRunning: true }, lifetime.Token);
-                Log("Служба Windows переведена на обновлённый комплект движка.");
+                pendingComponents = error;
+                Log(error.Message);
             }
             maintenance = new(paths);
             LoadSettings();
@@ -164,7 +152,7 @@ public partial class MainWindow : Window
             if (connectionWanted) activeStrategy = (await engine.CaptureAsync(lifetime.Token)).StrategyId;
             LoadUserList();
             Log("x2zapret " + UpdateManifest.CurrentVersion.ToString(3) + ". Подготовлено профилей: " + strategies.Count);
-            if (File.Exists(paths.Recovery))
+            if (pendingComponents == null && File.Exists(paths.Recovery))
             {
                 await Execute(async token =>
                 {
@@ -188,7 +176,8 @@ public partial class MainWindow : Window
             RefreshState(); timer.Start();
             connectionWanted = engine.IsRunning;
             ConfigureConnectionMonitor();
-            StatusText.Text = "Готово. Выберите профиль или запустите автоподбор.";
+            StatusText.Text = pendingComponents == null ? "Готово. Выберите профиль или запустите автоподбор." :
+                "Файл движка занят. Повторим проверку при включении обхода.";
             if (settings.AutoUpdate) { updateTimer.Start(); _ = CheckAutomaticUpdatesAsync(); }
         }
         catch (Exception error)
@@ -199,6 +188,25 @@ public partial class MainWindow : Window
             CancelTestsButton.IsEnabled = false;
             SetHeaderStatus("ОШИБКА ЗАПУСКА", false);
         }
+    }
+
+    internal async Task EnsureEngineReadyAsync(CancellationToken token)
+    {
+        if (pendingComponents == null || engine == null) return;
+        try { await engine.SynchronizeComponentsAsync(settings, false, token); }
+        catch (EngineFileInUseException error)
+        {
+            pendingComponents = error;
+            throw;
+        }
+        pendingComponents = null;
+        if (!busy)
+        {
+            RefreshState();
+            StatusText.Text = "Готово. Выберите профиль или запустите автоподбор.";
+        }
+        if (File.Exists(paths.Recovery))
+            throw new InvalidOperationException("Файлы движка готовы. Перезапустите x2zapret, чтобы восстановить подключение после прерванной проверки.");
     }
 
     private AppSettings ReadSettings()
@@ -219,6 +227,7 @@ public partial class MainWindow : Window
         if (!StartupSucceeded || engine == null) return;
         await Execute(token => StartupPolicy.ConnectAsync(startupLaunch, settings.Startup, engine.IsRunning, async ct =>
         {
+            await EnsureEngineReadyAsync(ct);
             await engine.StartAsync(Selected, settings, ct);
             activeStrategy = Selected.Id;
             connectionWanted = true;
@@ -355,6 +364,8 @@ public partial class MainWindow : Window
         ActiveStrategyText.Text = "Текущий профиль: " + (running ? strategies.FirstOrDefault(x => x.Id == activeStrategy)?.Name ?? "служба Windows" : "—");
         if (tray != null) tray.Text = running ? "x2zapret · обход включён" : "x2zapret · остановлен";
         RenderConnectionHealth(running);
+        if (pendingComponents != null)
+            ConnectionDetail.Text = "Файл движка занят. Проверим его снова перед запуском обхода.";
         SetHeaderStatus(running ? "ОБХОД ВКЛЮЧЁН" : "ОБХОД ОТКЛЮЧЁН", running);
         HeaderStatusDot.Fill = StateDot.Fill;
     }
@@ -436,7 +447,11 @@ public partial class MainWindow : Window
         await Execute(async token =>
         {
             if (engine.IsRunning) { connectionWanted = false; await engine.StopAsync(token); Log("Обход отключён."); }
-            else { await engine.StartAsync(Selected, settings, token); activeStrategy = Selected.Id; connectionWanted = true; }
+            else
+            {
+                await EnsureEngineReadyAsync(token);
+                await engine.StartAsync(Selected, settings, token); activeStrategy = Selected.Id; connectionWanted = true;
+            }
         }, "Переключение подключения");
     }
 
@@ -446,7 +461,11 @@ public partial class MainWindow : Window
         await Execute(async token =>
         {
             if (engine.OwnsService) { connectionWanted = false; await engine.RemoveServiceAsync(token); }
-            else { await engine.InstallServiceAsync(Selected, settings, token); activeStrategy = Selected.Id; connectionWanted = true; }
+            else
+            {
+                await EnsureEngineReadyAsync(token);
+                await engine.InstallServiceAsync(Selected, settings, token); activeStrategy = Selected.Id; connectionWanted = true;
+            }
         }, "Настройка автозапуска");
     }
 
@@ -491,6 +510,7 @@ public partial class MainWindow : Window
         await Execute(async token =>
         {
             if (File.Exists(paths.Recovery)) throw new InvalidOperationException("Сначала завершите восстановление предыдущего теста: перезапустите приложение.");
+            await EnsureEngineReadyAsync(token);
             var selectedTargets = mode == TestMode.Dpi ? await maintenance.LoadDpiTargetsAsync(token) : mode == TestMode.Quick
                 ? targets.Where(x => new[] { "DiscordMain", "DiscordGateway", "DiscordCDN", "YouTubeWeb", "YouTubeImage", "GoogleMain" }.Contains(x.Id)).ToArray()
                 : targets;
@@ -554,6 +574,7 @@ public partial class MainWindow : Window
         var selected = strategies.Single(x => x.Id == id);
         await Execute(async token =>
         {
+            await EnsureEngineReadyAsync(token);
             var snapshot = await engine.CaptureAsync(token);
             var updated = settings with { StrategyId = id };
             await ConnectionChange.ApplyAsync(engine, snapshot, selected, settings, updated, () => CommitSettings(updated), token);
@@ -656,8 +677,11 @@ public partial class MainWindow : Window
             };
             var snapshot = await engine.CaptureAsync(token);
             if (snapshot.WasRunning)
+            {
+                await EnsureEngineReadyAsync(token);
                 await ConnectionChange.ApplyAsync(engine, snapshot, ConnectionChange.RunningStrategy(snapshot, strategies),
                     settings, updated, () => CommitSettings(updated), token);
+            }
             else CommitSettings(updated);
             Log("Настройки сохранены.");
         }, "Применение настроек");

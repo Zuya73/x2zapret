@@ -2,6 +2,9 @@ using System.Security.Cryptography;
 
 namespace Zapret.Core;
 
+public sealed class EngineFileInUseException(string name, IOException cause) :
+    IOException($"Файл {name} занят. Если обход не включается, закройте другие программы, использующие WinDivert, или перезагрузите Windows.", cause);
+
 public static class EngineFiles
 {
     public static string Hash(string path)
@@ -17,11 +20,26 @@ public static class EngineFiles
             string incoming = Path.Combine(source, name), current = Path.Combine(destination, name);
             if (!File.Exists(incoming) || !string.Equals(Hash(incoming), expected, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Не пройдена проверка целостности: {name}. Загрузите полный архив приложения.");
-            if (!File.Exists(current) || !Mutable(name) && !string.Equals(Hash(current), expected, StringComparison.OrdinalIgnoreCase))
+            if (!File.Exists(current) || !Mutable(name) && !string.Equals(InstalledHash(current), expected, StringComparison.OrdinalIgnoreCase))
                 changed.Add(name);
         }
         return changed;
     }
+
+    private static bool IsSharingViolation(IOException error) =>
+        OperatingSystem.IsWindows() && (error.HResult & 0xFFFF) is 32 or 33;
+
+    private static string InstalledHash(string file)
+    {
+        try
+        {
+            using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+        catch (IOException error) when (IsSharingViolation(error))
+        { throw new EngineFileInUseException(Path.GetFileName(file), error); }
+    }
+
     public static bool NeedsUpdate(string source, string destination, IReadOnlyDictionary<string, string> hashes) =>
         Changes(source, destination, hashes).Count != 0;
 
@@ -40,13 +58,20 @@ public static class EngineFiles
             {
                 File.Copy(Path.Combine(source, name), Path.Combine(stage, name));
                 string current = Path.Combine(destination, name);
-                if (File.Exists(current)) File.Copy(current, Path.Combine(stage, name + ".previous"));
+                try
+                {
+                    if (File.Exists(current)) File.Copy(current, Path.Combine(stage, name + ".previous"));
+                }
+                catch (IOException error) when (IsSharingViolation(error))
+                { throw new EngineFileInUseException(name, error); }
             }
             foreach (string name in changed)
             {
                 string current = Path.Combine(destination, name);
                 bool existed = File.Exists(current);
-                File.Move(Path.Combine(stage, name), current, true);
+                try { File.Move(Path.Combine(stage, name), current, true); }
+                catch (IOException error) when (IsSharingViolation(error))
+                { throw new EngineFileInUseException(name, error); }
                 installed.Add((name, existed));
             }
         }

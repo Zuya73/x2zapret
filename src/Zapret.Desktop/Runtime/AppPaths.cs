@@ -25,11 +25,10 @@ public sealed class AppPaths(string? dataRoot = null)
         .Order()
         .ToArray();
 
-    public void Initialize()
+    public void InitializeData()
     {
         foreach (string dir in new[] { Root, Bin, Lists, PreparedLists, Results, Path.GetDirectoryName(Log)! }) Directory.CreateDirectory(dir);
         if (File.Exists(Log) && new FileInfo(Log).Length > 2_000_000) File.Move(Log, Log + ".previous", true);
-        EngineFiles.Synchronize(BinarySource, Bin, ReadEngineHashes());
         var legacy = AtomicFile.ReadJson<Dictionary<string, string>>(Path.Combine(Catalogs, "legacy-seed-hashes.json"));
         PreservedSeedLists = SeedLists.Synchronize(ListSource, Lists, Path.Combine(Root, "seed-list-receipt.json"), legacy);
         foreach (string file in new[] { "list-general-user.txt", "list-exclude-user.txt", "ipset-exclude-user.txt", "ipset-include-user.txt" })
@@ -71,4 +70,5 @@ public sealed class AppPaths(string? dataRoot = null)
         AtomicFile.ReadJson<Dictionary<string, string>>(layout.Manifest) ??
         throw new FileNotFoundException("Нет комплекта движка. Распакуйте весь архив приложения.", layout.Manifest);
     public bool EngineUpdateRequired => EngineFiles.NeedsUpdate(BinarySource, Bin, ReadEngineHashes());
+    public void SynchronizeEngine() => EngineFiles.Synchronize(BinarySource, Bin, ReadEngineHashes());
 }

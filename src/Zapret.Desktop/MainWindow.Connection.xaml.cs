@@ -82,7 +82,8 @@ public partial class MainWindow
     }
     private async Task RecoverConnectionAsync()
     {
-        if (engine == null || busy || !connectionWanted || File.Exists(paths.Recovery) || !reconnectPolicy.BeginAttempt(DateTimeOffset.UtcNow)) return;
+        if (engine == null || busy || pendingComponents != null || !connectionWanted || File.Exists(paths.Recovery) ||
+            !reconnectPolicy.BeginAttempt(DateTimeOffset.UtcNow)) return;
         await Execute(async token =>
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(TimeSpan.FromMinutes(2));

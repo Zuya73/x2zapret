@@ -553,6 +553,26 @@ Check("Engine integrity is checked before any installed file is changed", () => 
     Throws<InvalidDataException>(() => EngineFiles.Synchronize(source, data, hashes));
     Equal("old", File.ReadAllText(Path.Combine(data, "a.bin")));
 }));
+if (OperatingSystem.IsWindows())
+    Check("Engine detects an exclusive driver lock and can update after it is released", () => Temporary(directory =>
+    {
+        string source = Directory.CreateDirectory(Path.Combine(directory, "source")).FullName;
+        string data = Directory.CreateDirectory(Path.Combine(directory, "data")).FullName;
+        const string name = "WinDivert64.sys";
+        string incoming = Path.Combine(source, name), installed = Path.Combine(data, name);
+        File.WriteAllText(incoming, "new");
+        File.WriteAllText(installed, "old");
+        var hashes = new Dictionary<string, string> { [name] = EngineFiles.Hash(incoming) };
+        using (File.Open(installed, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Throws<EngineFileInUseException>(() => EngineFiles.NeedsUpdate(source, data, hashes));
+            Throws<EngineFileInUseException>(() => EngineFiles.Synchronize(source, data, hashes));
+            Equal(0, Directory.GetDirectories(data, ".update-*").Length);
+        }
+        EngineFiles.Synchronize(source, data, hashes);
+        using (File.Open(installed, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+            Assert(!EngineFiles.NeedsUpdate(source, data, hashes));
+    }));
 Check("Engine updates preserve active fakes and roll back replacements on a locked file", () => Temporary(directory =>
 {
     string source = Path.Combine(directory, "source"), data = Path.Combine(directory, "data");

@@ -7,6 +7,15 @@ namespace Zapret.Desktop.Runtime;
 
 internal static class InterfacePreview
 {
+    internal static FileStream LockFixtureDriver(DirectoryInfo scratch)
+    {
+        string path = Path.Combine(scratch.CreateSubdirectory("bin").FullName, "WinDivert64.sys");
+        var fixture = File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        fixture.WriteByte(0);
+        fixture.Flush();
+        return fixture;
+    }
+
     internal static void VerifyUserListDrafts(MainWindow window)
     {
         int initialIndex = window.UserListPicker.SelectedIndex;

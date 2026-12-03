@@ -184,6 +184,41 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
         currentStrategy = strategy.Id;
     }
 
+    internal async Task SynchronizeComponentsAsync(AppSettings settings, bool resumeAfterInstall, CancellationToken token)
+    {
+        bool resume = resumeAfterInstall && OwnsService;
+        bool migrate = ServiceNeedsMigration;
+        bool update;
+        try
+        {
+            update = await CheckFilesAsync(() => paths.EngineUpdateRequired, token);
+            if ((update || migrate) && OwnsService && IsRunning)
+            {
+                resume = true;
+                await StopAsync(token);
+            }
+            if (update)
+                await CheckFilesAsync(() => { paths.SynchronizeEngine(); return true; }, token);
+        }
+        catch (Exception error) when (error is not AggregateException && resume && !IsRunning)
+        {
+            using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await ResumeConfiguredServiceAsync(recovery.Token);
+            throw;
+        }
+        if (migrate || resume) await MigrateServiceAsync(settings, resume && !IsRunning, token);
+    }
+
+    private static async Task<T> CheckFilesAsync<T>(Func<T> action, CancellationToken token)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return await Task.Run(action, token); }
+            catch (EngineFileInUseException) when (attempt < 2)
+            { await Task.Delay(150 * (attempt + 1), token); }
+        }
+    }
+
     internal async Task ResumeConfiguredServiceAsync(CancellationToken cancellationToken)
     {
         if (!OwnsService) throw new InvalidOperationException("Служба x2zapret недоступна.");

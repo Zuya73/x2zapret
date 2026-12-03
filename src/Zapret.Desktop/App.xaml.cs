@@ -46,16 +46,12 @@ public partial class App : Application
                     if (engine.ServiceNeedsMigration || resume && engine.OwnsService)
                     {
                         settings = SettingsMigration.ForBundle(settings, strategies, paths.AvailableFakes());
-                        bool stillRunning = engine.IsRunning;
-                        if (stillRunning) await engine.StopAsync(timeout.Token);
-                        try { await Task.Run(paths.Initialize, timeout.Token); }
-                        catch (Exception componentError) when (componentError is not AggregateException && (stillRunning || resume))
+                        await Task.Run(paths.InitializeData, timeout.Token);
+                        try { await engine.SynchronizeComponentsAsync(settings, resume, timeout.Token); }
+                        catch (EngineFileInUseException error)
                         {
-                            using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                            await engine.ResumeConfiguredServiceAsync(recovery.Token);
-                            throw;
+                            File.AppendAllText(paths.Log, error.Message + Environment.NewLine);
                         }
-                        await engine.MigrateServiceAsync(settings, stillRunning || resume, timeout.Token);
                     }
                     await new StartupTaskManager().ApplyAsync(settings.Startup, timeout.Token);
                     Shutdown(0); return;
@@ -131,6 +127,7 @@ public partial class App : Application
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
         ThemeManager.Apply(theme); ThemeManager.Follow();
         if (startupCheck) startupCheckData = Directory.CreateTempSubdirectory("x2zapret-startup-");
+        using var lockedDriver = startupCheckData == null ? null : InterfacePreview.LockFixtureDriver(startupCheckData);
         var window = new MainWindow(preview: smoke && !startupCheck, startupLaunch: startupInvocation, shutdownTimer: toolsCheck ? ToolsChecks.CreateController() : null, pcInformation: pcCheck ? PcInformationChecks.CreateSource() : null, diskBenchmark: diskCheck ? DiskBenchmarkChecks.CreateRunner() : null,
             paths: startupCheckData == null ? null : new AppPaths(startupCheckData.FullName));
         MainWindow = window;
@@ -150,7 +147,16 @@ public partial class App : Application
         window.Show();
         if (smoke)
         {
-            if (startupCheck) await window.InitializeAsync();
+            if (lockedDriver != null)
+            {
+                await window.InitializeAsync();
+                if (!window.StartupSucceeded || !window.EngineUpdatePending || !window.CheckUpdatesButton.IsEnabled)
+                    throw new InvalidOperationException("The startup check did not leave the interface available with a locked driver.");
+                lockedDriver.Dispose();
+                await window.EnsureEngineReadyAsync(CancellationToken.None);
+                if (window.EngineUpdatePending)
+                    throw new InvalidOperationException("The startup check did not finish updating the engine after the driver was unlocked.");
+            }
             if (extendedCheck)
             {
                 try { await ExtendedToolsChecks.RunAsync(window, e.Args.SkipWhile(x => x != "--extended-tools-check").Skip(1).First()); }

@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "WinVer.nsh"
@@ -10,13 +10,17 @@ Unicode true
   !define PUBLISH_DIR "..\artifacts\x2zapret"
 !endif
 Name "x2zapret"
+Caption "x2zapret ${APP_VERSION}"
 OutFile "..\artifacts\x2zapret-Setup-${APP_VERSION}-x64.exe"
 InstallDir "$PROGRAMFILES64\x2zapret"
 InstallDirRegKey HKLM "Software\Z-zapret" "InstallDir"
 RequestExecutionLevel admin
 ManifestDPIAware true
 SetCompressor /SOLID lzma
-BrandingText "x2zapret · Zuya73"
+SetFont "Segoe UI" 9
+BrandingText "X2AIR · x2zapret ${APP_VERSION}"
+InstallColors F4F4F4 141414
+InstProgressFlags smooth colored
 VIProductVersion "${APP_VERSION}.0"
 VIAddVersionKey "ProductName" "x2zapret"
 VIAddVersionKey "FileDescription" "x2zapret Windows installer"
@@ -24,17 +28,96 @@ VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "LegalCopyright" "2026 Zuya73. Third-party copyrights retained."
 !define MUI_ICON "..\src\Zapret.Desktop\Assets\app.ico"
 !define MUI_UNICON "..\src\Zapret.Desktop\Assets\app.ico"
+!define MUI_BGCOLOR "101010"
+!define MUI_TEXTCOLOR "F4F4F4"
+!define MUI_DIRECTORYPAGE_BGCOLOR "191919"
+!define MUI_DIRECTORYPAGE_TEXTCOLOR "${MUI_TEXTCOLOR}"
+!define MUI_CUSTOMFUNCTION_GUIINIT X2WizardTheme
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "branding\header.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "branding\rail.bmp"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\x2zapret.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "$(X2Launch)"
+!define MUI_WELCOMEPAGE_TITLE "$(X2WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(X2WelcomeText)"
+!define MUI_FINISHPAGE_TITLE "$(X2FinishTitle)"
+!define MUI_FINISHPAGE_TEXT "$(X2FinishText)"
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW X2LicenseTheme
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE.txt"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW X2DirectoryTheme
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(X2FolderBody)"
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW X2ProgressTheme
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW X2FinishTheme
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
+
+LangString X2WelcomeTitle ${LANG_RUSSIAN} "Установка x2zapret"
+LangString X2WelcomeTitle ${LANG_ENGLISH} "Install x2zapret"
+LangString X2WelcomeText ${LANG_RUSSIAN} "Версия ${APP_VERSION} для Windows 10 и 11.$\r$\n$\r$\nПри обновлении сохранятся ваши настройки и пользовательские списки."
+LangString X2WelcomeText ${LANG_ENGLISH} "Version ${APP_VERSION} for Windows 10 and 11.$\r$\n$\r$\nUpdates keep your settings and custom lists."
+LangString X2FolderBody ${LANG_RUSSIAN} "Оставьте предложенную папку или укажите свою."
+LangString X2FolderBody ${LANG_ENGLISH} "Keep the suggested folder or choose another."
+LangString X2FinishTitle ${LANG_RUSSIAN} "x2zapret готов к работе"
+LangString X2FinishTitle ${LANG_ENGLISH} "x2zapret is ready"
+LangString X2FinishText ${LANG_RUSSIAN} "Версия ${APP_VERSION} установлена."
+LangString X2FinishText ${LANG_ENGLISH} "Version ${APP_VERSION} is installed."
+LangString X2Launch ${LANG_RUSSIAN} "Открыть x2zapret"
+LangString X2Launch ${LANG_ENGLISH} "Open x2zapret"
+
+Function X2WizardTheme
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4) i.r0'
+  ${If} $0 != 0
+    System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 19, *i 1, i 4)'
+  ${EndIf}
+  ; Windows 11 supports explicit border and caption colors.
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 34, *i 0x002E2E2E, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x00101010, i 4)'
+  SetCtlColors $HWNDPARENT "" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.Branding.Background "B8B8B8" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.Branding.Text "B8B8B8" "${MUI_BGCOLOR}"
+FunctionEnd
+
+Function X2LicenseTheme
+  SetCtlColors $mui.LicensePage "" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.LicensePage.TopText "B8B8B8" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.LicensePage.Text "B8B8B8" "${MUI_BGCOLOR}"
+  SendMessage $mui.LicensePage.LicenseText ${EM_SETBKGNDCOLOR} 0 0x00191919
+  ; CHARFORMATW with CFM_COLOR applies to the complete read-only license text.
+  System::Alloc 92
+  Pop $0
+  System::Call '*$0(i 92, i 0x40000000, i 0, i 0, i 0, i 0x00F4F4F4)'
+  SendMessage $mui.LicensePage.LicenseText 0x0444 4 $0
+  System::Free $0
+FunctionEnd
+
+Function X2DirectoryTheme
+  SetCtlColors $mui.DirectoryPage "" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.DirectoryPage.Text "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+  ShowWindow $mui.DirectoryPage.DirectoryBox ${SW_HIDE}
+  SetCtlColors $mui.DirectoryPage.SpaceRequired "B8B8B8" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.DirectoryPage.SpaceAvailable "B8B8B8" "${MUI_BGCOLOR}"
+FunctionEnd
+
+Function X2FinishTheme
+  ; The themed checkbox paints its label with the system foreground instead of SetCtlColors.
+  System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.Run, w " ", w " ")'
+FunctionEnd
+
+Function X2ProgressTheme
+  SetCtlColors $mui.InstFilesPage "" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.InstFilesPage.Text "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+  System::Call 'uxtheme::SetWindowTheme(p $mui.InstFilesPage.ProgressBar, w "", w "")'
+  SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBARCOLOR} 0 0x00F4F4F4
+  SendMessage $mui.InstFilesPage.ProgressBar 0x2001 0 0x00272727
+FunctionEnd
 
 Var ResumeService
 
