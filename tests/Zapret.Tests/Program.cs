@@ -305,10 +305,23 @@ await AsyncCheck("Verified installers survive fragmented HTTP reads", async () =
         using var http = new System.Net.Http.HttpClient(new DownloadHandler(bytes, fragmented: true));
         var info = new AppUpdate(new Version(2, 0, 0), "desktop-v2.0.0", new Uri("https://github.com/Zuya73/Z-zapret/releases/download/v2/installer.exe"), bytes.Length,
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
-        string file = await UpdateDownloader.DownloadAsync(http, info, dir, new QuietDownloadProgress(), CancellationToken.None);
+        var progress = new RecordingDownloadProgress();
+        string file = await UpdateDownloader.DownloadAsync(http, info, dir, progress, CancellationToken.None);
         Assert(File.ReadAllBytes(file).SequenceEqual(bytes));
+        Equal(new DownloadProgress(bytes.Length, bytes.Length), progress.Values[^1]);
+        Assert(progress.Values.Zip(progress.Values.Skip(1)).All(pair => pair.First.Received < pair.Second.Received));
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+});
+Check("Download speed follows transfer samples and returns to zero on a stall", () =>
+{
+    var rate = new DownloadRate();
+    Equal(1048576d, rate.Sample(262144, TimeSpan.FromMilliseconds(250)));
+    Equal(1048576d, rate.Sample(524288, TimeSpan.FromMilliseconds(500)));
+    Assert(rate.Sample(524288, TimeSpan.FromMilliseconds(750)) is > 0 and < 1048576);
+    Equal(0d, rate.Sample(524288, TimeSpan.FromMilliseconds(1500)));
+    Equal(1024d, rate.Sample(524544, TimeSpan.FromMilliseconds(1750)));
+    Equal(25.5, new DownloadProgress(51, 200).Percentage);
 });
 await AsyncCheck("Checksum failures remove downloads instead of leaving an executable", async () =>
 {
@@ -361,6 +374,32 @@ await AsyncCheck("The original connection is restored after successful selection
     var report = await new TestCoordinator(engine, new FakeProbe()).RunAsync(catalog.Take(1).ToArray(), required, TestMode.Quick, "test", new(), new SilentProgress(), _ => { }, () => { }, CancellationToken.None);
     Assert(engine.Restored); Equal(catalog[0].Id, report.RecommendedStrategyId);
     Equal(2, engine.Starts); // Initial run and independent confirmation.
+});
+Check("Saving parameters keeps the running profile when another profile is selected", () =>
+{
+    var running = catalog[0];
+    var selected = catalog[1];
+    var snapshot = new EngineSnapshot(running.Id, true, true);
+    Equal(running, ConnectionChange.RunningStrategy(snapshot, catalog));
+    Assert(running.Id != selected.Id);
+    Throws<InvalidOperationException>(() => ConnectionChange.RunningStrategy(snapshot with { StrategyId = "missing" }, catalog));
+});
+await AsyncCheck("Changing connection settings restores the prior session when saving fails", async () =>
+{
+    var engine = new FakeEngine();
+    var previous = new AppSettings();
+    var updated = previous with { TcpPorts = "1024-2048" };
+    var snapshot = new EngineSnapshot(catalog[0].Id, true, true);
+    try
+    {
+        await ConnectionChange.ApplyAsync(engine, snapshot, catalog[0], previous, updated,
+            () => throw new IOException("Cannot save"), CancellationToken.None);
+        throw new Exception("Expected a save failure.");
+    }
+    catch (IOException error) { Equal("Cannot save", error.Message); }
+    Equal(updated, engine.AppliedSettings);
+    Equal(previous, engine.RestoredSettings);
+    Equal(snapshot, engine.RestoredSnapshot);
 });
 await AsyncCheck("A strategy is disqualified if its engine stops while probes are running", async () =>
 {
@@ -477,6 +516,23 @@ Check("Bundle migration retains available preferences and replaces only removed 
     Equal(saved.StrategyId, migrated.StrategyId); Equal("known.bin", migrated.DiscordFake); Equal("quic_new.bin", migrated.GameFake);
     Equal(saved.Startup, migrated.Startup); Equal(saved.TcpPorts, migrated.TcpPorts); Assert(migrated.AutoUpdate);
 });
+Check("Malformed saved ports and enum values are repaired without discarding other preferences", () =>
+{
+    var saved = new AppSettings
+    {
+        IpSet = (IpSetMode)99, GameFilter = (GameFilterMode)99, Startup = (StartupMode)99,
+        TcpPorts = null!, UdpPorts = "70000", Theme = "Light", AutoUpdate = true
+    };
+    var defaults = new AppSettings();
+    var repaired = SettingsMigration.ForBundle(saved, catalog, ["known.bin"]);
+    Equal(defaults.IpSet, repaired.IpSet);
+    Equal(defaults.GameFilter, repaired.GameFilter);
+    Equal(defaults.Startup, repaired.Startup);
+    Equal(defaults.TcpPorts, repaired.TcpPorts);
+    Equal(defaults.UdpPorts, repaired.UdpPorts);
+    Equal("Light", repaired.Theme);
+    Assert(repaired.AutoUpdate);
+});
 Check("Engine integrity is checked before any installed file is changed", () => Temporary(directory =>
 {
     string source = Path.Combine(directory, "source"), data = Path.Combine(directory, "data");
@@ -549,13 +605,22 @@ sealed class SilentProgress : IProgress<TestProgress> { public void Report(TestP
 sealed class FakeEngine : IEngineController
 {
     public bool Restored, FailRestore, CrashDuringTest;
+    public AppSettings? AppliedSettings, RestoredSettings;
+    public EngineSnapshot? RestoredSnapshot;
     public bool TestProcessRunning => !CrashDuringTest;
     public int Starts;
     public Task<EngineSnapshot> CaptureAsync(CancellationToken token) => Task.FromResult(new EngineSnapshot("original", true, true));
+    public Task StartAsync(Strategy strategy, AppSettings settings, CancellationToken token)
+    { token.ThrowIfCancellationRequested(); AppliedSettings = settings; return Task.CompletedTask; }
     public Task StopAsync(CancellationToken token) { token.ThrowIfCancellationRequested(); return Task.CompletedTask; }
     public Task StartTestAsync(Strategy strategy, string lists, AppSettings settings, CancellationToken token) { token.ThrowIfCancellationRequested(); Starts++; return Task.CompletedTask; }
     public Task RestoreAsync(EngineSnapshot snapshot, AppSettings settings, CancellationToken token)
-    { token.ThrowIfCancellationRequested(); if (FailRestore) throw new IOException("Restore failed"); Restored = true; return Task.CompletedTask; }
+    {
+        token.ThrowIfCancellationRequested();
+        if (FailRestore) throw new IOException("Restore failed");
+        Restored = true; RestoredSnapshot = snapshot; RestoredSettings = settings;
+        return Task.CompletedTask;
+    }
 }
 sealed class FakeProbe(Action? before = null) : IConnectivityProbe
 {
@@ -572,6 +637,11 @@ static partial class Native
 }
 
 sealed class QuietDownloadProgress : IProgress<DownloadProgress> { public void Report(DownloadProgress value) { } }
+sealed class RecordingDownloadProgress : IProgress<DownloadProgress>
+{
+    public List<DownloadProgress> Values { get; } = [];
+    public void Report(DownloadProgress value) => Values.Add(value);
+}
 sealed class DownloadHandler(byte[] bytes, bool fragmented = false) : System.Net.Http.HttpMessageHandler
 {
     protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -7,7 +8,30 @@ namespace Zapret.Core;
 
 public sealed record AppUpdate(Version Version, string Tag, Uri DownloadUrl, long Size, string Sha256);
 public sealed record DownloadProgress(long Received, long Total)
-{ public int Percent => Total <= 0 ? 0 : (int)Math.Min(100, Received * 100 / Total); }
+{
+    public double Percentage => Total <= 0 ? 0 : Math.Clamp(Received * 100d / Total, 0, 100);
+    public int Percent => (int)Percentage;
+}
+
+public sealed class DownloadRate
+{
+    private long previousBytes;
+    private TimeSpan previousTime, lastData;
+    private double rate;
+
+    public double Sample(long received, TimeSpan elapsed)
+    {
+        if (elapsed <= previousTime) return rate;
+        long bytes = Math.Max(0, received - previousBytes);
+        double instant = bytes / (elapsed - previousTime).TotalSeconds;
+        if (bytes > 0) lastData = elapsed;
+        rate = elapsed - lastData >= TimeSpan.FromSeconds(1) ? 0 :
+            rate == 0 ? instant : rate * 0.6 + instant * 0.4;
+        previousBytes = received;
+        previousTime = elapsed;
+        return rate;
+    }
+}
 
 public static class UpdateManifest
 {
@@ -82,6 +106,7 @@ public static class UpdateDownloader
             await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long received = 0; var buffer = new byte[65536];
+            var reportClock = Stopwatch.StartNew();
             await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
             {
                 while (true)
@@ -92,7 +117,11 @@ public static class UpdateDownloader
                     if (received > update.Size) throw new InvalidDataException("Размер скачанного файла отличается от ожидаемого. Установка отменена; повторите загрузку.");
                     hash.AppendData(buffer, 0, count);
                     await output.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
-                    progress.Report(new(received, update.Size));
+                    if (received == update.Size || reportClock.ElapsedMilliseconds >= 100)
+                    {
+                        progress.Report(new(received, update.Size));
+                        reportClock.Restart();
+                    }
                 }
                 await output.FlushAsync(cancellationToken);
                 output.Flush(flushToDisk: true);
@@ -101,6 +130,7 @@ public static class UpdateDownloader
                 throw new InvalidDataException("Скачанный установщик повреждён или отличается от опубликованного. Установка отменена; скачайте обновление ещё раз.");
             using (var header = File.OpenRead(partial))
                 if (header.ReadByte() != 'M' || header.ReadByte() != 'Z') throw new InvalidDataException("Вместо установщика получен другой файл. Установка отменена; попробуйте загрузить обновление позже.");
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(partial, destination);
             complete = true;
             return destination;

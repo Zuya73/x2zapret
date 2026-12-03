@@ -46,8 +46,16 @@ public partial class App : Application
                     if (engine.ServiceNeedsMigration || resume && engine.OwnsService)
                     {
                         settings = SettingsMigration.ForBundle(settings, strategies, paths.AvailableFakes());
-                        await Task.Run(paths.Initialize, timeout.Token);
-                        await engine.MigrateServiceAsync(settings, resume, timeout.Token);
+                        bool stillRunning = engine.IsRunning;
+                        if (stillRunning) await engine.StopAsync(timeout.Token);
+                        try { await Task.Run(paths.Initialize, timeout.Token); }
+                        catch (Exception componentError) when (componentError is not AggregateException && (stillRunning || resume))
+                        {
+                            using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                            await engine.ResumeConfiguredServiceAsync(recovery.Token);
+                            throw;
+                        }
+                        await engine.MigrateServiceAsync(settings, stillRunning || resume, timeout.Token);
                     }
                     await new StartupTaskManager().ApplyAsync(settings.Startup, timeout.Token);
                     Shutdown(0); return;
@@ -192,6 +200,11 @@ public partial class App : Application
             {
                 if (startupCheck && !window.StartupSucceeded)
                     throw new InvalidOperationException("Application initialization failed: " + window.StartupError);
+                if (startupCheck)
+                {
+                    InterfacePreview.VerifyUserListDrafts(window);
+                    InterfacePreview.VerifyUpdateProgress(window);
+                }
                 string option = startupCheck ? "--startup-check" : "--smoke-test";
                 string destination = e.Args.SkipWhile(x => x != option).Skip(1).FirstOrDefault() ?? "desktop-preview.png";
                 InterfacePreview.Save(window, destination);

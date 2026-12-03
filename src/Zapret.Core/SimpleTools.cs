@@ -70,32 +70,45 @@ public static class DiskCleanup
     public static long Clean(CleanupTarget target, DateTimeOffset now, CancellationToken token)
     {
         long freed = 0;
-        foreach (var file in Eligible(target, now, token).ToArray())
+        var touched = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var file in Eligible(target, now, token))
         {
             token.ThrowIfCancellationRequested();
             try
             {
+                file.Refresh();
+                if (!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    file.LastWriteTimeUtc >= now.UtcDateTime - target.MinimumAge)
+                    continue;
                 long length = file.Length;
                 if (file.IsReadOnly) file.IsReadOnly = false;
                 file.Delete(); freed += length;
+                touched.Add(file.DirectoryName!);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
-        RemoveEmptyFolders(new DirectoryInfo(target.Root), top: true);
+        if (SafeRoot(target.Root) is { } root)
+            foreach (string folder in touched)
+                RemoveEmptyParents(new DirectoryInfo(folder), root, token);
         return freed;
     }
 
     private static IEnumerable<FileInfo> Eligible(CleanupTarget target, DateTimeOffset now, CancellationToken token)
     {
-        if (!Path.IsPathFullyQualified(target.Root) || !Directory.Exists(target.Root)) yield break;
+        if (SafeRoot(target.Root) is not { } root) yield break;
         var cutoff = now.UtcDateTime - target.MinimumAge;
-        var pending = new Stack<DirectoryInfo>(); pending.Push(new DirectoryInfo(target.Root));
+        var pending = new Stack<DirectoryInfo>(); pending.Push(root);
         while (pending.Count > 0)
         {
             token.ThrowIfCancellationRequested();
             var folder = pending.Pop();
             FileSystemInfo[] entries;
-            try { entries = folder.GetFileSystemInfos(); }
+            try
+            {
+                folder.Refresh();
+                if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                entries = folder.GetFileSystemInfos();
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
             foreach (var entry in entries)
             {
@@ -106,15 +119,33 @@ public static class DiskCleanup
         }
     }
 
-    private static void RemoveEmptyFolders(DirectoryInfo folder, bool top)
+    private static DirectoryInfo? SafeRoot(string path)
     {
+        if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return null;
         try
         {
-            foreach (var child in folder.GetDirectories())
-                if (!child.Attributes.HasFlag(FileAttributes.ReparsePoint)) RemoveEmptyFolders(child, top: false);
-            if (!top && !folder.EnumerateFileSystemInfos().Any()) folder.Delete();
+            var root = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+            for (DirectoryInfo? folder = root; folder != null; folder = folder.Parent)
+                if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+            return root;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static void RemoveEmptyParents(DirectoryInfo? folder, DirectoryInfo root, CancellationToken token)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        while (folder != null && !string.Equals(folder.FullName, root.FullName, comparison))
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) return;
+                folder.Delete();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return; }
+            folder = folder.Parent;
+        }
     }
 }
 

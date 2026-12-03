@@ -67,6 +67,7 @@ public partial class MainWindow
         if (MessageBox.Show(this, $"Удалить: {list}? Файлы будут удалены без возможности восстановления.", "Освободить место",
             MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         long freed = 0;
+        bool completed = false;
         await Execute(async token =>
         {
             var now = DateTimeOffset.UtcNow;
@@ -75,9 +76,20 @@ public partial class MainWindow
                 CleanupStatusText.Text = "Очищаем: " + target.Title.ToLowerInvariant() + "…";
                 freed += await Task.Run(() => DiskCleanup.Clean(target, now, token), token);
             }
-            if (chosen.Contains(RecycleId)) { freed += RecycleBin.Query().Bytes; await Task.Run(RecycleBin.Empty, token); }
+            if (chosen.Contains(RecycleId))
+            {
+                long bytes = RecycleBin.Query().Bytes;
+                await Task.Run(RecycleBin.Empty, token);
+                freed += bytes;
+            }
             Log("Освобождение места: удалено " + CleanupSize(freed) + ".");
+            completed = true;
         }, "Освобождаем место…");
+        if (!completed)
+        {
+            CleanupStatusText.Text = "Очистка прервана. Часть файлов могла быть удалена.";
+            return;
+        }
         await EstimateCleanupAsync();
         CleanupStatusText.Text = $"Освобождено {CleanupSize(freed)}. Файлы, занятые другими программами, пропущены.";
     }

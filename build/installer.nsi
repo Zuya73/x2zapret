@@ -106,6 +106,11 @@ Function .onInit
   SetRegView 64
   Call WaitForUpdatingProcess
   !insertmacro RequireClosed
+FunctionEnd
+
+Function PrepareUpgrade
+  !insertmacro RequireClosed
+  Call CaptureServiceState
   ReadRegStr $0 HKLM "Software\Z-zapret" "InstallDir"
   StrCmp $0 "" ready
   StrCpy $2 "$0\x2zapret.exe"
@@ -113,7 +118,6 @@ Function .onInit
   StrCpy $2 "$0\Z-zapret.exe"
   IfFileExists "$2" 0 ready
   maintenance:
-  Call CaptureServiceState
   ClearErrors
   ExecWait '"$2" --stop-service-for-update' $1
   ${If} ${Errors}
@@ -132,6 +136,7 @@ FunctionEnd
 Section "x2zapret" Main
   SetRegView 64
   SetShellVarContext all
+  Call PrepareUpgrade
   SetOutPath "$INSTDIR"
   File /r "${PUBLISH_DIR}\*"
   !include "..\artifacts\upgrade-cleanup.nsh"

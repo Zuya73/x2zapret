@@ -4,6 +4,7 @@ public interface IEngineController
 {
     bool TestProcessRunning { get; }
     Task<EngineSnapshot> CaptureAsync(CancellationToken cancellationToken);
+    Task StartAsync(Strategy strategy, AppSettings settings, CancellationToken cancellationToken);
     Task StopAsync(CancellationToken cancellationToken);
     Task StartTestAsync(Strategy strategy, string listsDirectory, AppSettings settings, CancellationToken cancellationToken);
     Task RestoreAsync(EngineSnapshot snapshot, AppSettings settings, CancellationToken cancellationToken);

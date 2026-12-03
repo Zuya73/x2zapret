@@ -51,6 +51,9 @@ public partial class MainWindow : Window
     private TestSession? lastSession;
     private bool ready, busy, forceExit, exitRequested;
     private string? activeStrategy;
+    private bool restoringStrategySelection;
+    private int loadedUserList = -1;
+    private readonly Dictionary<int, string> listDrafts = new();
     private static readonly string[] UserFiles = ["list-general-user.txt", "list-exclude-user.txt", "ipset-exclude-user.txt", "ipset-include-user.txt"];
 
     internal bool StartupSucceeded => ready && ErrorBanner.Visibility != Visibility.Visible;
@@ -129,7 +132,7 @@ public partial class MainWindow : Window
                     File.Copy(paths.Settings, paths.Settings + ".before-components-update");
                 settings = migrated;
                 AtomicFile.WriteJson(paths.Settings, settings);
-                Log("После обновления часть прежних профилей или служебных пакетов недоступна. Выбраны доступные замены. Старые настройки сохранены в резервной копии.");
+                Log("Недоступные или некорректные параметры заменены. Прежние настройки сохранены в резервной копии.");
             }
             engine = new(paths, strategies, Log);
             EngineSnapshot? componentSnapshot = null;
@@ -451,14 +454,31 @@ public partial class MainWindow : Window
     {
         if (HomeStrategyPicker.SelectedItem is not Strategy selected) return;
         StrategyDescription.Text = selected.Description + " · " + selected.Source;
-        if (ready && !busy)
-        { settings = settings with { StrategyId = selected.Id }; AtomicFile.WriteJson(paths.Settings, settings); }
+        if (!ready || busy || restoringStrategySelection || settings.StrategyId == selected.Id) return;
+        try { CommitSettings(settings with { StrategyId = selected.Id }); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            restoringStrategySelection = true;
+            try { HomeStrategyPicker.SelectedItem = strategies.FirstOrDefault(x => x.Id == settings.StrategyId); }
+            finally { restoringStrategySelection = false; }
+            ShowError(UserMessages.Error(error));
+        }
+    }
+
+    private void CommitSettings(AppSettings updated)
+    {
+        AtomicFile.WriteJson(paths.Settings, updated);
+        settings = updated;
     }
 
     private void ChooseStrategy_Click(object sender, RoutedEventArgs e)
     {
         if (StrategiesGrid.SelectedItem is Strategy selected)
-        { HomeStrategyPicker.SelectedItem = selected; StatusText.Text = "Выбран профиль: " + selected.Name; }
+        {
+            HomeStrategyPicker.SelectedItem = selected;
+            if (HomeStrategyPicker.SelectedItem is Strategy current && current.Id == selected.Id)
+                StatusText.Text = "Выбран профиль: " + selected.Name;
+        }
     }
 
     private async void StartTests_Click(object sender, RoutedEventArgs e)
@@ -534,21 +554,11 @@ public partial class MainWindow : Window
         var selected = strategies.Single(x => x.Id == id);
         await Execute(async token =>
         {
-            var previous = await engine.CaptureAsync(token);
-            var old = settings;
-            await engine.StopAsync(token);
-            try
-            {
-                await engine.StartAsync(selected, settings, token);
-                settings = settings with { StrategyId = id }; AtomicFile.WriteJson(paths.Settings, settings);
-                HomeStrategyPicker.SelectedItem = selected; activeStrategy = id;
-                connectionWanted = true;
-            }
-            catch
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                await engine.StopAsync(timeout.Token); await engine.RestoreAsync(previous, old, timeout.Token); throw;
-            }
+            var snapshot = await engine.CaptureAsync(token);
+            var updated = settings with { StrategyId = id };
+            await ConnectionChange.ApplyAsync(engine, snapshot, selected, settings, updated, () => CommitSettings(updated), token);
+            HomeStrategyPicker.SelectedItem = selected; activeStrategy = id;
+            connectionWanted = true;
         }, "Применение профиля");
     }
 
@@ -645,18 +655,10 @@ public partial class MainWindow : Window
                 MinimizeToTray = TrayCheck.IsChecked == true
             };
             var snapshot = await engine.CaptureAsync(token);
-            var previous = settings;
-            await engine.StopAsync(token);
-            try
-            {
-                if (snapshot.WasRunning) await engine.StartAsync(Selected, updated, token);
-                settings = updated; AtomicFile.WriteJson(paths.Settings, settings);
-            }
-            catch
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                await engine.StopAsync(timeout.Token); await engine.RestoreAsync(snapshot, previous, timeout.Token); throw;
-            }
+            if (snapshot.WasRunning)
+                await ConnectionChange.ApplyAsync(engine, snapshot, ConnectionChange.RunningStrategy(snapshot, strategies),
+                    settings, updated, () => CommitSettings(updated), token);
+            else CommitSettings(updated);
             Log("Настройки сохранены.");
         }, "Применение настроек");
     }
@@ -665,22 +667,34 @@ public partial class MainWindow : Window
     {
         if (!ready) return;
         try { LoadUserList(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { ShowError(UserMessages.Error(error)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            UserListPicker.SelectedIndex = loadedUserList;
+            ShowError(UserMessages.Error(error));
+        }
     }
     private void LoadUserList()
     {
-        if (UserListPicker.SelectedIndex is >= 0 and < 4)
+        int index = UserListPicker.SelectedIndex;
+        if (index < 0 || index >= UserFiles.Length || index == loadedUserList) return;
+        if (loadedUserList >= 0) listDrafts[loadedUserList] = UserListBox.Text;
+        if (!listDrafts.TryGetValue(index, out var text))
         {
-            string path = Path.Combine(paths.Lists, UserFiles[UserListPicker.SelectedIndex]);
-            UserListBox.Text = File.Exists(path) ? File.ReadAllText(path) : "";
+            string path = Path.Combine(paths.Lists, UserFiles[index]);
+            text = File.Exists(path) ? File.ReadAllText(path) : "";
         }
+        UserListBox.Text = text;
+        loadedUserList = index;
     }
     private void SaveList_Click(object sender, RoutedEventArgs e)
     {
-        if (!ready || busy) return;
+        if (!ready || busy || loadedUserList < 0 || loadedUserList != UserListPicker.SelectedIndex) return;
         try
         {
-            AtomicFile.Write(Path.Combine(paths.Lists, UserFiles[UserListPicker.SelectedIndex]), Validation.UserList(UserListBox.Text, UserListPicker.SelectedIndex >= 2));
+            string validated = Validation.UserList(UserListBox.Text, loadedUserList >= 2);
+            AtomicFile.Write(Path.Combine(paths.Lists, UserFiles[loadedUserList]), validated);
+            UserListBox.Text = validated;
+            listDrafts.Remove(loadedUserList);
             StatusText.Text = "Список сохранён. Отключите и снова включите обход, чтобы применить изменения.";
         }
         catch (Exception error) { ShowError(UserMessages.Error(error)); }
@@ -722,6 +736,11 @@ public partial class MainWindow : Window
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
     {
         if (!ready || busy) return;
+        if (checkingUpdate)
+        {
+            StatusText.Text = "Проверка обновлений уже выполняется.";
+            return;
+        }
         await Execute(token => CheckUpdatesCoreAsync(token, automatic: false), "Проверка обновлений");
     }
 
@@ -740,7 +759,7 @@ public partial class MainWindow : Window
         try
         {
             var update = await updates.CheckAsync(token);
-            if (lifetime.IsCancellationRequested || automatic && !settings.AutoUpdate) return;
+            if (lifetime.IsCancellationRequested || downloadingUpdate || automatic && !settings.AutoUpdate) return;
             availableUpdate = update;
             UpdateStatusText.Text = update == null ? "У вас последняя доступная версия: " + UpdateManifest.CurrentVersion.ToString(3) + "." :
                 $"Доступна версия {update.Version.ToString(3)} · {update.Size / 1048576.0:F1} МБ. Установка начнётся после вашего подтверждения.";
@@ -766,11 +785,26 @@ public partial class MainWindow : Window
         catch (Exception error) { ShowError(UserMessages.Error(error)); }
     }
 
-    private void CancelUpdate_Click(object sender, RoutedEventArgs e) => operationCancellation?.Cancel();
+    private void CancelUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        CancelUpdateButton.IsEnabled = false;
+        UpdateStatusText.Text = "Отменяем загрузку…";
+        operationCancellation?.Cancel();
+    }
+
+    internal void RenderUpdateProgress(DownloadProgress progress, double bytesPerSecond)
+    {
+        Motion.To(UpdateDownloadBar, RangeBase.ValueProperty, progress.Percentage, 220);
+        Motion.To(OperationProgress, RangeBase.ValueProperty, progress.Percentage, 220);
+        ProgressCounter.Text = $"{progress.Percent}%";
+        UpdateDownloadAmount.Text = $"{progress.Percent}% · {progress.Received / 1048576d:0.0} из {progress.Total / 1048576d:0.0} МиБ";
+        UpdateDownloadSpeed.Text = bytesPerSecond >= 1048576 ? $"{bytesPerSecond / 1048576:0.0} МиБ/с" :
+            bytesPerSecond >= 1024 ? $"{bytesPerSecond / 1024:0.0} КиБ/с" : $"{bytesPerSecond:0} Б/с";
+    }
 
     private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
     {
-        if (!ready || busy || availableUpdate is not { } update || engine == null) return;
+        if (!ready || busy || availableUpdate is not { } update) return;
         if (MessageBox.Show(this, $"Скачать и установить x2zapret {update.Version.ToString(3)}? Приложение и подключение будут остановлены для обновления. Настройки и списки сохранятся.",
             "Обновление x2zapret", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         downloadingUpdate = true;
@@ -781,22 +815,56 @@ public partial class MainWindow : Window
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(TimeSpan.FromMinutes(10));
                 OperationProgress.IsIndeterminate = false; OperationProgress.Maximum = 100;
-                var progress = new Progress<DownloadProgress>(p =>
-                { Motion.To(OperationProgress, RangeBase.ValueProperty, p.Percent); StatusText.Text = $"Загрузка обновления: {p.Percent}%"; });
-                string installer = await updates.DownloadAsync(update, paths, progress, timeout.Token);
-                var snapshot = await engine.CaptureAsync(token);
+                Motion.To(UpdateDownloadBar, RangeBase.ValueProperty, 0, 0);
+                UpdateDownloadPanel.Visibility = Visibility.Visible;
+                UpdateStatusText.Text = "Подключаемся к GitHub…";
+                var latest = new DownloadProgress(0, update.Size);
+                RenderUpdateProgress(latest, 0);
+                var transfer = Stopwatch.StartNew();
+                var rate = new DownloadRate();
+                var ticker = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                ticker.Tick += (_, _) =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    RenderUpdateProgress(latest, rate.Sample(latest.Received, transfer.Elapsed));
+                    if (latest.Received > 0) UpdateStatusText.Text = latest.Received == latest.Total ?
+                        "Проверяем установщик…" : "Скачиваем установщик…";
+                };
+                var progress = new Progress<DownloadProgress>(p => latest = p);
+                ticker.Start();
                 try
                 {
-                    await engine.StopAsync(token);
+                    string installer = await updates.DownloadAsync(update, paths, progress, timeout.Token);
+                    token.ThrowIfCancellationRequested();
+                    ticker.Stop();
+                    RenderUpdateProgress(new(update.Size, update.Size), rate.Sample(update.Size, transfer.Elapsed));
+                    CancelUpdateButton.IsEnabled = false;
+                    UpdateStatusText.Text = "Установщик проверен. Открываем установку…";
+                    // The installer waits for this process and records the service state before stopping it.
                     var launch = new ProcessStartInfo(installer) { UseShellExecute = true };
                     launch.ArgumentList.Add("/UPDATEPID=" + Environment.ProcessId);
                     using var child = Process.Start(launch) ?? throw new InvalidOperationException("Не удалось запустить установщик.");
                     exitRequested = true; forceExit = true;
                 }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    UpdateStatusText.Text = "Загрузка отменена.";
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    UpdateStatusText.Text = "Истекло время загрузки. Попробуйте ещё раз.";
+                    throw new TimeoutException(UpdateStatusText.Text);
+                }
                 catch
                 {
-                    using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                    await engine.StopAsync(restore.Token); await engine.RestoreAsync(snapshot, settings, restore.Token); throw;
+                    UpdateStatusText.Text = "Обновление не установлено. Причина указана в сообщении об ошибке.";
+                    throw;
+                }
+                finally
+                {
+                    ticker.Stop();
+                    if (!exitRequested || token.IsCancellationRequested) UpdateDownloadPanel.Visibility = Visibility.Collapsed;
                 }
             }, "Загрузка обновления");
         }

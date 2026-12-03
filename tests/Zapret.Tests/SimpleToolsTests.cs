@@ -43,6 +43,7 @@ internal static class SimpleToolsTests
             try
             {
                 Directory.CreateDirectory(Path.Combine(root, "old"));
+                string empty = Directory.CreateDirectory(Path.Combine(root, "empty")).FullName;
                 Directory.CreateDirectory(outside);
                 string old = Path.Combine(root, "old", "a.tmp"), fresh = Path.Combine(root, "b.tmp"), kept = Path.Combine(outside, "keep.txt");
                 File.WriteAllBytes(old, new byte[300]); File.WriteAllBytes(fresh, new byte[50]); File.WriteAllText(kept, "keep");
@@ -54,7 +55,22 @@ internal static class SimpleToolsTests
                 Assert(estimate.Files == 1 && estimate.Bytes == 300);
                 Assert(DiskCleanup.Clean(target, DateTimeOffset.UtcNow, CancellationToken.None) == 300);
                 Assert(!File.Exists(old) && File.Exists(fresh) && Directory.Exists(root) && !Directory.Exists(Path.Combine(root, "old")) && File.Exists(kept));
-                if (linked) Assert(Directory.Exists(Path.Combine(root, "link")));
+                Assert(Directory.Exists(empty));
+                if (linked)
+                {
+                    string link = Path.Combine(root, "link");
+                    Directory.CreateDirectory(Path.Combine(outside, "nested"));
+                    string nested = Path.Combine(outside, "nested", "keep.txt");
+                    File.WriteAllText(nested, "keep");
+                    File.SetLastWriteTimeUtc(nested, DateTime.UtcNow.AddDays(-3));
+                    foreach (string linkedRoot in new[] { link, Path.Combine(link, "nested") })
+                    {
+                        var linkedTarget = target with { Root = linkedRoot };
+                        Assert(DiskCleanup.Measure(linkedTarget, DateTimeOffset.UtcNow, CancellationToken.None).Files == 0);
+                        Assert(DiskCleanup.Clean(linkedTarget, DateTimeOffset.UtcNow, CancellationToken.None) == 0);
+                    }
+                    Assert(File.Exists(kept) && File.Exists(nested));
+                }
                 Assert(DiskCleanup.Measure(target with { Root = "relative" }, DateTimeOffset.UtcNow, CancellationToken.None).Files == 0);
             }
             finally
