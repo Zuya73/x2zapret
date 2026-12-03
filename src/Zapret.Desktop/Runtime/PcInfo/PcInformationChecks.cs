@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows;
 using Zapret.Core;
 
@@ -58,6 +59,16 @@ internal static class PcInformationChecks
         var monitor = new PcLiveMonitor(); var first = monitor.Read(); await Task.Delay(150); var second = monitor.Read();
         Require(first.CpuPercent == null && second.CpuPercent is >= 0 and <= 100 && second.TotalMemory > 0 && second.MemoryPercent is >= 0 and <= 100,
             "Native live CPU and memory counters return valid values");
+        var consoleEncoding = Console.OutputEncoding;
+        try
+        {
+            Console.OutputEncoding = Encoding.Latin1;
+            var summary = await new WindowsPcInformation().ReadAsync("summary", CancellationToken.None);
+            Require(summary.Rows.Any(r => r.Device == "Компьютер" && r.Property == "Производитель и модель") &&
+                summary.Rows.Any(r => r.Device == "Память" && r.Property == "Доступно системе" && r.Value.EndsWith(" ГиБ", StringComparison.Ordinal)),
+                "PowerShell inventory preserves Cyrillic labels and values under a non-UTF-8 console encoding");
+        }
+        finally { Console.OutputEncoding = consoleEncoding; }
         using var native = new HardwarePcInformation();
         var counts = new List<object>();
         foreach (var category in PcCategory.All)

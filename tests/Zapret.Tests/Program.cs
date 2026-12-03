@@ -83,6 +83,7 @@ if (OperatingSystem.IsWindows())
                     RedirectStandardOutput = true, RedirectStandardError = true
                 };
                 start.ArgumentList.Add("--dry-run");
+                start.ArgumentList.Add("--wf-dup-check=0"); // An active client must not block a parameter-only check.
                 start.ArgumentList.Add("--chdir");
                 foreach (string arg in StrategyCatalog.Expand(strategy, bin, lists, new()))
                     start.ArgumentList.Add(arg);

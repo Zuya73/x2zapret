@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace Zapret.Desktop.Runtime;
 
@@ -7,12 +8,13 @@ public sealed record CommandResult(int ExitCode, string Output, string Error);
 public static class ProcessRunner
 {
     public static async Task<CommandResult> RunAsync(string executable, IEnumerable<string> arguments,
-        TimeSpan timeout, CancellationToken cancellationToken, string? input = null)
+        TimeSpan timeout, CancellationToken cancellationToken, string? input = null, Encoding? outputEncoding = null)
     {
         var start = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = outputEncoding,
             RedirectStandardInput = input != null
         };
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
