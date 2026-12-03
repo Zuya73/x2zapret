@@ -8,6 +8,8 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
 {
     private const string ServiceName = "zapret";
     private const string ServiceKey = @"SYSTEM\CurrentControlSet\Services\zapret";
+    private const string Executable = "winws2.exe";
+    private const string PreviousExecutable = "winws.exe";
     private Process? process;
     private ChildProcessJob? job;
     private string? currentStrategy;
@@ -20,10 +22,24 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
         {
             using var key = Registry.LocalMachine.OpenSubKey(ServiceKey);
             string? image = key?.GetValue("ImagePath") as string;
-            return key?.GetValue("ZZapretOwner") as string == AppPaths.Owner && image != null &&
-                image.StartsWith(StrategyCatalog.QuoteWindowsArgument(Path.Combine(paths.Bin, "winws.exe")) + " ", StringComparison.OrdinalIgnoreCase);
+            return key?.GetValue("ZZapretOwner") as string == AppPaths.Owner &&
+                (UsesExecutable(image, Executable) || UsesExecutable(image, PreviousExecutable));
         }
     }
+    public bool ServiceNeedsMigration
+    {
+        get
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(ServiceKey);
+            return key?.GetValue("ZZapretOwner") as string == AppPaths.Owner &&
+                UsesExecutable(key.GetValue("ImagePath") as string, PreviousExecutable);
+        }
+    }
+
+    private bool UsesExecutable(string? image, string name) =>
+        image?.StartsWith(StrategyCatalog.QuoteWindowsArgument(Path.Combine(paths.Bin, name)) + " ",
+            StringComparison.OrdinalIgnoreCase) == true;
+
     public bool IsRunning => process is { HasExited: false } || OwnsService && WindowsService.State(ServiceName) == 4;
 
     public Task<EngineSnapshot> CaptureAsync(CancellationToken cancellationToken)
@@ -73,7 +89,7 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
     private async Task StartProcess(Strategy strategy, string lists, AppSettings settings, CancellationToken cancellationToken)
     {
         if (process is { HasExited: false }) throw new InvalidOperationException("Обход уже включён. Чтобы сменить профиль, сначала отключите его.");
-        var info = new ProcessStartInfo(Path.Combine(paths.Bin, "winws.exe"))
+        var info = new ProcessStartInfo(Path.Combine(paths.Bin, Executable))
         {
             WorkingDirectory = paths.Bin, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true
@@ -81,21 +97,32 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
         foreach (string arg in StrategyCatalog.Expand(strategy, paths.Bin, lists, settings)) info.ArgumentList.Add(arg);
         job?.Dispose(); job = null;
         process?.Dispose();
-        process = new Process { StartInfo = info };
-        process.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log(e.Data); };
-        process.Start();
+        process = null;
+        var child = new Process { StartInfo = info };
+        child.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log(e.Data); };
+        child.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log(e.Data); };
         try
         {
-            job = new ChildProcessJob(process);
-            process.BeginOutputReadLine(); process.BeginErrorReadLine();
+            child.Start();
+            process = child;
+            job = new ChildProcessJob(child);
+            child.BeginOutputReadLine(); child.BeginErrorReadLine();
             await Task.Delay(1200, cancellationToken);
-            if (process.HasExited) throw new InvalidOperationException($"Модуль обхода неожиданно завершился. Код ошибки: {process.ExitCode}. Подробности в журнале.");
+            if (child.HasExited) throw new InvalidOperationException($"Модуль обхода неожиданно завершился. Код ошибки: {child.ExitCode}. Подробности в журнале.");
         }
         catch
         {
             job?.Dispose(); job = null;
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            try
+            {
+                if (process != null && !child.HasExited)
+                    try { child.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
+            finally
+            {
+                child.Dispose();
+                process = null;
+            }
             throw;
         }
     }
@@ -134,8 +161,7 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
         {
             if (!OwnsService) throw new InvalidOperationException("Настройки фонового подключения изменились во время проверки. Автоматическое восстановление остановлено; проверьте «Диагностику».");
             await ConfigureService(strategy, await PrepareAsync(settings, cancellationToken), settings, cancellationToken);
-            await ScAsync(["start", ServiceName], cancellationToken);
-            await WindowsService.WaitAsync(ServiceName, 4, cancellationToken);
+            await ResumeConfiguredServiceAsync(cancellationToken);
             currentStrategy = strategy.Id;
         }
         else
@@ -144,6 +170,25 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
             currentStrategy = strategy.Id;
         }
         log("Предыдущее подключение восстановлено.");
+    }
+
+    internal async Task MigrateServiceAsync(AppSettings settings, bool resume, CancellationToken cancellationToken)
+    {
+        if (!OwnsService) return;
+        CheckForeign();
+        using var key = Registry.LocalMachine.OpenSubKey(ServiceKey);
+        string? saved = key?.GetValue("ZZapretStrategy") as string;
+        var strategy = strategies.FirstOrDefault(x => x.Id == saved) ?? strategies.First(x => x.Id == settings.StrategyId);
+        await ConfigureService(strategy, await PrepareAsync(settings, cancellationToken), settings, cancellationToken);
+        if (resume) await ResumeConfiguredServiceAsync(cancellationToken);
+        currentStrategy = strategy.Id;
+    }
+
+    internal async Task ResumeConfiguredServiceAsync(CancellationToken cancellationToken)
+    {
+        if (!OwnsService) throw new InvalidOperationException("Служба x2zapret недоступна.");
+        await ScAsync(["start", ServiceName], cancellationToken);
+        await WindowsService.WaitAsync(ServiceName, 4, cancellationToken);
     }
 
     public async Task InstallServiceAsync(Strategy strategy, AppSettings settings, CancellationToken cancellationToken)
@@ -188,20 +233,21 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
         Task.Run(() => { paths.ApplyFakes(settings); return paths.PrepareLists(settings); }, cancellationToken);
 
     private string ServiceCommand(Strategy strategy, string lists, AppSettings settings) =>
-        StrategyCatalog.QuoteWindowsArgument(Path.Combine(paths.Bin, "winws.exe")) + " " +
+        StrategyCatalog.QuoteWindowsArgument(Path.Combine(paths.Bin, Executable)) + " --chdir " +
         string.Join(' ', StrategyCatalog.Expand(strategy, paths.Bin, lists, settings).Select(StrategyCatalog.QuoteWindowsArgument));
 
     private void CheckForeign()
     {
         if (ServiceInstalled && !OwnsService)
             throw new InvalidOperationException("На компьютере уже установлена служба другой версии zapret. Откройте прежнюю программу и отключите в ней фоновое подключение. Если использовали BAT-файлы, воспользуйтесь её меню service.bat. Затем повторите запуск x2zapret.");
-        foreach (var other in Process.GetProcessesByName("winws"))
+        foreach (string name in new[] { "winws", "winws2" })
+        foreach (var other in Process.GetProcessesByName(name))
         {
             using (other)
                 if (process == null || other.Id != process.Id)
                 {
                     if (OwnsService && other.Id == WindowsService.ProcessId(ServiceName)) continue;
-                    throw new InvalidOperationException("Другая программа уже запустила модуль обхода winws.exe. Закройте её или отключите в ней обход, затем повторите запуск.");
+                    throw new InvalidOperationException($"Другая программа уже запустила модуль обхода {name}.exe. Закройте её или отключите в ней обход, затем повторите запуск.");
                 }
         }
     }

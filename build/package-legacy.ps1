@@ -13,6 +13,11 @@ foreach ($name in @('test zapret.ps1', 'targets.txt', 'check_updates.enabled')) 
     Copy-Item "$root/legacy/flowseal/utils/$name" "$stage/utils/$name"
 }
 Copy-Item "$root/vendor/zapret/bin", "$root/resources/lists", "$root/vendor/zapret/licenses" $stage -Recurse
+$lua = @(Get-ChildItem "$stage/bin" -File -Filter '*.lua')
+if ($lua.Count) {
+    New-Item "$stage/lua" -ItemType Directory -Force | Out-Null
+    foreach ($file in $lua) { Move-Item -LiteralPath $file.FullName -Destination "$stage/lua" }
+}
 Copy-Item "$root/legacy/flowseal/README.md", "$root/LICENSE.txt" $stage
 Copy-Item "$root/docs/THIRD-PARTY-NOTICES.txt" $stage
 python "$root/tools/verify_package.py" --legacy $stage

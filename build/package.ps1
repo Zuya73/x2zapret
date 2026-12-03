@@ -31,11 +31,7 @@ foreach ($package in @('microsoft.netcore.app.runtime.win-x64', 'microsoft.windo
 }
 python "$root/tools/package_hardware_licenses.py" $publish
 if ($LASTEXITCODE -ne 0) { throw 'Hardware dependency licences could not be packaged.' }
-$hashes = [ordered]@{}
-Get-ChildItem "$root/vendor/zapret/bin" -File | Sort-Object Name | ForEach-Object {
-    $hashes[$_.Name] = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-}
-$hashes | ConvertTo-Json | Set-Content "$publish/engine-manifest.json" -Encoding utf8NoBOM
+Copy-Item "$root/vendor/zapret/engine-manifest.json" $publish
 python "$root/tools/verify_package.py" $publish
 if ($LASTEXITCODE -ne 0) { throw 'Runtime package validation failed.' }
 $zip = Join-Path $OutputRoot "x2zapret-$version-win-x64.zip"

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Zapret.Core;
 
@@ -9,7 +10,8 @@ DiskBenchmarkTests.Run(Check);
 ConnectivityToolsTests.Run(Check);
 ToolVerdictTests.Run(Check);
 SimpleToolsTests.Run(Check);
-var strategiesPath = Path.Combine(args.FirstOrDefault() ?? ".", "resources", "catalogs", "strategies.json");
+string repository = Path.GetFullPath(args.FirstOrDefault() ?? ".");
+var strategiesPath = Path.Combine(repository, "resources", "catalogs", "strategies.json");
 var catalog = StrategyCatalog.Load(strategiesPath);
 var required = new[] { new ProbeTarget("discord", "Discord", "Discord", "https://discord.com", true), new ProbeTarget("youtube", "YouTube", "YouTube", "https://youtube.com", true) };
 ProbeResult R(string id, ProbeStatus status = ProbeStatus.Passed, string protocol = "HTTP/1.1", double ms = 30) =>
@@ -53,10 +55,52 @@ Check("Restoring a window after a monitor change keeps every edge in its work ar
 });
 Check("Every pinned upstream profile is imported exactly once", () =>
 {
-    var sources = Directory.GetFiles(Path.Combine(args.FirstOrDefault() ?? ".", "legacy", "flowseal"), "general*.bat").Select(Path.GetFileName).Order().ToArray();
+    var sources = Directory.GetFiles(Path.Combine(repository, "legacy", "flowseal"), "general*.bat").Select(Path.GetFileName).Order().ToArray();
     Equal(sources.Length, catalog.Count);
     Assert(sources.SequenceEqual(catalog.Select(x => x.Source).Order()));
 });
+if (OperatingSystem.IsWindows())
+    Check("All imported profiles pass the Windows engine dry run from a path with spaces", () =>
+    {
+        var layout = BundleLayout.Resolve(repository);
+        var scratch = Directory.CreateTempSubdirectory("x2zapret engine check ");
+        try
+        {
+            string bin = scratch.CreateSubdirectory("bin").FullName;
+            string lists = scratch.CreateSubdirectory("lists").FullName;
+            foreach (string file in Directory.GetFiles(layout.Binaries))
+                File.Copy(file, Path.Combine(bin, Path.GetFileName(file)));
+            foreach (string file in Directory.GetFiles(layout.SeedLists, "*.txt"))
+                File.Copy(file, Path.Combine(lists, Path.GetFileName(file)));
+            File.WriteAllText(Path.Combine(lists, "list-general-user.txt"), "example.invalid\n");
+            File.WriteAllText(Path.Combine(lists, "list-exclude-user.txt"), "example.invalid\n");
+            File.WriteAllText(Path.Combine(lists, "ipset-exclude-user.txt"), "203.0.113.113/32\n");
+            foreach (var strategy in catalog)
+            {
+                var start = new ProcessStartInfo(Path.Combine(bin, "winws2.exe"))
+                {
+                    WorkingDirectory = scratch.FullName, UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                start.ArgumentList.Add("--dry-run");
+                start.ArgumentList.Add("--chdir");
+                foreach (string arg in StrategyCatalog.Expand(strategy, bin, lists, new()))
+                    start.ArgumentList.Add(arg);
+                using var process = Process.Start(start)!;
+                var output = process.StandardOutput.ReadToEndAsync();
+                var error = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(15_000))
+                {
+                    process.Kill();
+                    process.WaitForExit();
+                    throw new TimeoutException($"{strategy.Source} did not finish its dry run.");
+                }
+                if (process.ExitCode != 0)
+                    throw new InvalidOperationException($"{strategy.Source} failed its dry run: {output.Result} {error.Result}");
+            }
+        }
+        finally { scratch.Delete(recursive: true); }
+    });
 Check("Portable bundles resolve resources beside the executable", () =>
 {
     string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
+from import_flowseal_strategies import parse_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'Flowseal/zapret-discord-youtube'
@@ -27,6 +28,10 @@ def destination(source):
     if source.startswith('bin/'):
         if len(parts) != 2: raise ValueError('Nested engine layout requires review: ' + source)
         return 'vendor/zapret/' + source
+    if source.startswith('lua/'):
+        if len(parts) != 2 or not re.fullmatch(r'[\w-]+\.lua', parts[1]):
+            raise ValueError('Unexpected Lua resource: ' + source)
+        return 'vendor/zapret/bin/' + parts[1]
     if source.startswith('lists/'):
         if len(parts) != 2: raise ValueError('Nested lists require review: ' + source)
         if source.endswith('-user.txt'): return None
@@ -85,9 +90,14 @@ def snapshot(tag):
             raise ValueError('Windows path collision: ' + target)
         files.append(dict(source=source, path=target, sourceBlob=sha, blob=blob(data)))
         content[target] = data
-    required = ['vendor/zapret/bin/winws.exe', 'vendor/zapret/bin/WinDivert.dll', 'vendor/zapret/bin/WinDivert64.sys',
+    second_generation = int(tag.split('.')[0]) >= 2
+    executable = 'winws2.exe' if second_generation else 'winws.exe'
+    required = ['vendor/zapret/bin/' + executable, 'vendor/zapret/bin/WinDivert.dll', 'vendor/zapret/bin/WinDivert64.sys',
+                'vendor/zapret/bin/cygwin1.dll',
                 'legacy/flowseal/general.bat', 'legacy/flowseal/.service/version.txt', 'resources/lists/list-general.txt',
                 'vendor/zapret/licenses/Flowseal-LICENSE.txt']
+    if second_generation:
+        required += ['vendor/zapret/bin/' + name for name in ['blobs.lua', 'zapret-lib.lua', 'zapret-antidpi.lua']]
     if any(path not in content for path in required): raise ValueError('Required upstream files are missing.')
     if content['legacy/flowseal/.service/version.txt'].decode().strip() != tag:
         raise ValueError('Release tag and upstream version file differ.')
@@ -107,9 +117,14 @@ def bump_version(tag):
     if not match: raise ValueError('Invalid desktop version.')
     major, minor, patch = map(int, match.groups())
     new = f'{major}.{minor}.{patch + 1}'
-    for name in ['Directory.Build.props', 'src/Zapret.Desktop/app.manifest', 'README.md', 'docs/USER-GUIDE.md']:
+    for name in ['Directory.Build.props', 'src/Zapret.Desktop/app.manifest', 'docs/USER-GUIDE.md']:
         path = ROOT / name
         path.write_text(path.read_text(encoding='utf-8').replace(old, new), encoding='utf-8')
+    readme = ROOT / 'README.md'
+    readme.write_text(readme.read_text(encoding='utf-8')
+                      .replace(f'docs/releases/{old}.md', f'docs/releases/{new}.md')
+                      .replace(f'Ветка `main` содержит версию **{old}**', f'Ветка `main` содержит версию **{new}**'),
+                      encoding='utf-8')
     (ROOT / f'docs/releases/{new}.md').write_text(
         f'x2zapret {new}\n\n- Обновлены компоненты Flowseal до {tag}: движок, профили и стандартные списки.\n'
         '- Настройки и пользовательские списки сохраняются.\n\n'
@@ -137,6 +152,14 @@ def main():
         print('Pinned upstream snapshot and compatibility overrides verified.')
         return
     if changed:
+        def batch_text(path):
+            return content[path].decode('utf-8-sig').replace('\r\n', '\n')
+
+        profiles = parse_profiles(
+            {item['source']: batch_text(item['path']) for item in lock['files']
+             if re.fullmatch(r'general.*\.bat', item['source'])},
+            batch_text('legacy/flowseal/service.bat'),
+        )
         # Delete only paths recorded by our previous lock, never the application or user files.
         for item in previous['files']:
             path = item['path']
@@ -155,8 +178,8 @@ def main():
         obsolete = set(json.loads(obsolete_path.read_text(encoding='utf-8')))
         obsolete.update(item['source'] for item in lock['files'] if item['path'].startswith('legacy/flowseal/') and item['source'] != 'README.md')
         write_json(obsolete_path, sorted(obsolete))
-        for script in ['tools/import_flowseal_strategies.py', 'tools/generate_engine_manifest.py']:
-            subprocess.run([sys.executable, str(ROOT / script)], cwd=ROOT, check=True)
+        write_json(ROOT / 'resources/catalogs/strategies.json', profiles)
+        subprocess.run([sys.executable, str(ROOT / 'tools/generate_engine_manifest.py')], cwd=ROOT, check=True)
         vendor_readme = ROOT / 'vendor/zapret/README.md'
         vendor_readme.write_text(vendor_readme.read_text(encoding='utf-8').replace(previous['version'], tag), encoding='utf-8')
         if args.bump_version: bump_version(tag)

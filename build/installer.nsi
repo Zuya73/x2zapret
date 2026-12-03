@@ -36,6 +36,33 @@ VIAddVersionKey "LegalCopyright" "2026 Zuya73. Third-party copyrights retained."
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
 
+Var ResumeService
+
+Function CaptureServiceState
+  StrCpy $ResumeService ""
+  ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\zapret" "ZZapretOwner"
+  ${If} $0 != "Z-zapret.Desktop"
+    Return
+  ${EndIf}
+  System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i 1) p.r3'
+  ${If} $3 != 0
+    System::Call 'advapi32::OpenServiceW(p r3, w "zapret", i 4) p.r4'
+    ${If} $4 != 0
+      System::Call '*(i 0, i 0, i 0, i 0, i 0, i 0, i 0) p.r5'
+      System::Call 'advapi32::QueryServiceStatus(p r4, p r5) i.r6'
+      ${If} $6 != 0
+        System::Call '*$5(i, i.r6)'
+        ${If} $6 == 4
+          StrCpy $ResumeService " --resume-service-after-update"
+        ${EndIf}
+      ${EndIf}
+      System::Free $5
+      System::Call 'advapi32::CloseServiceHandle(p r4)'
+    ${EndIf}
+    System::Call 'advapi32::CloseServiceHandle(p r3)'
+  ${EndIf}
+FunctionEnd
+
 !macro RequireClosed
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Global\Z-zapret.Desktop") p.r0'
   ${If} $0 != 0
@@ -86,6 +113,7 @@ Function .onInit
   StrCpy $2 "$0\Z-zapret.exe"
   IfFileExists "$2" 0 ready
   maintenance:
+  Call CaptureServiceState
   ClearErrors
   ExecWait '"$2" --stop-service-for-update' $1
   ${If} ${Errors}
@@ -117,13 +145,13 @@ Section "x2zapret" Main
   RMDir "$SMPROGRAMS\Z-zapret"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   ClearErrors
-  ExecWait '"$INSTDIR\x2zapret.exe" --refresh-startup' $0
+  ExecWait '"$INSTDIR\x2zapret.exe" --refresh-startup$ResumeService' $0
   ${If} ${Errors}
     SetErrorLevel 5
     Abort
   ${EndIf}
   ${If} $0 != 0
-    MessageBox MB_OK|MB_ICONSTOP "Не удалось обновить настройки автозапуска. Откройте x2zapret и сохраните их повторно." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "Не удалось обновить фоновое подключение или настройки автозапуска. Откройте x2zapret или проверьте журнал обслуживания." /SD IDOK
     SetErrorLevel 5
     Abort
   ${EndIf}

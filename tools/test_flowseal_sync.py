@@ -12,9 +12,10 @@ class FlowsealSyncTests(unittest.TestCase):
         self.assertIsNone(sync.destination('.github/workflows/release.yml'))
         self.assertIsNone(sync.destination('src/MainWindow.cs'))
         self.assertEqual(sync.destination('bin/winws.exe'), 'vendor/zapret/bin/winws.exe')
+        self.assertEqual(sync.destination('lua/blobs.lua'), 'vendor/zapret/bin/blobs.lua')
         self.assertEqual(sync.destination('lists/list-general.txt'), 'resources/lists/list-general.txt')
         self.assertIsNone(sync.destination('lists/list-general-user.txt'))
-        for path in ['../src/a', '/absolute', 'bin/../escape', 'bin/nested/a']:
+        for path in ['../src/a', '/absolute', 'bin/../escape', 'bin/nested/a', 'lua/nested/a.lua', 'lua/program.exe']:
             with self.assertRaises(ValueError): sync.destination(path)
 
     def test_compatibility_overrides_are_idempotent_and_fail_on_unexpected_source(self):
@@ -26,9 +27,27 @@ class FlowsealSyncTests(unittest.TestCase):
     def test_legacy_seed_fingerprints_match_the_original_shipped_lists(self):
         root = Path(__file__).resolve().parents[1]
         hashes = json.loads((root / 'resources/catalogs/legacy-seed-hashes.json').read_text())
-        for name, expected in hashes.items():
-            data = (root / 'resources/lists' / name).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
-            self.assertEqual(hashlib.sha256(data.encode()).hexdigest(), expected)
+        # Freeze the 0.2.4 fingerprints even after upstream changes the bundled lists.
+        self.assertEqual(hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest(),
+                         'b138595bb7dab1b09b0d06456e080abd5a5174f3b6f4dcfa975cfa4999613cd9')
+
+    def test_winws2_import_keeps_lua_paths_and_expands_the_default_mode(self):
+        files = {'general.bat': '\n'.join([
+            '"%BIN%winws2.exe" %YoutubeWSOptions% ^',
+            '--lua-init=@"%LUA%blobs.lua" ^',
+            '%YoutubeWSProfile% ^',
+            '--name="Domain Quic"',
+        ])}
+        service = '\n'.join([
+            'if not exist "%YoutubeWSFile%" set "YoutubeWSRequestedMode=ws-default"',
+            'call :youtube_ws_mode ws-default "--action=custom" "--test"',
+            'set "YoutubeWSOptions=--lua-init=@"..\\lua\\example.lua""',
+            'set "YoutubeWSProfile=--name=Extra %YoutubeWSActions% --new"',
+        ])
+        self.assertEqual(importer.parse_profiles(files, service)[0]['arguments'], [
+            '--lua-init=@{BIN}example.lua', '--test', '--lua-init=@{BIN}blobs.lua',
+            '--name=Extra', '--action=custom', '--new', '--name=Domain Quic',
+        ])
 
     def profiles(self, names, variable='%GameFilterTCP%'):
         directory = tempfile.TemporaryDirectory()
@@ -71,7 +90,8 @@ class FlowsealSyncTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             lock = Path(directory) / 'lock.json'
             lock.write_text(json.dumps(dict(version='1.10.4', commit='a' * 40, files=[])))
-            with mock.object(sync, 'LOCK', lock), mock.object(sync, 'snapshot', return_value=(dict(version='1.10.4', commit='b' * 40), {})), \
+            with mock.object(sync, 'LOCK', lock), mock.object(sync, 'git', return_value=b''), \
+                 mock.object(sync, 'snapshot', return_value=(dict(version='1.10.4', commit='b' * 40), {})), \
                  mock('sys.argv', ['sync_flowseal.py', '--tag', '1.10.4']):
                 with self.assertRaisesRegex(ValueError, 'retagged'): sync.main()
 

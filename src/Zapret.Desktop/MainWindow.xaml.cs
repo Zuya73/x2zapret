@@ -29,7 +29,7 @@ public partial class MainWindow : Window
     internal void ApplyMotionPreferences() { pageTransitions.Finish(); Motion.Refresh(this); UpdateStatePulse(); }
     private void MotionPreferencesChanged(object? sender, PropertyChangedEventArgs e)
     { if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation)) Dispatcher.BeginInvoke(() => ApplyMotionPreferences()); }
-    private readonly AppPaths paths = new();
+    private readonly AppPaths paths;
     private readonly bool preview;
     private readonly bool startupLaunch;
     private Task? initialization;
@@ -61,8 +61,9 @@ public partial class MainWindow : Window
         if (preview) { StartupSwitch.IsChecked = true; StartupConnectSwitch.IsChecked = true; }
     }
 
-    public MainWindow(bool preview = false, bool startupLaunch = false, ShutdownTimerController? shutdownTimer = null, IPcInformationSource? pcInformation = null, IDiskBenchmarkRunner? diskBenchmark = null)
+    public MainWindow(bool preview = false, bool startupLaunch = false, ShutdownTimerController? shutdownTimer = null, IPcInformationSource? pcInformation = null, IDiskBenchmarkRunner? diskBenchmark = null, AppPaths? paths = null)
     {
+        this.paths = paths ?? new AppPaths();
         this.preview = preview;
         this.startupLaunch = startupLaunch;
         InitializeComponent();
@@ -120,8 +121,7 @@ public partial class MainWindow : Window
                 return;
             }
             settings = ReadSettings();
-            var bundleFakes = Directory.GetFiles(paths.BinarySource, "*.bin").Select(Path.GetFileName)
-                .Where(x => x != null && !x.StartsWith("ACTIVE_", StringComparison.OrdinalIgnoreCase)).Select(x => x!).Order().ToArray();
+            var bundleFakes = paths.AvailableFakes();
             var migrated = SettingsMigration.ForBundle(settings, strategies, bundleFakes);
             if (migrated != settings)
             {
@@ -133,7 +133,8 @@ public partial class MainWindow : Window
             }
             engine = new(paths, strategies, Log);
             EngineSnapshot? componentSnapshot = null;
-            if (await Task.Run(() => paths.EngineUpdateRequired) && engine.OwnsService && engine.IsRunning)
+            bool migrateService = engine.ServiceNeedsMigration;
+            if ((await Task.Run(() => paths.EngineUpdateRequired) || migrateService) && engine.OwnsService && engine.IsRunning)
             {
                 componentSnapshot = await engine.CaptureAsync(lifetime.Token);
                 await engine.StopAsync(lifetime.Token);
@@ -144,8 +145,13 @@ public partial class MainWindow : Window
                 // EngineFiles rolls back file replacements before an old service is resumed.
                 if (componentError is not AggregateException && componentSnapshot is { WasRunning: true })
                     using (var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
-                        await engine.RestoreAsync(componentSnapshot with { StrategyId = settings.StrategyId }, settings, recovery.Token);
+                        await engine.ResumeConfiguredServiceAsync(recovery.Token);
                 throw;
+            }
+            if (migrateService || componentSnapshot is { WasRunning: true })
+            {
+                await engine.MigrateServiceAsync(settings, componentSnapshot is { WasRunning: true }, lifetime.Token);
+                Log("Служба Windows переведена на обновлённый комплект движка.");
             }
             maintenance = new(paths);
             LoadSettings();
@@ -162,19 +168,17 @@ public partial class MainWindow : Window
                     var record = AtomicFile.ReadJson<RecoveryRecord>(paths.Recovery)
                         ?? throw new InvalidDataException("Не удалось прочитать сведения о прерванной проверке. Сохраните журнал программы, чтобы разобраться в ошибке.");
                     await engine.StopAsync(token);
-                    var snapshot = startupLaunch && settings.Startup == StartupMode.Tray
+                    var recovered = SettingsMigration.ForBundle(record.Settings, strategies, bundleFakes);
+                    var snapshot = startupLaunch && recovered.Startup == StartupMode.Tray
                         ? record.Snapshot with { WasRunning = false } : record.Snapshot;
-                    await engine.RestoreAsync(snapshot, record.Settings, token);
-                    settings = record.Settings; AtomicFile.WriteJson(paths.Settings, settings); LoadSettings();
+                    if (snapshot.WasRunning && !strategies.Any(x => x.Id == snapshot.StrategyId))
+                        snapshot = snapshot with { StrategyId = recovered.StrategyId };
+                    await engine.RestoreAsync(snapshot, recovered, token);
+                    settings = recovered; AtomicFile.WriteJson(paths.Settings, settings); LoadSettings();
                     activeStrategy = snapshot.StrategyId;
                     File.Delete(paths.Recovery);
                     Log("Восстановление после прерванной проверки завершено.");
                 }, "Восстановление после прерванной проверки");
-            }
-            if (componentSnapshot is { WasRunning: true })
-            {
-                await engine.StartAsync(Selected, settings, lifetime.Token);
-                Log("Компоненты движка обновлены, подключение восстановлено.");
             }
             if (paths.PreservedSeedLists.Count > 0)
                 Log("Изменённые стандартные списки сохранены: " + string.Join(", ", paths.PreservedSeedLists) + ". Версии Flowseal находятся рядом с расширением .upstream.");
@@ -583,8 +587,7 @@ public partial class MainWindow : Window
         advancedTools = settings.AdvancedTools; ApplyAdvancedTools();
         OverheatCheck.IsChecked = settings.OverheatAlert;
         SelectThemePicker(settings.Theme); ThemeManager.Apply(settings.Theme);
-        var fakes = Directory.GetFiles(paths.BinarySource, "*.bin").Select(Path.GetFileName)
-            .Where(x => x != null && !x.StartsWith("ACTIVE_", StringComparison.OrdinalIgnoreCase)).Order().ToArray();
+        var fakes = paths.AvailableFakes();
         DiscordFakePicker.ItemsSource = fakes; GameFakePicker.ItemsSource = fakes;
         DiscordFakePicker.SelectedItem = fakes.Contains(settings.DiscordFake) ? settings.DiscordFake : fakes.FirstOrDefault();
         GameFakePicker.SelectedItem = fakes.Contains(settings.GameFake) ? settings.GameFake : fakes.FirstOrDefault();

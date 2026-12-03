@@ -6,7 +6,7 @@ Original Flowseal scripts are retained in legacy/flowseal in the source tree and
 are distributed only in the separate optional legacy-tools archive.
 Flowseal/zapret-discord-youtube: https://github.com/Flowseal/zapret-discord-youtube
 Copyright (c) 2024-2026 Flowseal. MIT.
-zapret: https://github.com/bol-van/zapret
+zapret2: https://github.com/bol-van/zapret2
 Copyright (c) 2016-2026 bol-van. MIT.
 Windows bundle and binary provenance: https://github.com/bol-van/zapret-win-bundle
 

@@ -1,9 +1,9 @@
 # Файлы zapret и Flowseal
 
-В `bin/` находятся готовые файлы модуля обхода zapret, сетевого драйвера WinDivert, среды Cygwin и служебных пакетов. Они перенесены из комплекта Flowseal 1.10.4 без изменения содержимого. В `licenses/` сохранены их лицензии.
+В `bin/` находятся файлы движка zapret2, его Lua-скрипты, драйвер WinDivert, среда Cygwin и служебные пакеты. Они перенесены из тега Flowseal 2.0.0. Лицензии находятся в `licenses/`.
 
 - [Исходный комплект Flowseal](https://github.com/Flowseal/zapret-discord-youtube)
-- [Исходники zapret](https://github.com/bol-van/zapret)
+- [Исходники zapret2](https://github.com/bol-van/zapret2)
 - [Комплект zapret для Windows](https://github.com/bol-van/zapret-win-bundle)
 - [Источники и лицензии в проекте](../../docs/THIRD-PARTY-NOTICES.txt)
 

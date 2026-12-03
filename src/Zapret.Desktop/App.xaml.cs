@@ -7,6 +7,7 @@ namespace Zapret.Desktop;
 public partial class App : Application
 {
     private Mutex? singleInstance;
+    private DirectoryInfo? startupCheckData;
     protected override async void OnStartup(StartupEventArgs e)
     {
         if (e.Args.Contains("--hardware-worker-test"))
@@ -41,6 +42,13 @@ public partial class App : Application
                 if (e.Args.Contains("--refresh-startup"))
                 {
                     var settings = AtomicFile.ReadJson<AppSettings>(paths.Settings) ?? new();
+                    bool resume = e.Args.Contains("--resume-service-after-update");
+                    if (engine.ServiceNeedsMigration || resume && engine.OwnsService)
+                    {
+                        settings = SettingsMigration.ForBundle(settings, strategies, paths.AvailableFakes());
+                        await Task.Run(paths.Initialize, timeout.Token);
+                        await engine.MigrateServiceAsync(settings, resume, timeout.Token);
+                    }
                     await new StartupTaskManager().ApplyAsync(settings.Startup, timeout.Token);
                     Shutdown(0); return;
                 }
@@ -114,7 +122,9 @@ public partial class App : Application
         try { theme = AtomicFile.ReadJson<AppSettings>(new AppPaths().Settings)?.Theme; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
         ThemeManager.Apply(theme); ThemeManager.Follow();
-        var window = new MainWindow(preview: smoke && !startupCheck, startupLaunch: startupInvocation, shutdownTimer: toolsCheck ? ToolsChecks.CreateController() : null, pcInformation: pcCheck ? PcInformationChecks.CreateSource() : null, diskBenchmark: diskCheck ? DiskBenchmarkChecks.CreateRunner() : null);
+        if (startupCheck) startupCheckData = Directory.CreateTempSubdirectory("x2zapret-startup-");
+        var window = new MainWindow(preview: smoke && !startupCheck, startupLaunch: startupInvocation, shutdownTimer: toolsCheck ? ToolsChecks.CreateController() : null, pcInformation: pcCheck ? PcInformationChecks.CreateSource() : null, diskBenchmark: diskCheck ? DiskBenchmarkChecks.CreateRunner() : null,
+            paths: startupCheckData == null ? null : new AppPaths(startupCheckData.FullName));
         MainWindow = window;
         if (startupInvocation)
         {
@@ -132,6 +142,7 @@ public partial class App : Application
         window.Show();
         if (smoke)
         {
+            if (startupCheck) await window.InitializeAsync();
             if (extendedCheck)
             {
                 try { await ExtendedToolsChecks.RunAsync(window, e.Args.SkipWhile(x => x != "--extended-tools-check").Skip(1).First()); }
@@ -190,5 +201,10 @@ public partial class App : Application
         }
     }
     protected override void OnExit(ExitEventArgs e)
-    { singleInstance?.Dispose(); base.OnExit(e); }
+    {
+        singleInstance?.Dispose();
+        try { startupCheckData?.Delete(recursive: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        base.OnExit(e);
+    }
 }

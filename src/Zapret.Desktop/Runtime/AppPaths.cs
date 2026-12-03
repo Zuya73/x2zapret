@@ -2,14 +2,14 @@ using Zapret.Core;
 
 namespace Zapret.Desktop.Runtime;
 
-public sealed class AppPaths
+public sealed class AppPaths(string? dataRoot = null)
 {
     public string Bundle { get; } = AppContext.BaseDirectory;
     private readonly BundleLayout layout = BundleLayout.Resolve(AppContext.BaseDirectory);
     public string Catalogs => layout.Catalogs;
     public string BinarySource => layout.Binaries;
     public string ListSource => layout.SeedLists;
-    public string Root { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Z-zapret");
+    public string Root { get; } = dataRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Z-zapret");
     public string Bin => Path.Combine(Root, "bin");
     public string Lists => Path.Combine(Root, "lists");
     public string PreparedLists => Path.Combine(Root, "runtime-lists");
@@ -18,6 +18,12 @@ public sealed class AppPaths
     public string Results => Path.Combine(Root, "results");
     public string Log => Path.Combine(Root, "logs", "desktop.log");
     public const string Owner = "Z-zapret.Desktop";
+    public string[] AvailableFakes() => Directory.GetFiles(BinarySource, "*.bin")
+        .Select(Path.GetFileName)
+        .Where(name => name != null && !name.StartsWith("ACTIVE_", StringComparison.OrdinalIgnoreCase))
+        .Select(name => name!)
+        .Order()
+        .ToArray();
 
     public void Initialize()
     {

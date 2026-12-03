@@ -13,7 +13,7 @@ def require(value, message):
 
 def verify(directory, legacy=False):
     directory = Path(directory)
-    needed = ['bin/winws.exe', 'bin/WinDivert.dll', 'bin/WinDivert64.sys', 'bin/cygwin1.dll',
+    needed = ['bin/winws2.exe', 'bin/WinDivert.dll', 'bin/WinDivert64.sys', 'bin/cygwin1.dll',
               'lists/list-general.txt', 'lists/list-exclude.txt', 'lists/ipset-all.txt.backup',
               'README.md', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'licenses/LGPL-3.0.txt']
     if legacy:
@@ -21,6 +21,8 @@ def verify(directory, legacy=False):
                    'utils/check_updates.enabled', '.service/version.txt', '.service/hosts', '.service/ipset-service.txt']
         expected = len(list((Path(__file__).resolve().parents[1] / 'legacy/flowseal').glob('general*.bat')))
         require(len(list(directory.glob('general*.bat'))) == expected, 'Legacy bundle must contain every imported profile.')
+        lua = (Path(__file__).resolve().parents[1] / 'vendor/zapret/bin').glob('*.lua')
+        needed += ['lua/' + file.name for file in lua]
     else:
         needed += ['x2zapret.exe', 'x2zapret.dll', 'x2zapret.deps.json', 'x2zapret.runtimeconfig.json',
                    'Zapret.Core.dll', 'strategies.json', 'targets.json', 'engine-manifest.json', 'upstream-info.json', 'legacy-seed-hashes.json']

@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
   "repository": "Flowseal/zapret-discord-youtube",
-  "version": "1.10.4",
-  "commit": "176f56dc3f11ce5915c26abcdde903f93d835b64",
-  "profileCount": 22,
+  "version": "2.0.0",
+  "commit": "7c8937de28e0cf6534e565f2ee3820450018e7f0",
+  "profileCount": 24,
   "files": [
     {
       "source": ".service/hosts",
       "path": "legacy/flowseal/.service/hosts",
-      "sourceBlob": "669ae25f1dcd51a4037266b4dc2cb4e111ba997a",
-      "blob": "669ae25f1dcd51a4037266b4dc2cb4e111ba997a"
+      "sourceBlob": "097b96dfda85e57a26da43695c485993fb0d1eb6",
+      "blob": "097b96dfda85e57a26da43695c485993fb0d1eb6"
     },
     {
       "source": ".service/ipset-service.txt",
       "path": "legacy/flowseal/.service/ipset-service.txt",
-      "sourceBlob": "b15b5f76288c9f90db3741813635c511b2f90158",
-      "blob": "b15b5f76288c9f90db3741813635c511b2f90158"
+      "sourceBlob": "3bb6347ba874f9e1909c3fa468fd12a7d81100ab",
+      "blob": "3bb6347ba874f9e1909c3fa468fd12a7d81100ab"
     },
     {
       "source": ".service/version.txt",
       "path": "legacy/flowseal/.service/version.txt",
-      "sourceBlob": "5a68790efc2053a0f94f12167de598b38b284d9c",
-      "blob": "5a68790efc2053a0f94f12167de598b38b284d9c"
+      "sourceBlob": "359a5b952d49f3592571e2af081510656029298e",
+      "blob": "359a5b952d49f3592571e2af081510656029298e"
     },
     {
       "source": "LICENSE.txt",
@@ -32,8 +32,8 @@
     {
       "source": "README.md",
       "path": "legacy/flowseal/README.md",
-      "sourceBlob": "d8be6939927fc831d30e4cc3b471bd48f90f0d64",
-      "blob": "d8be6939927fc831d30e4cc3b471bd48f90f0d64"
+      "sourceBlob": "f0d3b870dba45a8bf49b89efa845ea34a12d6469",
+      "blob": "f0d3b870dba45a8bf49b89efa845ea34a12d6469"
     },
     {
       "source": "bin/ACTIVE_DISCORD_UDP.bin",
@@ -50,8 +50,8 @@
     {
       "source": "bin/WinDivert.dll",
       "path": "vendor/zapret/bin/WinDivert.dll",
-      "sourceBlob": "50ca874308a916f834e02a749bcce365673426f3",
-      "blob": "50ca874308a916f834e02a749bcce365673426f3"
+      "sourceBlob": "2c55eeb6921351a6cad292a900f4b8d7d41c4bcc",
+      "blob": "2c55eeb6921351a6cad292a900f4b8d7d41c4bcc"
     },
     {
       "source": "bin/WinDivert64.sys",
@@ -120,6 +120,18 @@
       "blob": "80a07cc8870c88be6d8ac7f9bf9dc9bb1979468b"
     },
     {
+      "source": "bin/quic_initial_www_google_com_2.bin",
+      "path": "vendor/zapret/bin/quic_initial_www_google_com_2.bin",
+      "sourceBlob": "04914fdeaa5a5de38eadf478ab9f254c8da4429a",
+      "blob": "04914fdeaa5a5de38eadf478ab9f254c8da4429a"
+    },
+    {
+      "source": "bin/quic_initial_www_google_com_3.bin",
+      "path": "vendor/zapret/bin/quic_initial_www_google_com_3.bin",
+      "sourceBlob": "8bdda6fc897bdcee6a7bf0dd35ebb017a4e77f6a",
+      "blob": "8bdda6fc897bdcee6a7bf0dd35ebb017a4e77f6a"
+    },
+    {
       "source": "bin/stun.bin",
       "path": "vendor/zapret/bin/stun.bin",
       "sourceBlob": "a97b5acbe80be0452011387fa9ae33afb8f87249",
@@ -186,148 +198,172 @@
       "blob": "62985b63657c9343b805f915e5774a4e26a554d5"
     },
     {
+      "source": "bin/tls_clienthello_www_google_com_2.bin",
+      "path": "vendor/zapret/bin/tls_clienthello_www_google_com_2.bin",
+      "sourceBlob": "65cb3a4699d89738ab483aab8fb44e2be63ff211",
+      "blob": "65cb3a4699d89738ab483aab8fb44e2be63ff211"
+    },
+    {
+      "source": "bin/tls_clienthello_www_google_com_3.bin",
+      "path": "vendor/zapret/bin/tls_clienthello_www_google_com_3.bin",
+      "sourceBlob": "b02fd4195c47fd6d7e50f17b26be0ab8445f3604",
+      "blob": "b02fd4195c47fd6d7e50f17b26be0ab8445f3604"
+    },
+    {
       "source": "bin/tls_clienthello_www_sferum_ru.bin",
       "path": "vendor/zapret/bin/tls_clienthello_www_sferum_ru.bin",
       "sourceBlob": "3e787b80c73df4914cb232a53da16cac469f2329",
       "blob": "3e787b80c73df4914cb232a53da16cac469f2329"
     },
     {
-      "source": "bin/winws.exe",
-      "path": "vendor/zapret/bin/winws.exe",
-      "sourceBlob": "bc2cc0ff325fd92da4130b9d781992ff49355ccc",
-      "blob": "bc2cc0ff325fd92da4130b9d781992ff49355ccc"
+      "source": "bin/winws2.exe",
+      "path": "vendor/zapret/bin/winws2.exe",
+      "sourceBlob": "44f7d2400bdf9fbfb3b66d860fd11e8d9a1c9690",
+      "blob": "44f7d2400bdf9fbfb3b66d860fd11e8d9a1c9690"
     },
     {
       "source": "general (ALT).bat",
       "path": "legacy/flowseal/general (ALT).bat",
-      "sourceBlob": "5aad9b669414d30ffc8275fb1bd9b58a6483ded0",
-      "blob": "5aad9b669414d30ffc8275fb1bd9b58a6483ded0"
+      "sourceBlob": "62d6d52b9dcdc6f4f7aa2b01417dbca6b4c8137f",
+      "blob": "62d6d52b9dcdc6f4f7aa2b01417dbca6b4c8137f"
     },
     {
       "source": "general (ALT10).bat",
       "path": "legacy/flowseal/general (ALT10).bat",
-      "sourceBlob": "8c3dad12039b500a8682e184b363211999451215",
-      "blob": "8c3dad12039b500a8682e184b363211999451215"
+      "sourceBlob": "f8fa6b3343bd51d9dca7c8576d12919564861d64",
+      "blob": "f8fa6b3343bd51d9dca7c8576d12919564861d64"
     },
     {
       "source": "general (ALT11).bat",
       "path": "legacy/flowseal/general (ALT11).bat",
-      "sourceBlob": "505590e1b4a9d50eaba615c88a9f7da7b7486de9",
-      "blob": "505590e1b4a9d50eaba615c88a9f7da7b7486de9"
+      "sourceBlob": "27bf14780373afb3c5046e493840c982a510b2d7",
+      "blob": "27bf14780373afb3c5046e493840c982a510b2d7"
     },
     {
       "source": "general (ALT12).bat",
       "path": "legacy/flowseal/general (ALT12).bat",
-      "sourceBlob": "c60458d547b480aa2d705d6b879f278dedd6aad7",
-      "blob": "c60458d547b480aa2d705d6b879f278dedd6aad7"
+      "sourceBlob": "38b0ce6f95f283f2c9a9a14d713edbd50babf0aa",
+      "blob": "38b0ce6f95f283f2c9a9a14d713edbd50babf0aa"
     },
     {
       "source": "general (ALT13).bat",
       "path": "legacy/flowseal/general (ALT13).bat",
-      "sourceBlob": "449c8661f953ed1a2d560a7f1e1718fecd5ca135",
-      "blob": "449c8661f953ed1a2d560a7f1e1718fecd5ca135"
+      "sourceBlob": "a15f32f2fea5d6a0c230ea74c68945e103bdd3b8",
+      "blob": "a15f32f2fea5d6a0c230ea74c68945e103bdd3b8"
+    },
+    {
+      "source": "general (ALT14).bat",
+      "path": "legacy/flowseal/general (ALT14).bat",
+      "sourceBlob": "8cd6b19e6046f4a500c3868ec94f10f990bb761f",
+      "blob": "8cd6b19e6046f4a500c3868ec94f10f990bb761f"
     },
     {
       "source": "general (ALT2).bat",
       "path": "legacy/flowseal/general (ALT2).bat",
-      "sourceBlob": "9735cd6d32bfebd0c7117deb8e63d2a49a8bc696",
-      "blob": "9735cd6d32bfebd0c7117deb8e63d2a49a8bc696"
+      "sourceBlob": "29f4be45aae057465a4fe76a48fad8c807b3adbf",
+      "blob": "29f4be45aae057465a4fe76a48fad8c807b3adbf"
     },
     {
       "source": "general (ALT3).bat",
       "path": "legacy/flowseal/general (ALT3).bat",
-      "sourceBlob": "92ee86210d21b7d0d58868ed3177a37d86bf54f0",
-      "blob": "92ee86210d21b7d0d58868ed3177a37d86bf54f0"
+      "sourceBlob": "2698a9e460f7cb454428c9f3e8d545b367545b23",
+      "blob": "2698a9e460f7cb454428c9f3e8d545b367545b23"
     },
     {
       "source": "general (ALT4).bat",
       "path": "legacy/flowseal/general (ALT4).bat",
-      "sourceBlob": "b479b4590c2722d3ad1d95277b4c13ecd450ec31",
-      "blob": "b479b4590c2722d3ad1d95277b4c13ecd450ec31"
+      "sourceBlob": "34d5280f59fd1351dc3d903280d77bb55fd27ea2",
+      "blob": "34d5280f59fd1351dc3d903280d77bb55fd27ea2"
     },
     {
       "source": "general (ALT5).bat",
       "path": "legacy/flowseal/general (ALT5).bat",
-      "sourceBlob": "ab096d79483892ce736a93d21db9571df2c5f940",
-      "blob": "ab096d79483892ce736a93d21db9571df2c5f940"
+      "sourceBlob": "d6c18a8e73ef041ef17a905479351c4f3bd07444",
+      "blob": "d6c18a8e73ef041ef17a905479351c4f3bd07444"
     },
     {
       "source": "general (ALT6).bat",
       "path": "legacy/flowseal/general (ALT6).bat",
-      "sourceBlob": "bf9d64580b586e64ca81dd3269bff6dfe252145a",
-      "blob": "bf9d64580b586e64ca81dd3269bff6dfe252145a"
+      "sourceBlob": "8b1ee7b2d87f47ef3fc205ee802a787efdb44557",
+      "blob": "8b1ee7b2d87f47ef3fc205ee802a787efdb44557"
     },
     {
       "source": "general (ALT7).bat",
       "path": "legacy/flowseal/general (ALT7).bat",
-      "sourceBlob": "c55fedec0054ce7c40994561e34ebf0b08a9f42d",
-      "blob": "c55fedec0054ce7c40994561e34ebf0b08a9f42d"
+      "sourceBlob": "aa724270adbad0fef45734d65a079d811ee17c0f",
+      "blob": "aa724270adbad0fef45734d65a079d811ee17c0f"
     },
     {
       "source": "general (ALT8).bat",
       "path": "legacy/flowseal/general (ALT8).bat",
-      "sourceBlob": "08273b43815d06a5416efba5006ff0a09de37ad0",
-      "blob": "08273b43815d06a5416efba5006ff0a09de37ad0"
+      "sourceBlob": "4674790f6ed587bb48302c68dfa0023e0e6a30d9",
+      "blob": "4674790f6ed587bb48302c68dfa0023e0e6a30d9"
     },
     {
       "source": "general (ALT9).bat",
       "path": "legacy/flowseal/general (ALT9).bat",
-      "sourceBlob": "f28fdc2eaa03643668123cf6f8a3ab64e11aed24",
-      "blob": "f28fdc2eaa03643668123cf6f8a3ab64e11aed24"
+      "sourceBlob": "9989d83499bbf0434b262b9231a0e46c3eaa377c",
+      "blob": "9989d83499bbf0434b262b9231a0e46c3eaa377c"
     },
     {
       "source": "general (EXP).bat",
       "path": "legacy/flowseal/general (EXP).bat",
-      "sourceBlob": "e9071d9dcf3c5d0d4fcc481797e90681bcd96da5",
-      "blob": "e9071d9dcf3c5d0d4fcc481797e90681bcd96da5"
+      "sourceBlob": "f599cda1578adb06aa25c192c03f1c49bafcaf8b",
+      "blob": "f599cda1578adb06aa25c192c03f1c49bafcaf8b"
     },
     {
       "source": "general (FAKE TLS AUTO ALT).bat",
       "path": "legacy/flowseal/general (FAKE TLS AUTO ALT).bat",
-      "sourceBlob": "66b8a60bcbdcd4f36a6b29f7a8099478236166b0",
-      "blob": "66b8a60bcbdcd4f36a6b29f7a8099478236166b0"
+      "sourceBlob": "685d3fee706895d38fbfe28a7ed2b4deb45d2531",
+      "blob": "685d3fee706895d38fbfe28a7ed2b4deb45d2531"
     },
     {
       "source": "general (FAKE TLS AUTO ALT2).bat",
       "path": "legacy/flowseal/general (FAKE TLS AUTO ALT2).bat",
-      "sourceBlob": "8764c7fe0e7c05d85b4aeb7ccb5310af08230016",
-      "blob": "8764c7fe0e7c05d85b4aeb7ccb5310af08230016"
+      "sourceBlob": "77e8540796e3fad82c13b6ddb3402adfdf2961ac",
+      "blob": "77e8540796e3fad82c13b6ddb3402adfdf2961ac"
     },
     {
       "source": "general (FAKE TLS AUTO ALT3).bat",
       "path": "legacy/flowseal/general (FAKE TLS AUTO ALT3).bat",
-      "sourceBlob": "192c87334b28e25059767d58fd7875f18c44da4d",
-      "blob": "192c87334b28e25059767d58fd7875f18c44da4d"
+      "sourceBlob": "376325b9046927ed15e573963a9048d64d77802f",
+      "blob": "376325b9046927ed15e573963a9048d64d77802f"
+    },
+    {
+      "source": "general (FAKE TLS AUTO ALT4).bat",
+      "path": "legacy/flowseal/general (FAKE TLS AUTO ALT4).bat",
+      "sourceBlob": "2dff47dcd7a4a6f5a5111a0bf9c92eecd66b6fe1",
+      "blob": "2dff47dcd7a4a6f5a5111a0bf9c92eecd66b6fe1"
     },
     {
       "source": "general (FAKE TLS AUTO).bat",
       "path": "legacy/flowseal/general (FAKE TLS AUTO).bat",
-      "sourceBlob": "e6825a98a88076fb5eeec10cd413142a6f5f8b1d",
-      "blob": "e6825a98a88076fb5eeec10cd413142a6f5f8b1d"
+      "sourceBlob": "6ce78c9b98995a561f42ee56574369294d9506d5",
+      "blob": "6ce78c9b98995a561f42ee56574369294d9506d5"
     },
     {
       "source": "general (SIMPLE FAKE ALT).bat",
       "path": "legacy/flowseal/general (SIMPLE FAKE ALT).bat",
-      "sourceBlob": "54678fb11701cc75349ca0ad7fb29a279423703d",
-      "blob": "54678fb11701cc75349ca0ad7fb29a279423703d"
+      "sourceBlob": "4530848b8cd470b1b3eee84c1d66b43d68036724",
+      "blob": "4530848b8cd470b1b3eee84c1d66b43d68036724"
     },
     {
       "source": "general (SIMPLE FAKE ALT2).bat",
       "path": "legacy/flowseal/general (SIMPLE FAKE ALT2).bat",
-      "sourceBlob": "2ac7977538d2d62ae817fd606a2a8a122be9e27c",
-      "blob": "2ac7977538d2d62ae817fd606a2a8a122be9e27c"
+      "sourceBlob": "ffa12dceff71fab82e5a297bac3dd6b28bc18fcb",
+      "blob": "ffa12dceff71fab82e5a297bac3dd6b28bc18fcb"
     },
     {
       "source": "general (SIMPLE FAKE).bat",
       "path": "legacy/flowseal/general (SIMPLE FAKE).bat",
-      "sourceBlob": "ebeb065409dcfc5b10c927f230a8582d48ee3957",
-      "blob": "ebeb065409dcfc5b10c927f230a8582d48ee3957"
+      "sourceBlob": "c9a25c12bc05cb865276d56960e7c1cccdce3273",
+      "blob": "c9a25c12bc05cb865276d56960e7c1cccdce3273"
     },
     {
       "source": "general.bat",
       "path": "legacy/flowseal/general.bat",
-      "sourceBlob": "9ad8e359a08d1175e98380e1142ea338f04e153c",
-      "blob": "9ad8e359a08d1175e98380e1142ea338f04e153c"
+      "sourceBlob": "4d34e14b23c758ba999f709bc316b13de319573c",
+      "blob": "4d34e14b23c758ba999f709bc316b13de319573c"
     },
     {
       "source": "lists/ipset-all.txt",
@@ -338,26 +374,26 @@
     {
       "source": "lists/ipset-all.txt.backup",
       "path": "resources/lists/ipset-all.txt.backup",
-      "sourceBlob": "f31990049531a8774c1d8e2e1a5b1d0406bf1722",
-      "blob": "f31990049531a8774c1d8e2e1a5b1d0406bf1722"
+      "sourceBlob": "070bf534ca122f9f05f1f6ae1dbd895f8c8a745a",
+      "blob": "070bf534ca122f9f05f1f6ae1dbd895f8c8a745a"
     },
     {
       "source": "lists/ipset-exclude.txt",
       "path": "resources/lists/ipset-exclude.txt",
-      "sourceBlob": "7e057573a322e1cf2d5c1d19845a36767be9682e",
-      "blob": "7e057573a322e1cf2d5c1d19845a36767be9682e"
+      "sourceBlob": "6ed940a48d07277447e76e994a39ec57b94fc277",
+      "blob": "6ed940a48d07277447e76e994a39ec57b94fc277"
     },
     {
       "source": "lists/list-exclude.txt",
       "path": "resources/lists/list-exclude.txt",
-      "sourceBlob": "697cf7b31eaec38a40859e2913819aa369bc792c",
-      "blob": "697cf7b31eaec38a40859e2913819aa369bc792c"
+      "sourceBlob": "6045915cce15530dcd663bff23fc5ca2d3192e91",
+      "blob": "6045915cce15530dcd663bff23fc5ca2d3192e91"
     },
     {
       "source": "lists/list-general.txt",
       "path": "resources/lists/list-general.txt",
-      "sourceBlob": "9cadd6ded77c566fd28be52d5e4302d60b9fd64e",
-      "blob": "9cadd6ded77c566fd28be52d5e4302d60b9fd64e"
+      "sourceBlob": "5c3ee26793e9b49839e751d4d913f011b71e517e",
+      "blob": "5c3ee26793e9b49839e751d4d913f011b71e517e"
     },
     {
       "source": "lists/list-google.txt",
@@ -366,10 +402,46 @@
       "blob": "e08fb6dad3395e9e14ead9c581ce4a5d9fd103f0"
     },
     {
+      "source": "lua/blobs.lua",
+      "path": "vendor/zapret/bin/blobs.lua",
+      "sourceBlob": "fc98bd44be4163e8ac85f8be8398d58c83e24066",
+      "blob": "fc98bd44be4163e8ac85f8be8398d58c83e24066"
+    },
+    {
+      "source": "lua/quic-upgrade.lua",
+      "path": "vendor/zapret/bin/quic-upgrade.lua",
+      "sourceBlob": "fe04daabfd13413450b440560aed14df031ade0b",
+      "blob": "fe04daabfd13413450b440560aed14df031ade0b"
+    },
+    {
+      "source": "lua/wssize-compensate.lua",
+      "path": "vendor/zapret/bin/wssize-compensate.lua",
+      "sourceBlob": "593af8eeead3e1606558ee94cdaa2aa9d136cca2",
+      "blob": "593af8eeead3e1606558ee94cdaa2aa9d136cca2"
+    },
+    {
+      "source": "lua/wssize-retry.lua",
+      "path": "vendor/zapret/bin/wssize-retry.lua",
+      "sourceBlob": "35fb033b7f7ca7c6f3fca6c86e0ac9972f380e30",
+      "blob": "35fb033b7f7ca7c6f3fca6c86e0ac9972f380e30"
+    },
+    {
+      "source": "lua/zapret-antidpi.lua",
+      "path": "vendor/zapret/bin/zapret-antidpi.lua",
+      "sourceBlob": "b768277b01114246503819d15a8ed1bb15011b5c",
+      "blob": "b768277b01114246503819d15a8ed1bb15011b5c"
+    },
+    {
+      "source": "lua/zapret-lib.lua",
+      "path": "vendor/zapret/bin/zapret-lib.lua",
+      "sourceBlob": "8d942964631277515a516ea5c6a9ab2ba8ee92de",
+      "blob": "8d942964631277515a516ea5c6a9ab2ba8ee92de"
+    },
+    {
       "source": "service.bat",
       "path": "legacy/flowseal/service.bat",
-      "sourceBlob": "6257ea8ce01d94a6a2c0d8aad9de804d07921e2d",
-      "blob": "6257ea8ce01d94a6a2c0d8aad9de804d07921e2d"
+      "sourceBlob": "d2568a7b4a9b680d819bc44115a060d277eb9a77",
+      "blob": "d2568a7b4a9b680d819bc44115a060d277eb9a77"
     },
     {
       "source": "utils/check_updates.enabled",
@@ -386,8 +458,8 @@
     {
       "source": "utils/test zapret.ps1",
       "path": "legacy/flowseal/utils/test zapret.ps1",
-      "sourceBlob": "dfc55744c72d6396a177d5f62ddf1a7c8ac91eef",
-      "blob": "63db77a6c74d49777506139f6e3c07e395c65cda"
+      "sourceBlob": "f5ddaad32e22a81762df743b244bf833a385fc16",
+      "blob": "54b1ad818238de04c348dffd8b8a41f300fca738"
     }
   ]
 }

@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/Zuya73/x2zapret/releases/latest"><b>Скачать x2zapret</b></a> ·
   <a href="docs/USER-GUIDE.md">Руководство</a> ·
-  <a href="docs/releases/0.2.11.md">Что нового</a> ·
+  <a href="docs/releases/0.2.12.md">Что нового</a> ·
   <a href="https://github.com/Zuya73/x2zapret/issues">Сообщить об ошибке</a>
 </p>
 
@@ -102,7 +102,7 @@
 | **Установщик (рекомендуется)** | `x2zapret-Setup-<версия>-x64.exe` |
 | **Без установки** | `x2zapret-<версия>-win-x64.zip` |
 
-> Ветка `main` содержит версию **0.2.11**. На момент обновления этого README последний опубликованный релиз — **0.2.10**. Кнопка загрузки всегда ведёт на актуальный опубликованный релиз.
+> Ветка `main` содержит версию **0.2.12**. На момент обновления этого README последний опубликованный релиз — **0.2.10**. Кнопка загрузки всегда ведёт на актуальный опубликованный релиз.
 
 ### Системные требования
 
@@ -160,7 +160,7 @@ dotnet build x2zapret.slnx -c Release
 
 ## Благодарности и лицензии
 
-- [bol-van/zapret](https://github.com/bol-van/zapret) — сетевой движок.
+- [bol-van/zapret2](https://github.com/bol-van/zapret2) — сетевой движок.
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — исходные профили и инструменты.
 - [WinDivert](https://github.com/basil00/WinDivert) — сетевой драйвер.
 - [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) — аппаратные датчики.
