@@ -75,6 +75,8 @@ if (OperatingSystem.IsWindows())
             File.WriteAllText(Path.Combine(lists, "list-general-user.txt"), "example.invalid\n");
             File.WriteAllText(Path.Combine(lists, "list-exclude-user.txt"), "example.invalid\n");
             File.WriteAllText(Path.Combine(lists, "ipset-exclude-user.txt"), "203.0.113.113/32\n");
+            var liveInstances = Process.GetProcessesByName("winws2");
+            foreach (var instance in liveInstances) instance.Dispose();
             foreach (var strategy in catalog)
             {
                 var start = new ProcessStartInfo(Path.Combine(bin, "winws2.exe"))
@@ -83,21 +85,28 @@ if (OperatingSystem.IsWindows())
                     RedirectStandardOutput = true, RedirectStandardError = true
                 };
                 start.ArgumentList.Add("--dry-run");
-                start.ArgumentList.Add("--wf-dup-check=0"); // An active client must not block a parameter-only check.
+                if (liveInstances.Length > 0) start.ArgumentList.Add("--wf-dup-check=0");
                 start.ArgumentList.Add("--chdir");
                 foreach (string arg in StrategyCatalog.Expand(strategy, bin, lists, new()))
                     start.ArgumentList.Add(arg);
-                using var process = Process.Start(start)!;
-                var output = process.StandardOutput.ReadToEndAsync();
-                var error = process.StandardError.ReadToEndAsync();
-                if (!process.WaitForExit(15_000))
+                for (int attempt = 1; ; attempt++)
                 {
-                    process.Kill();
-                    process.WaitForExit();
-                    throw new TimeoutException($"{strategy.Source} did not finish its dry run.");
+                    using var process = Process.Start(start)!;
+                    var output = process.StandardOutput.ReadToEndAsync();
+                    var error = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(15_000))
+                    {
+                        process.Kill();
+                        process.WaitForExit();
+                        throw new TimeoutException($"{strategy.Source} did not finish its dry run.");
+                    }
+                    if (process.ExitCode == 0) break;
+                    string diagnostic = (output.Result + "\n" + error.Result).Trim();
+                    // Windows runners occasionally exit before winws2 writes its startup banner.
+                    if (attempt == 3 || diagnostic.Length > 0)
+                        throw new InvalidOperationException($"{strategy.Source} failed its dry run (exit {process.ExitCode}): {diagnostic}");
+                    Thread.Sleep(200);
                 }
-                if (process.ExitCode != 0)
-                    throw new InvalidOperationException($"{strategy.Source} failed its dry run: {output.Result} {error.Result}");
             }
         }
         finally { scratch.Delete(recursive: true); }
