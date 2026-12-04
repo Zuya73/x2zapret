@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Zapret.Core;
 
 namespace Zapret.Desktop.Runtime;
@@ -101,7 +102,16 @@ internal static class ExtendedToolsChecks
         InterfacePreview.Save(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "diagnostics-preview.png"));
         try
         {
+            ThemeManager.Apply(ThemeManager.Dark);
+            window.DiagnosticActionsExpander.IsExpanded = true;
+            window.UpdateLayout();
+            Require(window.ClearCacheButton.IsVisible && window.DiagnosticActionsHeader.Foreground is SolidColorBrush { Color.R: > 200 },
+                "The expanded diagnostic actions header is readable in the dark theme");
             ThemeManager.Apply(ThemeManager.Light);
+            window.UpdateLayout();
+            Require(window.DiagnosticActionsHeader.Foreground is SolidColorBrush { Color.R: < 50 },
+                "The diagnostic actions header updates its foreground when switching to the light theme");
+            window.DiagnosticActionsExpander.IsExpanded = false;
             window.SelectPage("Home"); await Task.Delay(450); window.UpdateLayout();
             Require(System.Windows.Application.Current.FindResource("BackgroundBrush") is System.Windows.Media.SolidColorBrush { Color.R: > 200 } && window.PageScroll.Opacity == 1,
                 "The light theme replaces the palette while the window is open");

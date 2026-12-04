@@ -206,7 +206,11 @@
               </Border>
             </StackPanel>
             <Border Style="{StaticResource Card}">
-              <Expander Header="Дополнительные действия">
+              <Expander x:Name="DiagnosticActionsExpander" AutomationProperties.Name="Дополнительные действия">
+                <Expander.Header>
+                  <TextBlock x:Name="DiagnosticActionsHeader" Text="Дополнительные действия"
+                             Foreground="{DynamicResource TextBrush}" FontWeight="SemiBold" />
+                </Expander.Header>
                 <WrapPanel Margin="0,16,0,0">
                   <Button x:Name="ClearCacheButton" Content="Очистить кэш Discord" Click="ClearCache_Click" Margin="0,0,10,8" />
                   <Button x:Name="TimestampsButton" Content="Включить TCP timestamps" Click="Timestamps_Click" Margin="0,0,10,8" />
