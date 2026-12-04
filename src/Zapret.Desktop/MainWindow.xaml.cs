@@ -182,12 +182,15 @@ public partial class MainWindow : Window
         }
         catch (Exception error)
         {
+            ready = false;
+            startupFailed = true;
             ShowError(UserMessages.Error(error));
-            StatusText.Text = "Не удалось запустить программу. Если используете архив, распакуйте его целиком и сохраните папки рядом с EXE.";
+            StatusText.Text = "Не удалось завершить запуск. Запустите проверку во вкладке «Диагностика».";
             SetBusy(true);
             CancelTestsButton.IsEnabled = false;
             SetHeaderStatus("ОШИБКА ЗАПУСКА", false);
         }
+        finally { UpdateDiagnosticControls(); }
     }
 
     internal async Task EnsureEngineReadyAsync(CancellationToken token)
@@ -332,7 +335,7 @@ public partial class MainWindow : Window
         busy = value;
         if (value) { graphCancellation?.Cancel(); graphHardware.Stop(); }
         foreach (Control control in new Control[] { ConnectButton, ServiceButton, HomeStrategyPicker, StartTestsButton, TestModePicker,
-            OnlySelectedCheck, ChooseStrategyButton, StrategiesGrid, DiagnoseButton, ClearCacheButton, SaveSettingsButton,
+            OnlySelectedCheck, ChooseStrategyButton, StrategiesGrid, ClearCacheButton, SaveSettingsButton,
             SaveListButton, UserListPicker, UpdateIpSetButton, UpdateHostsButton, RemoveHostsButton, CheckUpdatesButton,
             TimestampsButton, IpSetPicker, GameFilterPicker, TcpPortsBox, UdpPortsBox, DiscordFakePicker, GameFakePicker, TrayCheck, StartupSwitch, SaveStartupButton, AutoUpdateSwitch, SaveAutoUpdateButton, HomeCheckButton, NetServicesButton })
             control.IsEnabled = !value;
@@ -347,6 +350,7 @@ public partial class MainWindow : Window
         if (!value) ProgressCounter.Text = "";
         UpdateDiskControls();
         UpdateExtendedControls();
+        UpdateDiagnosticControls();
         SaveConnectionMonitorButton.IsEnabled = MonitorConnectionSwitch.IsEnabled = AutoReconnectSwitch.IsEnabled = !value;
     }
 
@@ -724,11 +728,6 @@ public partial class MainWindow : Window
         catch (Exception error) { ShowError(UserMessages.Error(error)); }
     }
 
-    private async void Diagnose_Click(object sender, RoutedEventArgs e)
-    {
-        if (maintenance == null || engine == null) return;
-        await Execute(async token => { DiagnosticsGrid.ItemsSource = await Task.Run(() => maintenance.Diagnose(engine), token); Log("Проверка программы и Windows завершена."); }, "Проверка программы и Windows");
-    }
     private async void ClearCache_Click(object sender, RoutedEventArgs e)
     {
         if (maintenance == null) return;

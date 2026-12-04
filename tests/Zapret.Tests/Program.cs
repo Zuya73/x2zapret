@@ -553,6 +553,24 @@ Check("Engine integrity is checked before any installed file is changed", () => 
     Throws<InvalidDataException>(() => EngineFiles.Synchronize(source, data, hashes));
     Equal("old", File.ReadAllText(Path.Combine(data, "a.bin")));
 }));
+Check("Diagnostics prioritizes a component failure and preserves network results in the copied report", () =>
+{
+    var network = DiagnosticReport.FromNetwork(new(DateTimeOffset.UnixEpoch,
+    [
+        new("Google", "Internet", true, 50, "HTTP 200"),
+        new("Cloudflare", "Internet", false, 7000, "Сервер не ответил"),
+        new("Discord", "Discord", false, 7000, "Сервер не ответил"),
+        new("YouTube", "YouTube", true, 70, "HTTP 200")
+    ]));
+    var report = new DiagnosticReport(DateTimeOffset.UnixEpoch, "0.2.16",
+        [new("WinDivert", DiagnosticStatus.Error, "Файл занят."), new("Прокси", DiagnosticStatus.Warning, "Прокси включён.")],
+        network);
+    Equal("WinDivert", report.MainIssue!.Name);
+    Equal(DiagnosticStatus.Passed, network.Single(row => row.Name == "Контрольные сайты").Status);
+    Equal(DiagnosticStatus.Warning, network.Single(row => row.Name == "Discord").Status);
+    Equal(DiagnosticStatus.Unavailable, DiagnosticReport.FromNetwork(null).Single().Status);
+    Assert(report.Format().Contains("YouTube · 70 мс", StringComparison.Ordinal));
+});
 if (OperatingSystem.IsWindows())
     Check("Engine detects an exclusive driver lock and can update after it is released", () => Temporary(directory =>
     {

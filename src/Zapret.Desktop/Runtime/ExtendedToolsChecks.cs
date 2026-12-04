@@ -87,18 +87,17 @@ internal static class ExtendedToolsChecks
         Require(profileText != null && profileRow != null && profileText.ActualHeight > profileText.FontSize && profileRow.ActualHeight >= profileText.ActualHeight,
             "Full profile descriptions wrap inside their visible rows on a small window");
         InterfacePreview.Save(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "profiles-preview.png"));
-        window.DiagnosticsGrid.ItemsSource = new Diagnostic[]
-        {
-            new("Модуль обхода", "ПРИМЕР", "Работа модуля обхода не гарантирует доступ к сайтам. Их ответы проверяются отдельно."),
-            new("Драйвер WinDivert", "ПРИМЕР", "Проверяем файл сетевого драйвера, через который работает обход. Если его нет, распакуйте полный архив программы."),
-            new("DNS", "ПРИМЕР", "DNS помогает находить адреса сайтов. Если сайты не открываются, проверьте настройки DNS в браузере и Windows. x2zapret не меняет их автоматически.")
-        };
-        window.SelectPage("Diagnostics"); await Task.Delay(450); window.UpdateLayout();
-        var diagnosticItem = window.DiagnosticsGrid.Items[0];
-        var diagnosticText = window.DiagnosticsGrid.Columns[2].GetCellContent(diagnosticItem) as TextBlock;
-        var diagnosticRow = window.DiagnosticsGrid.ItemContainerGenerator.ContainerFromItem(diagnosticItem) as DataGridRow;
-        Require(diagnosticText != null && diagnosticRow != null && diagnosticText.ActualHeight > diagnosticText.FontSize && diagnosticRow.ActualHeight >= diagnosticText.ActualHeight,
-            "Diagnostic explanations fit their row height instead of being clipped");
+        window.ShowDiagnosticsPreview(); await Task.Delay(450); window.UpdateLayout();
+        Require(window.DiagnosticSummaryTitle.Text == "Файлы движка" && window.CopyDiagnosticReportButton.IsEnabled,
+            "Diagnostics prioritizes the locked driver and makes the full report available");
+        var diagnosticText = Motion.Descendants(window.DiagnosticSystemRows).OfType<TextBlock>()
+            .FirstOrDefault(text => text.Text.StartsWith("Закройте программы", StringComparison.Ordinal));
+        Require(diagnosticText is { TextWrapping: System.Windows.TextWrapping.Wrap, ActualHeight: > 0 },
+            "Diagnostic explanations wrap inside the results list");
+        window.DiagnosticIssuesOnly.IsChecked = true;
+        Require(window.DiagnosticSystemRows.Items.Count == 1 && window.DiagnosticNetworkRows.Items.Count == 1,
+            "The diagnostics filter hides passing checks in both result groups");
+        window.DiagnosticIssuesOnly.IsChecked = false;
         InterfacePreview.Save(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "diagnostics-preview.png"));
         try
         {

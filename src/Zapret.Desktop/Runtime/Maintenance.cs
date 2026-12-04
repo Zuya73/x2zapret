@@ -1,12 +1,9 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Text.Json;
-using Microsoft.Win32;
 using Zapret.Core;
 
 namespace Zapret.Desktop.Runtime;
-
-public sealed record Diagnostic(string Name, string State, string Detail);
 
 public sealed class Maintenance(AppPaths paths)
 {
@@ -74,40 +71,6 @@ public sealed class Maintenance(AppPaths paths)
             throw new InvalidDataException("Не найдены серверы для проверки передачи данных (DPI). Попробуйте позже или выберите быстрый режим.");
         AtomicFile.Write(cache, json);
         return result;
-    }
-
-    public IReadOnlyList<Diagnostic> Diagnose(EngineController engine)
-    {
-        var output = new List<Diagnostic>
-        {
-            new("Windows", "ИНФО", $"{Environment.OSVersion.VersionString}; процесс {(Environment.Is64BitProcess ? "x64" : "x86")}"),
-            new("Движок", engine.IsRunning ? "РАБОТАЕТ" : "ОСТАНОВЛЕН", "Работа модуля обхода не гарантирует доступ к сайтам. Их ответы проверяются отдельно."),
-            new("BFE", WindowsService.State("BFE") == 4 ? "OK" : "ОШИБКА", "служба Windows BFE нужна для работы сетевого драйвера. Если она остановлена, обход может не запуститься."),
-            new("WinDivert", File.Exists(Path.Combine(paths.Bin, "WinDivert64.sys")) ? "OK" : "ОШИБКА", "Проверяем файл WinDivert — драйвера, через который работает обход. Если его нет, распакуйте полный архив программы."),
-            new("curl", File.Exists(ProcessRunner.SystemTool("curl.exe")) ? "OK" : "ОШИБКА", "curl — встроенный инструмент Windows, который нужен для автоподбора профиля."),
-            new("Автозапуск", engine.OwnsService ? "ВКЛЮЧЁН" : engine.ServiceInstalled ? "КОНФЛИКТ" : "ВЫКЛЮЧЕН", engine.ServiceInstalled && !engine.OwnsService ? "Установлено фоновое подключение другой версии zapret. Отключите его в прежней программе." : "Эта настройка запускает обход как службу Windows, без открытого окна x2zapret."),
-            new("DNS", "ПРОВЕРЬТЕ", "DNS помогает находить адреса сайтов. Если сайты не открываются, проверьте настройки DNS в браузере и Windows. x2zapret не меняет их автоматически.")
-        };
-        using var internet = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
-        bool proxy = internet?.GetValue("ProxyEnable") is int enabled && enabled == 1;
-        output.Add(new("Системный прокси", proxy ? "ВНИМАНИЕ" : "OK", proxy ? "В Windows включён прокси — промежуточный сервер для соединений. Сетевые проверки x2zapret выполняются напрямую, поэтому результаты в браузере могут отличаться." : "Прокси в этих настройках Windows выключен."));
-        foreach (string name in new[] { "AdguardSvc", "GoodbyeDPI", "discordfix_zapret", "winws1", "winws2", "TracSrvWrapper", "EPWD", "Killer Network Service", "SmartByte Network Service" })
-        {
-            bool found;
-            try { found = WindowsService.State(name) != 0; } catch (System.ComponentModel.Win32Exception) { found = false; }
-            if (found) output.Add(new(name, "ВНИМАНИЕ", "Эта служба тоже может обрабатывать сетевые соединения и мешать обходу. x2zapret не менял её настройки."));
-        }
-        foreach (var process in Process.GetProcessesByName("AdguardSvc"))
-        { process.Dispose(); output.Add(new("AdGuard", "ВНИМАНИЕ", "AdGuard тоже обрабатывает сетевые соединения. При проблемах проверьте, не мешают ли программы друг другу.")); }
-        using var services = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services");
-        foreach (string serviceName in services?.GetSubKeyNames() ?? [])
-        {
-            using var service = services!.OpenSubKey(serviceName);
-            string description = $"{serviceName} {service?.GetValue("DisplayName")}";
-            if (new[] { "Killer", "SmartByte", "Intel Connectivity", "VPN", "HappService" }.Any(x => description.Contains(x, StringComparison.OrdinalIgnoreCase)))
-                output.Add(new(serviceName, "ВНИМАНИЕ", "Найдена программа, которая может изменять сетевые соединения: " + service?.GetValue("DisplayName")));
-        }
-        return output;
     }
 
     public void ClearDiscordCache()

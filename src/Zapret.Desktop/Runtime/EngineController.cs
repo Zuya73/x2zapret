@@ -273,18 +273,26 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
 
     private void CheckForeign()
     {
+        if (GetForeignEngineProblem() is { } problem) throw new InvalidOperationException(problem);
+    }
+
+    internal string? GetForeignEngineProblem()
+    {
         if (ServiceInstalled && !OwnsService)
-            throw new InvalidOperationException("На компьютере уже установлена служба другой версии zapret. Откройте прежнюю программу и отключите в ней фоновое подключение. Если использовали BAT-файлы, воспользуйтесь её меню service.bat. Затем повторите запуск x2zapret.");
+            return "На компьютере уже установлена служба другой версии zapret. Откройте прежнюю программу и отключите в ней фоновое подключение. Если использовали BAT-файлы, воспользуйтесь её меню service.bat. Затем повторите запуск x2zapret.";
+        int ownedServiceId = OwnsService ? WindowsService.ProcessId(ServiceName) : 0;
+        int ownedProcessId = process?.Id ?? 0;
         foreach (string name in new[] { "winws", "winws2" })
-        foreach (var other in Process.GetProcessesByName(name))
         {
-            using (other)
-                if (process == null || other.Id != process.Id)
-                {
-                    if (OwnsService && other.Id == WindowsService.ProcessId(ServiceName)) continue;
-                    throw new InvalidOperationException($"Другая программа уже запустила модуль обхода {name}.exe. Закройте её или отключите в ней обход, затем повторите запуск.");
-                }
+            var instances = Process.GetProcessesByName(name);
+            try
+            {
+                if (instances.Any(other => other.Id != ownedProcessId && other.Id != ownedServiceId))
+                    return $"Другая программа уже запустила модуль обхода {name}.exe. Закройте её или отключите в ней обход, затем повторите запуск.";
+            }
+            finally { foreach (var instance in instances) instance.Dispose(); }
         }
+        return null;
     }
 
     private static Process? TryGetServiceProcess()

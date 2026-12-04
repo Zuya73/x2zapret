@@ -59,7 +59,6 @@ public partial class MainWindow
             if (epoch != connectionEpoch || busy || lifetime.IsCancellationRequested) return;
             connectionHealth = health;
             ShowVerdict("Services", ToolVerdicts.Services(health));
-            HealthChecksGrid.ItemsSource = health.Checks.Select(x => new { x.Name, State = x.Available ? "Доступен" : "Не подтверждён", Latency = $"{x.Milliseconds:0} мс", x.Detail });
             RefreshState();
             if (reconnectPolicy.Observe(health, engine.IsRunning, connectionWanted, settings.AutoReconnect))
                 await RecoverConnectionAsync();

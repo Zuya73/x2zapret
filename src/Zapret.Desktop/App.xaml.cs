@@ -152,6 +152,12 @@ public partial class App : Application
                 await window.InitializeAsync();
                 if (!window.StartupSucceeded || !window.EngineUpdatePending || !window.CheckUpdatesButton.IsEnabled)
                     throw new InvalidOperationException("The startup check did not leave the interface available with a locked driver.");
+                var scratchPaths = new AppPaths(startupCheckData!.FullName);
+                using var diagnosticEngine = new EngineController(scratchPaths, [], _ => { });
+                var findings = await Task.Run(() => SystemDiagnostics.Collect(scratchPaths, diagnosticEngine, null, false, CancellationToken.None));
+                if (!findings.Any(check => check.Name == "Файлы движка" && check.Status == DiagnosticStatus.Error &&
+                    check.Detail.Contains("занят", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Diagnostics did not identify a locked engine file.");
                 lockedDriver.Dispose();
                 await window.EnsureEngineReadyAsync(CancellationToken.None);
                 if (window.EngineUpdatePending)
