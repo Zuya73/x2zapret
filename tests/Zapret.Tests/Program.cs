@@ -566,10 +566,28 @@ Check("Diagnostics prioritizes a component failure and preserves network results
         [new("WinDivert", DiagnosticStatus.Error, "Файл занят."), new("Прокси", DiagnosticStatus.Warning, "Прокси включён.")],
         network);
     Equal("WinDivert", report.MainIssue!.Name);
-    Equal(DiagnosticStatus.Passed, network.Single(row => row.Name == "Контрольные сайты").Status);
+    Equal(DiagnosticStatus.Warning, network.Single(row => row.Name == "Контрольные сайты").Status);
     Equal(DiagnosticStatus.Warning, network.Single(row => row.Name == "Discord").Status);
+    Equal("Discord", (report with { SystemChecks = [] }).MainIssue!.Name);
     Equal(DiagnosticStatus.Unavailable, DiagnosticReport.FromNetwork(null).Single().Status);
     Assert(report.Format().Contains("YouTube · 70 мс", StringComparison.Ordinal));
+});
+Check("Diagnostics exposes a failed control probe without declaring the connection offline", () =>
+{
+    var health = new ConnectionHealth(DateTimeOffset.UnixEpoch,
+    [
+        new("Google", "Internet", true, 50, "HTTP 200"),
+        new("Cloudflare", "Internet", false, 7000, "Сервер не ответил"),
+        new("Discord", "Discord", true, 55, "HTTP 200"),
+        new("YouTube", "YouTube", true, 70, "HTTP 200")
+    ]);
+    var network = DiagnosticReport.FromNetwork(health);
+    var issue = new DiagnosticReport(DateTimeOffset.UnixEpoch, "0.2.18", [], network).MainIssue;
+    Assert(health.InternetAvailable && health.ServicesAvailable);
+    Equal("Контрольные сайты", issue?.Name);
+    Equal(DiagnosticStatus.Warning, issue!.Status);
+    Assert(issue.Detail.Contains("Cloudflare · Сервер не ответил", StringComparison.Ordinal));
+    Equal<string?>(null, issue.Action);
 });
 if (OperatingSystem.IsWindows())
     Check("Engine detects an exclusive driver lock and can update after it is released", () => Temporary(directory =>

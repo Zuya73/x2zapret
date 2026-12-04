@@ -21,7 +21,8 @@ public sealed record DiagnosticReport(DateTimeOffset CheckedAt, string Version,
     IReadOnlyList<DiagnosticCheck> SystemChecks, IReadOnlyList<DiagnosticCheck> NetworkChecks)
 {
     public DiagnosticCheck? MainIssue => NetworkChecks.Concat(SystemChecks)
-        .Where(check => check.NeedsAttention).OrderByDescending(check => check.Status).FirstOrDefault();
+        .Where(check => check.NeedsAttention).OrderByDescending(check => check.Status)
+        .ThenByDescending(check => check.Action != null).FirstOrDefault();
 
     public static IReadOnlyList<DiagnosticCheck> FromNetwork(ConnectionHealth? connection)
     {
@@ -36,14 +37,16 @@ public sealed record DiagnosticReport(DateTimeOffset CheckedAt, string Version,
             if (checks.Length == 0)
                 return new DiagnosticCheck(name, DiagnosticStatus.Unavailable, "Результат проверки отсутствует.");
 
-            bool reachable = group == "Internet" ? connection.InternetAvailable : connection.GroupAvailable(group);
+            bool passed = connection.GroupAvailable(group);
             string detail = string.Join(Environment.NewLine, checks.Select(check =>
                 $"{check.Name} · {(check.Available ? $"{check.Milliseconds:0} мс" : check.Detail)}"));
-            string? action = reachable ? null : group == "Internet" ?
-                "Проверьте обычные сайты в браузере и подключение Windows." :
-                connection.InternetAvailable ? "Если сервис также недоступен в браузере, попробуйте другой профиль в «Автоподборе»." :
-                "Сначала проверьте, открываются ли обычные сайты в браузере.";
-            return new(name, reachable ? DiagnosticStatus.Passed : DiagnosticStatus.Warning, detail, action);
+            string? action = null;
+            if (!passed && !connection.InternetAvailable)
+                action = group == "Internet" ? "Проверьте обычные сайты в браузере и подключение Windows." :
+                    "Сначала проверьте, открываются ли обычные сайты в браузере.";
+            else if (!passed && group != "Internet")
+                action = "Если сервис также недоступен в браузере, попробуйте другой профиль в «Автоподборе».";
+            return new(name, passed ? DiagnosticStatus.Passed : DiagnosticStatus.Warning, detail, action);
         }).ToArray();
     }
 

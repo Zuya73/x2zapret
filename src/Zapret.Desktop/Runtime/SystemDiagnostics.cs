@@ -39,9 +39,14 @@ internal static class SystemDiagnostics
         Add("Сторонний zapret", () => engine.GetForeignEngineProblem() is { } conflict
             ? new("Сторонний zapret", DiagnosticStatus.Error, conflict)
             : new("Сторонний zapret", DiagnosticStatus.Passed, "Посторонних процессов или службы zapret не обнаружено."));
-        Add("Фоновое подключение", () => engine.OwnsService && engine.ServiceInstalled
-            ? new("Фоновое подключение", DiagnosticStatus.Information, engine.IsRunning ? "Служба x2zapret установлена и работает." : "Служба x2zapret установлена и остановлена.")
-            : new("Фоновое подключение", DiagnosticStatus.Information, "Служба x2zapret не установлена."));
+        Add("Фоновое подключение", () => new("Фоновое подключение", DiagnosticStatus.Information, engine.OwnedServiceState switch
+        {
+            0 => "Служба x2zapret не установлена.",
+            1 => "Служба x2zapret остановлена.",
+            4 => "Служба x2zapret работает.",
+            7 => "Служба x2zapret приостановлена.",
+            _ => "Служба x2zapret меняет состояние."
+        }));
         Add("Служба Windows BFE", () => WindowsService.State("BFE") == 4
             ? new("Служба Windows BFE", DiagnosticStatus.Passed, "Базовая служба фильтрации работает.")
             : new("Служба Windows BFE", DiagnosticStatus.Error, "Базовая служба фильтрации не работает.",

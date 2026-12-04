@@ -261,7 +261,12 @@ public partial class MainWindow : Window
         timerItem.Click += (_, _) => Dispatcher.Invoke(() => { SelectPage("Tools"); ShowShutdownTool(); ShowFromTray(); });
         menu.Items.Add(timerItem);
         menu.Opening += (_, _) => Dispatcher.Invoke(() => { string? summary = TimerSummary(); timerItem.Visible = summary != null; timerItem.Text = summary ?? ""; });
-        menu.Items.Add("Проверить обновления", null, (_, _) => Dispatcher.Invoke(() => CheckUpdates_Click(this, new RoutedEventArgs())));
+        menu.Items.Add("Проверить обновления", null, (_, _) => Dispatcher.Invoke(() =>
+        {
+            SelectPage("Settings");
+            ShowFromTray();
+            CheckUpdates_Click(this, new RoutedEventArgs());
+        }));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => Dispatcher.Invoke(() => { forceExit = true; Close(); }));
         tray.ContextMenuStrip = menu;
@@ -779,19 +784,30 @@ public partial class MainWindow : Window
     {
         if (checkingUpdate) return;
         checkingUpdate = true;
+        if (!automatic) UpdateStatusText.Text = "Проверяем обновления на GitHub…";
         try
         {
             var update = await updates.CheckAsync(token);
-            if (lifetime.IsCancellationRequested || downloadingUpdate || automatic && !settings.AutoUpdate) return;
+            if (!CanShowResult()) return;
+            bool newVersionFound = update != null && update.Version != availableUpdate?.Version;
             availableUpdate = update;
             UpdateStatusText.Text = update == null ? "У вас последняя доступная версия: " + UpdateManifest.CurrentVersion.ToString(3) + "." :
                 $"Доступна версия {update.Version.ToString(3)} · {update.Size / 1048576.0:F1} МБ. Установка начнётся после вашего подтверждения.";
             InstallUpdateButton.IsEnabled = !busy && update != null;
             Log(UpdateStatusText.Text);
-            if (automatic && update != null)
+            if (automatic && newVersionFound && update != null)
                 tray?.ShowBalloonTip(7000, "Обновление x2zapret", "Доступна версия " + update.Version.ToString(3) + ". Откройте настройки, чтобы установить её.", Forms.ToolTipIcon.Info);
         }
+        catch (Exception error) when (error is not OperationCanceledException && CanShowResult())
+        {
+            UpdateStatusText.Text = availableUpdate is { } known
+                ? $"Проверка GitHub не удалась. Последняя найденная версия — {known.Version.ToString(3)}."
+                : "Не удалось проверить обновления на GitHub. Попробуйте ещё раз.";
+            throw;
+        }
         finally { checkingUpdate = false; }
+
+        bool CanShowResult() => !lifetime.IsCancellationRequested && !downloadingUpdate && (!automatic || settings.AutoUpdate);
     }
 
     private void SaveAutoUpdate_Click(object sender, RoutedEventArgs e)
@@ -857,7 +873,7 @@ public partial class MainWindow : Window
                 ticker.Start();
                 try
                 {
-                    string installer = await updates.DownloadAsync(update, paths, progress, timeout.Token);
+                    string installer = await Task.Run(() => updates.DownloadAsync(update, paths, progress, timeout.Token), timeout.Token);
                     token.ThrowIfCancellationRequested();
                     ticker.Stop();
                     RenderUpdateProgress(new(update.Size, update.Size), rate.Sample(update.Size, transfer.Elapsed));

@@ -40,14 +40,15 @@ public sealed class EngineController(AppPaths paths, IReadOnlyList<Strategy> str
         image?.StartsWith(StrategyCatalog.QuoteWindowsArgument(Path.Combine(paths.Bin, name)) + " ",
             StringComparison.OrdinalIgnoreCase) == true;
 
-    public bool IsRunning => process is { HasExited: false } || OwnsService && WindowsService.State(ServiceName) == 4;
+    internal int OwnedServiceState => OwnsService ? WindowsService.State(ServiceName) : 0;
+    public bool IsRunning => process is { HasExited: false } || OwnedServiceState == 4;
 
     public Task<EngineSnapshot> CaptureAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         CheckForeign();
         using var key = Registry.LocalMachine.OpenSubKey(ServiceKey);
-        bool service = OwnsService && WindowsService.State(ServiceName) == 4;
+        bool service = OwnedServiceState == 4;
         return Task.FromResult(new EngineSnapshot(service ? key?.GetValue("ZZapretStrategy") as string : currentStrategy,
             IsRunning, service));
     }
