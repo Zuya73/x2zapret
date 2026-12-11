@@ -163,9 +163,9 @@ Check("TCP and UDP filter ranges expand independently", () =>
 });
 Check("Ports reject injection, malformed input and invalid boundaries", () =>
 {
-    foreach (string value in new[] { "", "0", "65536", "1-0", "1-65536", "1,,2", "1-2-3", "1&calc", "-1", "+80", "1\n2" })
+    foreach (string value in new[] { "", "0", "65536", "1-0", "1-65536", "1,,2", "1-2-3", "1&calc", "-1", "+80", "1\n2", "443 80", "8\t0-443" })
         Throws<FormatException>(() => Validation.Ports(value));
-    Equal("1,65535,80-443", Validation.Ports("1,65535,80 - 443"));
+    Equal("1,65535,80-443", Validation.Ports(" 1 , 65535, 80 - 443 "));
 });
 Check("IPv4 and IPv6 CIDR boundaries are validated", () =>
 {
@@ -264,6 +264,25 @@ Check("Startup task uses an interactive user and no stored password", () =>
     Assert(!StartupPolicy.OwnsTask(xml.Replace(StartupPolicy.TaskSource, "OtherApplication")));
     Throws<ArgumentException>(() => StartupPolicy.TaskXml(exe, "dir", "somebody & another-user"));
 });
+Check("Unreadable settings JSON allows tray startup without connecting", () =>
+{
+    var directory = Directory.CreateTempSubdirectory("x2zapret-startup-");
+    try
+    {
+        string path = Path.Combine(directory.FullName, "settings.json");
+        Equal(StartupMode.Disabled, StartupPolicy.ReadStartupMode(path));
+        AtomicFile.WriteJson(path, new AppSettings { Startup = StartupMode.TrayAndConnect });
+        Equal(StartupMode.TrayAndConnect, StartupPolicy.ReadStartupMode(path));
+
+        const string invalidJson = "{";
+        File.WriteAllText(path, invalidJson);
+        var fallback = StartupPolicy.ReadStartupMode(path);
+        Assert(StartupPolicy.StartInTray(true, fallback));
+        Assert(!StartupPolicy.ShouldConnect(true, fallback, false));
+        Equal(invalidJson, File.ReadAllText(path));
+    }
+    finally { directory.Delete(recursive: true); }
+});
 await AsyncCheck("Tray-only startup never starts a connection", async () =>
 {
     int calls = 0;
@@ -322,6 +341,36 @@ await AsyncCheck("Verified installers survive fragmented HTTP reads", async () =
         Assert(progress.Values.Zip(progress.Values.Skip(1)).All(pair => pair.First.Received < pair.Second.Received));
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+});
+await AsyncCheck("Update retries reuse the verified installer and replace a damaged copy", async () =>
+{
+    byte[] bytes = new byte[8192]; bytes[0] = (byte)'M'; bytes[1] = (byte)'Z';
+    var directory = Directory.CreateTempSubdirectory("x2zapret-update-");
+    try
+    {
+        string filename = "x2zapret-Setup-2.0.0-x64.exe";
+        var legacy = directory.CreateSubdirectory(Guid.NewGuid().ToString("N"));
+        File.WriteAllBytes(Path.Combine(legacy.FullName, filename), bytes);
+        File.WriteAllText(Path.Combine(legacy.FullName, "keep.txt"), "keep");
+        var info = new AppUpdate(new Version(2, 0, 0), "desktop-v2.0.0",
+            new Uri("https://github.com/Zuya73/x2zapret/releases/download/desktop-v2.0.0/" + filename),
+            bytes.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+        using var online = new System.Net.Http.HttpClient(new DownloadHandler(bytes));
+        using var offline = new System.Net.Http.HttpClient(new DownloadHandler([]));
+        var progress = new QuietDownloadProgress();
+        string file = await UpdateDownloader.DownloadAsync(online, info, directory.FullName, progress, CancellationToken.None);
+        Equal(file, await UpdateDownloader.DownloadAsync(offline, info, directory.FullName, progress, CancellationToken.None));
+        Equal(1, directory.GetFiles(filename, SearchOption.AllDirectories).Length);
+        Assert(File.Exists(Path.Combine(legacy.FullName, "keep.txt")));
+
+        byte[] damaged = (byte[])bytes.Clone();
+        damaged[^1] = 1;
+        File.WriteAllBytes(file, damaged);
+        Equal(file, await UpdateDownloader.DownloadAsync(online, info, directory.FullName, progress, CancellationToken.None));
+        Assert(File.ReadAllBytes(file).SequenceEqual(bytes));
+        Equal(1, directory.GetFiles(filename, SearchOption.AllDirectories).Length);
+    }
+    finally { directory.Delete(recursive: true); }
 });
 Check("Download speed follows transfer samples and returns to zero on a stall", () =>
 {

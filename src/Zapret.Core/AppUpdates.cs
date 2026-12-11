@@ -92,11 +92,20 @@ public static class UpdateDownloader
     {
         if (!UpdateManifest.TrustedDownload(update.DownloadUrl) || update.Size is < 4096 or > UpdateManifest.MaximumInstallerSize ||
             !Regex.IsMatch(update.Sha256, @"^[0-9a-fA-F]{64}$")) throw new InvalidDataException("Не удалось проверить сведения об обновлении. Повторите поиск новой версии.");
-        string folder = Path.Combine(cacheDirectory, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(folder);
-        string partial = Path.Combine(folder, "installer.download");
-        string destination = Path.Combine(folder, $"x2zapret-Setup-{update.Version.ToString(3)}-x64.exe");
-        bool complete = false;
+        Directory.CreateDirectory(cacheDirectory);
+        cancellationToken.ThrowIfCancellationRequested();
+        string filename = $"x2zapret-Setup-{update.Version.ToString(3)}-x64.exe";
+        string folder = Path.Combine(cacheDirectory, update.Sha256.ToLowerInvariant());
+        string destination = Path.Combine(folder, filename);
+        byte[] expectedHash = Convert.FromHexString(update.Sha256);
+        if (await IsVerifiedAsync(destination, update.Size, expectedHash, cancellationToken))
+        {
+            RemoveLegacyCopies(cacheDirectory, filename);
+            progress.Report(new(update.Size, update.Size));
+            return destination;
+        }
+
+        string partial = Path.Combine(cacheDirectory, $"{Guid.NewGuid():N}.download");
         try
         {
             using var response = await client.GetAsync(update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -126,18 +135,54 @@ public static class UpdateDownloader
                 await output.FlushAsync(cancellationToken);
                 output.Flush(flushToDisk: true);
             }
-            if (received != update.Size || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(update.Sha256)))
+            if (received != update.Size || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), expectedHash))
                 throw new InvalidDataException("Скачанный установщик повреждён или отличается от опубликованного. Установка отменена; скачайте обновление ещё раз.");
             using (var header = File.OpenRead(partial))
                 if (header.ReadByte() != 'M' || header.ReadByte() != 'Z') throw new InvalidDataException("Вместо установщика получен другой файл. Установка отменена; попробуйте загрузить обновление позже.");
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(partial, destination);
-            complete = true;
+            Directory.CreateDirectory(folder);
+            File.Move(partial, destination, overwrite: true);
+            RemoveLegacyCopies(cacheDirectory, filename);
             return destination;
         }
         finally
         {
-            if (!complete && Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            File.Delete(partial);
         }
+    }
+
+    private static async Task<bool> IsVerifiedAsync(string path, long size, byte[] hash, CancellationToken token)
+    {
+        try
+        {
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 65536, useAsync: true);
+            if (stream.Length != size || stream.ReadByte() != 'M' || stream.ReadByte() != 'Z') return false;
+            stream.Position = 0;
+            return CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(stream, token), hash);
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private static void RemoveLegacyCopies(string cacheDirectory, string filename)
+    {
+        try
+        {
+            foreach (var directory in new DirectoryInfo(cacheDirectory).EnumerateDirectories())
+            {
+                if (!Guid.TryParseExact(directory.Name, "N", out _) ||
+                    (directory.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                string path = Path.Combine(directory.FullName, filename);
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    File.Delete(path);
+                    if (!directory.EnumerateFileSystemInfos().Any()) directory.Delete();
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }
