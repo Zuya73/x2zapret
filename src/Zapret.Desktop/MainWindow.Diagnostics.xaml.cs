@@ -31,7 +31,7 @@ public partial class MainWindow
     private async Task CollectDiagnosticsAsync(CancellationToken token)
     {
         diagnosticsRunning = true;
-        DiagnosticStatusText.Text = "Проверяем Windows, файлы и доступность сервисов…";
+        DiagnosticStatusText.Text = "Проверяем службы Windows, файлы обхода и доступность сервисов…";
         UpdateDiagnosticControls();
         using var fallback = engine == null ? new EngineController(paths, strategies, Log) : null;
         var diagnosticEngine = engine ?? fallback!;
@@ -76,8 +76,8 @@ public partial class MainWindow
     {
         diagnosticReport = report;
         var issue = report.MainIssue;
-        DiagnosticSummaryTitle.Text = issue == null ? "По проверкам проблем нет" : issue.Name;
-        DiagnosticSummaryDetail.Text = issue == null ? "Файлы движка проверены, контрольные сайты и сервисы ответили." :
+        DiagnosticSummaryTitle.Text = issue == null ? "Проверка завершена без замечаний" : issue.Name;
+        DiagnosticSummaryDetail.Text = issue == null ? "Файлы обхода прошли проверку. Контрольные сайты и сервисы ответили." :
             issue.Detail;
         DiagnosticSummaryAction.Text = issue?.Action;
         DiagnosticSummaryAction.Visibility = issue?.Action == null ? Visibility.Collapsed : Visibility.Visible;
@@ -122,7 +122,7 @@ public partial class MainWindow
         }
         catch (System.Runtime.InteropServices.ExternalException error)
         {
-            DiagnosticStatusText.Text = "Буфер обмена занят. Повторите копирование.";
+            DiagnosticStatusText.Text = "Не удалось скопировать отчёт. Повторите попытку.";
             Log("Копирование диагностики: " + error.Message);
         }
     }

@@ -112,7 +112,7 @@ public partial class MainWindow : Window
         {
             strategies = StrategyCatalog.Load(Path.Combine(paths.Catalogs, "strategies.json"));
             targets = AtomicFile.ReadJson<ProbeTarget[]>(Path.Combine(paths.Catalogs, "targets.json"))
-                ?? throw new InvalidDataException("Не найден список серверов для проверки. Загрузите и распакуйте полный архив программы.");
+                ?? throw new InvalidDataException("Не найден список серверов для проверки. Распакуйте весь архив x2zapret и откройте программу из этой папки.");
             HomeStrategyPicker.ItemsSource = strategies;
             FullTestModeItem.Content = $"Полный · профилей: {strategies.Count}";
             StrategiesGrid.ItemsSource = strategies;
@@ -176,8 +176,8 @@ public partial class MainWindow : Window
             RefreshState(); timer.Start();
             connectionWanted = engine.IsRunning;
             ConfigureConnectionMonitor();
-            StatusText.Text = pendingComponents == null ? "Готово. Выберите профиль или запустите автоподбор." :
-                "Файл движка занят. Повторим проверку при включении обхода.";
+            StatusText.Text = pendingComponents == null ? "Клиент готов к работе." :
+                "Файл движка занят. При включении обхода программа проверит его снова.";
             if (settings.AutoUpdate) { updateTimer.Start(); _ = CheckAutomaticUpdatesAsync(); }
         }
         catch (Exception error)
@@ -185,7 +185,7 @@ public partial class MainWindow : Window
             ready = false;
             startupFailed = true;
             ShowError(UserMessages.Error(error));
-            StatusText.Text = "Не удалось завершить запуск. Запустите проверку во вкладке «Диагностика».";
+            StatusText.Text = "Не удалось запустить клиент. Откройте «Диагностику» и нажмите «Запустить диагностику».";
             SetBusy(true);
             CancelTestsButton.IsEnabled = false;
             SetHeaderStatus("ОШИБКА ЗАПУСКА", false);
@@ -208,7 +208,7 @@ public partial class MainWindow : Window
             if (!busy)
             {
                 RefreshState();
-                StatusText.Text = "Готово. Выберите профиль или запустите автоподбор.";
+                StatusText.Text = "Клиент готов к работе.";
             }
         }
         if (File.Exists(paths.Recovery))
@@ -243,7 +243,7 @@ public partial class MainWindow : Window
     internal void NotifyStartupFailure()
     {
         if (tray == null) CreateTray();
-        tray!.ShowBalloonTip(7000, "x2zapret", "Программа не смогла запуститься полностью. Откройте её через значок рядом с часами, чтобы посмотреть причину.", Forms.ToolTipIcon.Warning);
+        tray!.ShowBalloonTip(7000, "x2zapret", "Не удалось запустить клиент. Откройте x2zapret через значок рядом с часами, чтобы увидеть причину.", Forms.ToolTipIcon.Warning);
     }
 
     private Strategy Selected => HomeStrategyPicker.SelectedItem as Strategy
@@ -258,7 +258,7 @@ public partial class MainWindow : Window
         };
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Открыть x2zapret", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
-        menu.Items.Add("Включить / отключить обход", null, (_, _) => Dispatcher.Invoke(() => Connect_Click(this, new RoutedEventArgs())));
+        menu.Items.Add("Включить или отключить обход", null, (_, _) => Dispatcher.Invoke(() => Connect_Click(this, new RoutedEventArgs())));
         menu.Items.Add("X2 Tools", null, (_, _) => Dispatcher.Invoke(() => { SelectPage("Tools"); ShowFromTray(); }));
         var timerItem = new Forms.ToolStripMenuItem { Visible = false };
         timerItem.Click += (_, _) => Dispatcher.Invoke(() => { SelectPage("Tools"); ShowShutdownTool(); ShowFromTray(); });
@@ -307,13 +307,13 @@ public partial class MainWindow : Window
         {
             (PageTitle.Text, PageSubtitle.Text) = page switch
             {
-                "Tests" => ("Автоподбор", "Подберём настройки для вашего интернета."),
-                "Strategies" => ("Профили", "Выберите готовые настройки подключения."),
-                "Diagnostics" => ("Диагностика", "Проверим, что мешает подключению."),
-                "Settings" => ("Настройки", "Запуск, подключение и обновления программы."),
-                "Tools" => ("X2 Tools", "Полезные инструменты для вашего компьютера."),
-                "Logs" => ("Журнал", "Здесь видно, что делала программа и где возникла ошибка."),
-                _ => ("Обзор", "Включите обход и проверьте доступ к сайтам.")
+                "Tests" => ("Автоподбор", "Проверьте, какие профили подходят для вашей сети."),
+                "Strategies" => ("Профили", "Выберите профиль для следующего запуска обхода."),
+                "Diagnostics" => ("Диагностика", "Проверьте файлы обхода, службы Windows и доступ к сервисам."),
+                "Settings" => ("Настройки", "Автозапуск, параметры обхода и обновления."),
+                "Tools" => ("X2 Tools", "Сведения о ПК, тесты диска и сети, таймер."),
+                "Logs" => ("Журнал", "События и ошибки клиента."),
+                _ => ("Обзор", "Управляйте обходом и проверяйте доступ к сервисам.")
             };
         });
     }
@@ -328,7 +328,7 @@ public partial class MainWindow : Window
         operationCancellation = new CancellationTokenSource();
         try { await action(operationCancellation.Token); StatusText.Text = "Готово."; }
         catch (OperationCanceledException) { StatusText.Text = "Операция отменена."; Log("Операция отменена."); }
-        catch (Exception error) { ShowError(UserMessages.Error(error)); Log("ОШИБКА: " + error.Message); StatusText.Text = "Не удалось завершить действие. Причина указана выше."; }
+        catch (Exception error) { ShowError(UserMessages.Error(error)); Log("ОШИБКА: " + error.Message); StatusText.Text = "Действие завершилось с ошибкой. Подробности в сообщении выше."; }
         finally
         {
             operationCancellation.Dispose(); operationCancellation = null;
@@ -368,11 +368,11 @@ public partial class MainWindow : Window
         bool running = engine.IsRunning;
         ConnectionTitle.Text = running ? "Обход включён" : "Обход отключён";
         StateDot.Fill = running ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("SubtleBrush");
-        ConnectionDetail.Text = running ? "Доступ к сайтам проверяется отдельно. Результаты есть в «Диагностике»." : "Выберите профиль или запустите автоподбор.";
+        ConnectionDetail.Text = running ? "Чтобы проверить доступ, нажмите «Проверить Discord и YouTube»." : "Выберите профиль вручную или воспользуйтесь автоподбором.";
         ConnectButton.Content = running ? "Отключить обход" : "Включить обход";
         ServiceButton.Content = engine.OwnsService ? "Отключить фоновое подключение" : "Включить фоновое подключение";
-        ServiceText.Text = engine.OwnsService ? "Обход работает как служба Windows и может оставаться включённым после полного выхода из программы." :
-            engine.ServiceInstalled ? "Найдена другая установленная версия zapret. Откройте «Диагностику», чтобы проверить конфликт." : "Сейчас обход работает только вместе с программой. Включите фоновое подключение, чтобы он работал и после выхода.";
+        ServiceText.Text = engine.OwnsService ? "Служба Windows настроена. Обход может работать после выхода из x2zapret." :
+            engine.ServiceInstalled ? "Найдена служба другой версии zapret. Проверьте её в «Диагностике»." : "Включите фоновое подключение, чтобы обход работал после выхода из x2zapret.";
         ActiveStrategyText.Text = "Текущий профиль: " + (running ? strategies.FirstOrDefault(x => x.Id == activeStrategy)?.Name ?? "служба Windows" : "—");
         if (tray != null) tray.Text = running ? "x2zapret · обход включён" : "x2zapret · остановлен";
         RenderConnectionHealth(running);
@@ -464,7 +464,7 @@ public partial class MainWindow : Window
                 await EnsureEngineReadyAsync(token);
                 await engine.StartAsync(Selected, settings, token); activeStrategy = Selected.Id; connectionWanted = true;
             }
-        }, "Переключение подключения");
+        }, "Переключение режима обхода…");
     }
 
     private async void Service_Click(object sender, RoutedEventArgs e)
@@ -478,7 +478,7 @@ public partial class MainWindow : Window
                 await EnsureEngineReadyAsync(token);
                 await engine.InstallServiceAsync(Selected, settings, token); activeStrategy = Selected.Id; connectionWanted = true;
             }
-        }, "Настройка автозапуска");
+        }, "Настройка фонового подключения…");
     }
 
     private void HomeStrategy_Changed(object sender, SelectionChangedEventArgs e)
@@ -521,7 +521,7 @@ public partial class MainWindow : Window
             : strategies.ToArray();
         await Execute(async token =>
         {
-            if (File.Exists(paths.Recovery)) throw new InvalidOperationException("Сначала завершите восстановление предыдущего теста: перезапустите приложение.");
+            if (File.Exists(paths.Recovery)) throw new InvalidOperationException("Перезапустите x2zapret, чтобы восстановить подключение после прерванной проверки.");
             await EnsureEngineReadyAsync(token);
             var selectedTargets = mode == TestMode.Dpi ? await maintenance.LoadDpiTargetsAsync(token) : mode == TestMode.Quick
                 ? targets.Where(x => new[] { "DiscordMain", "DiscordGateway", "DiscordCDN", "YouTubeWeb", "YouTubeImage", "GoogleMain" }.Contains(x.Id)).ToArray()
@@ -530,7 +530,7 @@ public partial class MainWindow : Window
             probeRows.Clear(); lastSession = null; ExportTestsButton.IsEnabled = false; AdviceBox.Visibility = Visibility.Collapsed;
             RecommendationTitle.Text = "Идёт проверка соединения";
             ConnectionTitle.Text = "Идёт автоподбор";
-            ConnectionDetail.Text = "Подключение временно переключается между профилями.";
+            ConnectionDetail.Text = "Временно переключаем профили обхода.";
             RecommendationDetail.Text = "По завершении прежнее подключение будет восстановлено.";
             OperationProgress.IsIndeterminate = false;
             var progress = new Progress<TestProgress>(p =>
@@ -557,8 +557,8 @@ public partial class MainWindow : Window
                 string? recommended = strategies.FirstOrDefault(x => x.Id == lastSession.RecommendedStrategyId)?.Name;
                 RecommendationTitle.Text = lastSession.Cancelled ? "Проверка отменена" : recommended != null ? "Рекомендуем: " + recommended : "Подходящий профиль не найден";
                 RecommendationDetail.Text = lastSession.Cancelled ? "Прежнее подключение восстановлено. Результаты завершённых проверок сохранены." :
-                    recommended != null ? "Этот профиль прошёл две проверки. Нажмите «Включить рекомендованный профиль», чтобы использовать его." :
-                    "Ни один профиль не прошёл проверку. Ниже — что можно попробовать.";
+                    recommended != null ? "Профиль прошёл основную и повторную проверку. Чтобы применить его, нажмите «Включить рекомендованный профиль»." :
+                    "Ни один профиль не подтвердил доступ к нужным сервисам. Возможные действия указаны ниже.";
                 if (!lastSession.Cancelled && recommended == null)
                 {
                     AdviceText.Text = string.Join("\n", AutoselectAdvice.For(lastSession).Select((tip, i) => $"{i + 1}. {tip}"));
@@ -667,8 +667,8 @@ public partial class MainWindow : Window
             }
             Log(mode switch
             {
-                StartupMode.Tray => "Включён запуск приложения вместе с Windows в трее.",
-                StartupMode.TrayAndConnect => "Включён запуск в трее с автоматическим подключением.",
+                StartupMode.Tray => "При входе в Windows x2zapret будет запускаться рядом с часами.",
+                StartupMode.TrayAndConnect => "При входе в Windows x2zapret будет запускаться и включать обход.",
                 _ => "Автозапуск приложения отключён."
             });
         }, "Сохранение автозапуска");
@@ -739,12 +739,12 @@ public partial class MainWindow : Window
     private async void ClearCache_Click(object sender, RoutedEventArgs e)
     {
         if (maintenance == null) return;
-        if (MessageBox.Show(this, "Будут удалены временные файлы Discord. Это может помочь при проблемах с загрузкой приложения. Сначала полностью закройте Discord, включая значок рядом с часами. Очистить кэш?", "Кэш Discord", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, "Очистка удалит временные файлы Discord. Перед очисткой полностью закройте Discord через меню значка рядом с часами. Продолжить?", "Кэш Discord", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         await Execute(_ => { maintenance.ClearDiscordCache(); Log("Кэш Discord очищен."); return Task.CompletedTask; }, "Очистка кэша");
     }
     private async void Timestamps_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "Некоторым профилям нужна настройка TCP timestamps — временные метки в сетевых пакетах Windows. Меняйте её, только если это требуется выбранному профилю. Включить?", "TCP timestamps", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, "Включить временные метки TCP в сетевых пакетах Windows? Используйте эту настройку, если она требуется выбранному профилю.", "TCP timestamps", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         await Execute(async token =>
         {
             var result = await ProcessRunner.RunAsync(ProcessRunner.SystemTool("netsh.exe"), ["interface", "tcp", "set", "global", "timestamps=enabled"], TimeSpan.FromSeconds(15), token);
@@ -754,7 +754,7 @@ public partial class MainWindow : Window
     }
     private async void UpdateIpSet_Click(object sender, RoutedEventArgs e)
     {
-        if (maintenance != null) await Execute(async token => { await maintenance.UpdateIpSetAsync(token); Log("IPSet обновлён. Изменения применятся после перезапуска движка."); }, "Загрузка IPSet");
+        if (maintenance != null) await Execute(async token => { await maintenance.UpdateIpSetAsync(token); Log("Список IP-адресов обновлён. Отключите и снова включите обход, чтобы применить изменения."); }, "Загрузка IPSet");
     }
     private async void UpdateHosts_Click(object sender, RoutedEventArgs e)
     {
@@ -795,7 +795,7 @@ public partial class MainWindow : Window
             bool newVersionFound = update != null && update.Version != availableUpdate?.Version;
             availableUpdate = update;
             UpdateStatusText.Text = update == null ? "У вас последняя доступная версия: " + UpdateManifest.CurrentVersion.ToString(3) + "." :
-                $"Доступна версия {update.Version.ToString(3)} · {update.Size / 1048576.0:F1} МБ. Установка начнётся после вашего подтверждения.";
+                $"Доступна версия {update.Version.ToString(3)} · {update.Size / 1048576.0:F1} МиБ.";
             InstallUpdateButton.IsEnabled = !busy && update != null;
             Log(UpdateStatusText.Text);
             if (automatic && newVersionFound && update != null)
@@ -804,7 +804,7 @@ public partial class MainWindow : Window
         catch (Exception error) when (error is not OperationCanceledException && CanShowResult())
         {
             UpdateStatusText.Text = availableUpdate is { } known
-                ? $"Проверка GitHub не удалась. Последняя найденная версия — {known.Version.ToString(3)}."
+                ? $"Не удалось проверить обновления. Ранее найдена версия {known.Version.ToString(3)}."
                 : "Не удалось проверить обновления на GitHub. Попробуйте ещё раз.";
             throw;
         }
@@ -847,7 +847,7 @@ public partial class MainWindow : Window
     private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
     {
         if (!ready || busy || availableUpdate is not { } update) return;
-        if (MessageBox.Show(this, $"Скачать и установить x2zapret {update.Version.ToString(3)}? Приложение и подключение будут остановлены для обновления. Настройки и списки сохранятся.",
+        if (MessageBox.Show(this, $"Скачать и установить x2zapret {update.Version.ToString(3)}? Во время установки x2zapret закроется, а обход временно остановится. Настройки и списки сохранятся.",
             "Обновление x2zapret", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         downloadingUpdate = true;
         try
@@ -881,7 +881,7 @@ public partial class MainWindow : Window
                     ticker.Stop();
                     RenderUpdateProgress(new(update.Size, update.Size), rate.Sample(update.Size, transfer.Elapsed));
                     CancelUpdateButton.IsEnabled = false;
-                    UpdateStatusText.Text = "Установщик проверен. Открываем установку…";
+                    UpdateStatusText.Text = "Установщик проверен. Открываем мастер установки…";
                     // The installer waits for this process and records the service state before stopping it.
                     var launch = new ProcessStartInfo(installer) { UseShellExecute = true };
                     launch.ArgumentList.Add("/UPDATEPID=" + Environment.ProcessId);
@@ -900,7 +900,7 @@ public partial class MainWindow : Window
                 }
                 catch
                 {
-                    UpdateStatusText.Text = "Обновление не установлено. Причина указана в сообщении об ошибке.";
+                    UpdateStatusText.Text = "Не удалось подготовить обновление. Подробности в сообщении об ошибке.";
                     throw;
                 }
                 finally
@@ -969,6 +969,6 @@ public partial class MainWindow : Window
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
-        { ShowError("Не удалось открыть " + target + ". Откройте адрес вручную. " + UserMessages.Error(error)); }
+        { ShowError("Не удалось открыть " + target + ". Откройте ссылку или путь вручную. " + UserMessages.Error(error)); }
     }
 }

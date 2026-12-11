@@ -99,7 +99,7 @@ internal sealed class HardwarePcInformation : IPcInformationSource, IDisposable
             }
             if (category == "smart") warnings.Add("Это показатели самодиагностики диска. RAW — исходное значение счётчика; его смысл зависит от модели. Ноль в одном поле не означает, что весь диск исправен.");
             if (category == "spd") warnings.Add("SPD — сведения, записанные производителем в модуль памяти. Здесь показаны доступные характеристики DDR4/DDR5, а не текущие настройки разгона. Программа не меняет память и профили XMP/EXPO.");
-            if (rows.Count == 0) warnings.Add("Оборудование не передало эти данные. Для процессора, платы и памяти может потребоваться драйвер PawnIO — кнопка «Включить датчики процессора и памяти».");
+            if (rows.Count == 0) warnings.Add("Оборудование не передало эти данные. Для показаний процессора, платы и памяти может потребоваться PawnIO. Используйте кнопку «Установить драйвер датчиков».");
             return new(category, entry.Title, frame.CapturedAt, rows, warnings.Distinct().ToArray());
         }
         catch (OperationCanceledException) { throw; }

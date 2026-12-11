@@ -19,11 +19,11 @@ public partial class MainWindow
         StartTelegramProxyButton.IsEnabled = false;
         CancelTelegramProxyButton.Visibility = Visibility.Visible;
         TelegramProxyFolderButton.Visibility = Visibility.Collapsed;
-        TelegramProxyStatus.Text = "Проверяем файл TG WS Proxy…";
+        TelegramProxyStatus.Text = "Готовим прокси для Telegram…";
         var progress = new Progress<int>(percent =>
         {
             if (telegramProxyOperation == cancellation && !cancellation.IsCancellationRequested)
-                TelegramProxyStatus.Text = $"Скачиваем TG WS Proxy… {percent}%";
+                TelegramProxyStatus.Text = $"Скачиваем TG WS Proxy · {percent} %";
         });
 
         try
@@ -34,11 +34,11 @@ public partial class MainWindow
             try
             {
                 TelegramProxy.LaunchFromExplorer(executable.Name);
-                TelegramProxyStatus.Text = "В меню TG WS Proxy рядом с часами выберите «Открыть в Telegram».";
+                TelegramProxyStatus.Text = "Откройте меню значка TG WS Proxy рядом с часами, выберите «Открыть в Telegram» и подтвердите подключение в Telegram Desktop.";
             }
             catch (Exception error) when (error is COMException or InvalidOperationException or RuntimeBinderException)
             {
-                TelegramProxyStatus.Text = "Не удалось запустить TG WS Proxy. Откройте папку прокси и запустите TgWsProxy_windows.exe.";
+                TelegramProxyStatus.Text = "Не удалось запустить прокси. Нажмите «Открыть папку прокси» и запустите TgWsProxy_windows.exe.";
                 Log("TG WS Proxy — " + error.Message);
             }
         }
@@ -54,7 +54,7 @@ public partial class MainWindow
         catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or TimeoutException)
         {
             TelegramProxyStatus.Text = error is UnauthorizedAccessException
-                ? "Нет доступа к папке прокси. Проверьте права на папку данных x2zapret."
+                ? "Не удалось открыть папку прокси. Проверьте права доступа к папке данных x2zapret."
                 : error.Message;
             Log("TG WS Proxy — " + error.Message);
         }

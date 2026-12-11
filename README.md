@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/Zuya73/x2zapret/releases/latest"><b>Скачать x2zapret</b></a> ·
   <a href="docs/USER-GUIDE.md">Руководство</a> ·
-  <a href="docs/releases/0.2.20.md">Что нового</a> ·
+  <a href="docs/releases/0.2.21.md">Что нового</a> ·
   <a href="https://github.com/Zuya73/x2zapret/issues">Сообщить об ошибке</a>
 </p>
 
@@ -102,7 +102,7 @@
 | **Установщик (рекомендуется)** | `x2zapret-Setup-<версия>-x64.exe` |
 | **Без установки** | `x2zapret-<версия>-win-x64.zip` |
 
-> Ветка `main` содержит версию **0.2.20**. Кнопка загрузки ведёт на последний опубликованный релиз.
+> Ветка `main` содержит версию **0.2.21**. Кнопка загрузки ведёт на последний опубликованный релиз.
 
 ### Системные требования
 
