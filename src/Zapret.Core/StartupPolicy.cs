@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Xml.Linq;
 
 namespace Zapret.Core;
@@ -11,6 +12,16 @@ public static class StartupPolicy
 
     public static bool StartInTray(bool startupInvocation, StartupMode mode) =>
         startupInvocation && mode is StartupMode.Tray or StartupMode.TrayAndConnect;
+
+    public static StartupMode ReadStartupMode(string settingsPath)
+    {
+        try { return AtomicFile.ReadJson<AppSettings>(settingsPath)?.Startup ?? StartupMode.Disabled; }
+        catch (JsonException)
+        {
+            // Let normal initialization back up the damaged settings and report the problem.
+            return StartupMode.Tray;
+        }
+    }
 
     public static bool ShouldConnect(bool startupInvocation, StartupMode mode, bool engineRunning) =>
         startupInvocation && mode == StartupMode.TrayAndConnect && !engineRunning;

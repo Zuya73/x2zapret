@@ -195,18 +195,21 @@ public partial class MainWindow : Window
 
     internal async Task EnsureEngineReadyAsync(CancellationToken token)
     {
-        if (pendingComponents == null || engine == null) return;
-        try { await engine.SynchronizeComponentsAsync(settings, false, token); }
-        catch (EngineFileInUseException error)
+        if (engine == null) return;
+        if (pendingComponents != null)
         {
-            pendingComponents = error;
-            throw;
-        }
-        pendingComponents = null;
-        if (!busy)
-        {
-            RefreshState();
-            StatusText.Text = "Готово. Выберите профиль или запустите автоподбор.";
+            try { await engine.SynchronizeComponentsAsync(settings, false, token); }
+            catch (EngineFileInUseException error)
+            {
+                pendingComponents = error;
+                throw;
+            }
+            pendingComponents = null;
+            if (!busy)
+            {
+                RefreshState();
+                StatusText.Text = "Готово. Выберите профиль или запустите автоподбор.";
+            }
         }
         if (File.Exists(paths.Recovery))
             throw new InvalidOperationException("Файлы движка готовы. Перезапустите x2zapret, чтобы восстановить подключение после прерванной проверки.");

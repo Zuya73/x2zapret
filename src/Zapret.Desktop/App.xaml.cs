@@ -92,8 +92,8 @@ public partial class App : Application
         {
             try
             {
-                var settings = AtomicFile.ReadJson<AppSettings>(new AppPaths().Settings) ?? new();
-                if (!StartupPolicy.StartInTray(true, settings.Startup)) { Shutdown(); return; }
+                var mode = StartupPolicy.ReadStartupMode(new AppPaths().Settings);
+                if (!StartupPolicy.StartInTray(true, mode)) { Shutdown(); return; }
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
             }
             catch (Exception error)
@@ -159,6 +159,23 @@ public partial class App : Application
                     check.Detail.Contains("занят", StringComparison.Ordinal)))
                     throw new InvalidOperationException("Diagnostics did not identify a locked engine file.");
                 lockedDriver.Dispose();
+                File.WriteAllText(scratchPaths.Recovery, "{}");
+                try
+                {
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        try
+                        {
+                            await window.EnsureEngineReadyAsync(CancellationToken.None);
+                        }
+                        catch (InvalidOperationException error) when (error.Message.Contains("Перезапустите x2zapret", StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+                        throw new InvalidOperationException("The startup check allowed a connection with a pending recovery journal.");
+                    }
+                }
+                finally { File.Delete(scratchPaths.Recovery); }
                 await window.EnsureEngineReadyAsync(CancellationToken.None);
                 if (window.EngineUpdatePending)
                     throw new InvalidOperationException("The startup check did not finish updating the engine after the driver was unlocked.");

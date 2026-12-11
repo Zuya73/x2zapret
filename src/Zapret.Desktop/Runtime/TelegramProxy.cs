@@ -20,6 +20,13 @@ internal static class TelegramProxy
         string directory = CacheDirectory(dataRoot);
         EnsureRegularDirectory(dataRoot);
         EnsureRegularDirectory(directory);
+        // The desktop instance and the proxy button serialize preparation.
+        foreach (string abandoned in Directory.EnumerateFiles(directory, "*.download"))
+        {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(abandoned), "N", out _)) continue;
+            try { File.Delete(abandoned); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
         string path = Path.Combine(directory, FileName);
         if (await OpenVerifiedAsync(path, cancellationToken) is { } cached)
             return cached;

@@ -68,15 +68,16 @@ public static class Validation
 {
     public static string Ports(string value)
     {
-        var parts = value.Replace(" ", "").Split(',');
+        var parts = value.Split(',', StringSplitOptions.TrimEntries);
         if (parts.Length == 0 || parts.Any(x => x.Length == 0)) throw new FormatException("Укажите порты, например 1024-1934,1936-65535.");
-        foreach (var item in parts)
+        for (int i = 0; i < parts.Length; i++)
         {
-            var pair = item.Split('-');
+            var pair = parts[i].Split('-', StringSplitOptions.TrimEntries);
             if (pair.Length is < 1 or > 2 || !int.TryParse(pair[0], out int first) || first is < 1 or > 65535 ||
                 pair[0].Any(c => !char.IsAsciiDigit(c))) throw new FormatException("Порт должен быть от 1 до 65535.");
             if (pair.Length == 2 && (!int.TryParse(pair[1], out int last) || last < first || last > 65535 ||
                 pair[1].Any(c => !char.IsAsciiDigit(c)))) throw new FormatException("Некорректный диапазон портов.");
+            parts[i] = string.Join('-', pair);
         }
         return string.Join(',', parts);
     }
