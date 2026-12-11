@@ -116,6 +116,17 @@
               </DockPanel></Border>
             </Grid>
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Профиль подключения" Style="{StaticResource Heading}" /><ComboBox x:Name="HomeStrategyPicker" SelectionChanged="HomeStrategy_Changed" AutomationProperties.Name="Профиль подключения" /><TextBlock x:Name="StrategyDescription" Style="{StaticResource Muted}" Margin="0,12,0,0" /><Border Style="{StaticResource Divider}" Margin="0,18,0,14" /><TextBlock Text="Включённый обход ещё не означает, что сайты доступны. Программа проверяет их отдельно; просмотр видео и голосовой чат проверяйте в самих сервисах." Style="{StaticResource Muted}" Foreground="{DynamicResource SubtleBrush}" FontSize="12" LineHeight="19" /></StackPanel></Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Telegram Desktop" Style="{StaticResource Heading}" />
+                <TextBlock x:Name="TelegramProxyStatus" Text="Подключение через TG WS Proxy от Flowseal. При первом запуске скачается около 21 МБ." Style="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite" />
+                <WrapPanel Margin="0,12,0,0">
+                  <Button x:Name="StartTelegramProxyButton" Content="Запустить прокси" Click="StartTelegramProxy_Click" Margin="0,0,8,0" />
+                  <Button x:Name="CancelTelegramProxyButton" Content="Отмена" Click="CancelTelegramProxy_Click" Visibility="Collapsed" Margin="0,0,8,0" />
+                  <Button x:Name="TelegramProxyFolderButton" Content="Открыть папку прокси" Click="OpenTelegramProxyFolder_Click" Visibility="Collapsed" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
           </StackPanel>
           <StackPanel x:Name="TestsPanel" Visibility="Collapsed">
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Подбор профиля подключения" Style="{StaticResource Heading}" /><TextBlock Text="Сначала проверим интернет без обхода, затем попробуем разные профили. Лучшие варианты проверим ещё раз." Style="{StaticResource Muted}" /><Grid Margin="0,20,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="12" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><ComboBox x:Name="TestModePicker" ToolTip="Быстрый режим проверит несколько профилей. Полный — все профили. Режим DPI дополнительно проверит передачу тестовых данных." SelectedIndex="0"><ComboBoxItem Content="Быстрый · 5 профилей" /><ComboBoxItem x:Name="FullTestModeItem" Content="Полный · все профили" /><ComboBoxItem Content="Передача данных · DPI" /></ComboBox><Button x:Name="StartTestsButton" Grid.Column="2" Content="Начать проверку" Style="{StaticResource Primary}" Click="StartTests_Click" /><Button x:Name="CancelTestsButton" Grid.Column="4" Content="Отмена" IsEnabled="False" Click="CancelTests_Click" /></Grid><CheckBox x:Name="OnlySelectedCheck" Content="Проверить только выбранный профиль" /><TextBlock Text="Во время подбора интернет может ненадолго прерываться. Результат подходит для сети, к которой вы подключены сейчас. Видео и голосовой чат проверяйте отдельно." Style="{StaticResource Muted}" FontSize="12" Margin="0,8,0,0" /></StackPanel></Border>
