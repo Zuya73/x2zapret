@@ -84,7 +84,7 @@ public partial class MainWindow
         pcCancellation = cancellation;
         int request = ++pcRequest;
         pcSection = null; PcRowsGrid.ItemsSource = null; PcWarningText.Text = "";
-        PcStatusText.Text = "Загружаем раздел: " + category.Title + "…";
+        PcStatusText.Text = "Собираем сведения · " + category.Title + "…";
         PcCancelButton.IsEnabled = true;
         try
         {
@@ -190,7 +190,7 @@ public partial class MainWindow
         try
         {
             bool reboot = await PawnDriver.InstallAsync(cancellation.Token); installed = true; pawnRebootRequired = reboot;
-            PcStatusText.Text = reboot ? "Драйвер установлен. Windows запросила перезагрузку." : "Драйвер установлен. Обновляю показания…";
+            PcStatusText.Text = reboot ? "Драйвер установлен. Windows запросила перезагрузку." : "Драйвер установлен. Обновляем показания…";
         }
         catch (OperationCanceledException) { PcStatusText.Text = "Скачивание драйвера отменено."; }
         catch (Exception error) { PcStatusText.Text = "Не удалось установить PawnIO: " + error.Message; }

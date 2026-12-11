@@ -76,7 +76,7 @@ public partial class MainWindow
         var visibility = advancedTools ? Visibility.Visible : Visibility.Collapsed;
         DiskAdvancedOptions.Visibility = QualityRouteCheck.Visibility = SpeedModePicker.Visibility = SensorCsvButton.Visibility = PcPrivateCheck.Visibility = visibility;
         AdvancedToolsButton.Style = (Style)FindResource(advancedTools ? "ChipActive" : "Chip");
-        AdvancedToolsButton.ToolTip = advancedTools ? "Скрыть возможности для опытных" : "Для опытных: дополнительные настройки и инструменты";
+        AdvancedToolsButton.ToolTip = advancedTools ? "Скрыть дополнительные настройки и инструменты" : "Показать дополнительные настройки и инструменты";
         if (!advancedTools)
         { QualityRouteCheck.IsChecked = false; PcPrivateCheck.IsChecked = false; DiskSizePicker.SelectedIndex = 1; DiskModePicker.SelectedIndex = 0; SpeedModePicker.SelectedIndex = 0; }
         UpdatePawnState();
@@ -302,9 +302,9 @@ public partial class MainWindow
                 qualityReport = null; QualityRowsGrid.ItemsSource = null; QualityRouteText.Text = "";
                 qualityReport = await NetworkTools.QualityAsync(target, gateway, route, new Progress<string>(s => NetworkStageText.Text = s), timeout.Token);
                 RenderQualityReport(qualityReport);
-                NetworkStageText.Text = "Проверка завершена. Отсутствие ответа на тестовый запрос само по себе не доказывает обрыв интернета.";
+                NetworkStageText.Text = "Проверка завершена. Некоторые серверы пропускают тестовые запросы даже при работающем интернете.";
             }
-            catch (OperationCanceledException) { NetworkStageText.Text = token.IsCancellationRequested ? "Проверка отменена." : "Проверка заняла слишком много времени и остановлена. Попробуйте ещё раз."; throw; }
+            catch (OperationCanceledException) { NetworkStageText.Text = token.IsCancellationRequested ? "Проверка отменена." : "Истекло время проверки. Повторите попытку."; throw; }
             finally { extendedRunning = false; }
         }, "Проверка качества интернета…");
     }

@@ -70,14 +70,14 @@ public partial class MainWindow
     private void RenderConnectionHealth(bool running)
     {
         if (connectionHealth == null)
-        { ConnectionDetail.Text = running ? "Обход включён. Доступ к сайтам ещё не проверен." : "Выберите профиль или запустите автоподбор."; return; }
+        { ConnectionDetail.Text = running ? "Чтобы проверить доступ, нажмите «Проверить Discord и YouTube»." : "Выберите профиль вручную или воспользуйтесь автоподбором."; return; }
         bool fresh = DateTimeOffset.UtcNow - connectionHealth.CapturedAt < TimeSpan.FromMinutes(2);
-        ConnectionTitle.Text = !running ? "Обход отключён" : !fresh ? "Ожидается проверка" :
-            connectionHealth.ServicesAvailable ? "Сайты отвечают" : connectionHealth.InternetAvailable ? "Есть проблемы с доступом" : "Интернет не проверен";
+        ConnectionTitle.Text = !running ? "Обход отключён" : !fresh ? "Нужна новая проверка" :
+            connectionHealth.ServicesAvailable ? "Сервисы отвечают" : connectionHealth.InternetAvailable ? "Доступ не подтверждён" : "Нет ответа от сайтов";
         ConnectionDetail.Text = connectionHealth.Summary + $"\nПроверено в {connectionHealth.CapturedAt.ToLocalTime():HH:mm:ss}" +
             (fresh ? "" : " · результат устарел");
         if (running && (!fresh || !connectionHealth.ServicesAvailable)) StateDot.Fill = (Brush)FindResource("WarningDotBrush");
-        if (tray != null) tray.Text = "x2zapret · " + (running && fresh && connectionHealth.ServicesAvailable ? "сайты отвечают" : running ? "обход включён" : "остановлен");
+        if (tray != null) tray.Text = "x2zapret · " + (running && fresh && connectionHealth.ServicesAvailable ? "сервисы отвечают" : running ? "обход включён" : "обход отключён");
     }
     private async Task RecoverConnectionAsync()
     {
@@ -115,7 +115,7 @@ public partial class MainWindow
                 }
                 else
                 {
-                    Log("Другой подходящий профиль не найден. Возвращён прежний профиль; перед новой попыткой будет пауза.");
+                    Log("Другой профиль подобрать не удалось. Возвращён прежний профиль.");
                     tray?.ShowBalloonTip(6000, "x2zapret", "Сайты пока не отвечают на проверку. Возвращён прежний профиль. Откройте «Диагностику».", System.Windows.Forms.ToolTipIcon.Warning);
                 }
             }

@@ -12,7 +12,7 @@ public partial class MainWindow
     private async void FlushDns_Click(object sender, RoutedEventArgs e) => await RepairNetworkAsync(full: false);
     private async void ResetNetwork_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "Будут сброшены сетевые настройки Windows (Winsock и TCP/IP). Вручную заданные IP-адреса и DNS станут автоматическими, сохранённые сети Wi-Fi и пароли останутся. VPN может понадобиться подключить заново. После сброса нужно перезагрузить компьютер. Продолжить?",
+        if (MessageBox.Show(this, "Сброс вернёт настройки Winsock и TCP/IP к стандартным, включая вручную заданные IP-адреса и DNS. Сохранённые сети Wi-Fi и пароли останутся. После сброса перезагрузите компьютер. Продолжить?",
             "Полный сброс сети", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         await RepairNetworkAsync(full: true);
     }
@@ -28,8 +28,8 @@ public partial class MainWindow
             {
                 ShowRepairStatus(step.Description + "…");
                 var result = await ProcessRunner.RunAsync(ProcessRunner.SystemTool(step.Tool), step.Arguments, TimeSpan.FromSeconds(30), token);
-                if (result.ExitCode == 0) Log("Починка сети: " + step.Description + " — выполнено.");
-                else { failed.Add(step.Description); Log($"Починка сети: {step.Description} — код {result.ExitCode}. {result.Output} {result.Error}".Trim()); }
+                if (result.ExitCode == 0) Log("Сеть · " + step.Description + " — выполнено.");
+                else { failed.Add(step.Description); Log($"Сеть · {step.Description} — код {result.ExitCode}. {result.Output} {result.Error}".Trim()); }
             }
             if (failed.Count == steps.Count) throw new InvalidOperationException("Windows не выполнила починку сети. Подробности — в разделе «Журнал».");
             string text = full ? "Сетевые настройки сброшены. Перезагрузите компьютер, чтобы изменения вступили в силу." :
@@ -70,7 +70,7 @@ public partial class MainWindow
         IReadOnlyList<DnsAdapter> adapters;
         try { adapters = NetworkTools.DnsAdapters(); }
         catch (NetworkInformationException error) { ShowError("Не удалось получить список подключений: " + error.Message); return; }
-        if (adapters.Count == 0) { ShowError("Не найдено активное подключение к интернету. Подключитесь к сети и повторите."); return; }
+        if (adapters.Count == 0) { ShowError("Не найдено активное подключение. Подключитесь к сети и повторите попытку."); return; }
         string target = preset == null ? "автоматический DNS (от роутера или провайдера)" : $"DNS {preset.Name} ({preset.IPv4[0]})";
         if (MessageBox.Show(this, $"Установить {target} для подключений: {string.Join(", ", adapters.Select(a => a.Name))}?",
             "DNS-сервер", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
