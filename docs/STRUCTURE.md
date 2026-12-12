@@ -24,6 +24,13 @@
 | `Directory.Build.props` | Общие параметры .NET-проектов и номер версии |
 | `global.json` | Выбор версии .NET SDK для сборки |
 
+## Оформление клиента и установщика
+
+- Общие шаблоны кнопок, переключателей, таблиц и индикаторов находятся в `src/Zapret.Desktop/App.xaml`. Файлы `Themes/Dark.xaml` и `Themes/Light.xaml` должны предоставлять одинаковые ключи ресурсов.
+- `MainWindow.xaml` задаёт расположение блоков. `HeroLayout_SizeChanged` в `MainWindow.xaml.cs` перестраивает «Обзор» по доступной ширине в логических единицах WPF.
+- `Runtime/PageTransitions.cs` переключает страницы и запоминает прокрутку. `Runtime/SmoothScroll.cs` обрабатывает колесо мыши. `Runtime/Motion.cs` управляет анимациями кнопок, переключателей и карточек.
+- Мастер установки и удаления описан в `build/installer.nsi`. В `build/branding` лежат оригиналы SVG и растровые версии BMP для NSIS. Баннер страницы проекта находится в `docs/images`.
+
 ## Где менять тексты
 
 Основная разметка окна — `src/Zapret.Desktop/MainWindow.xaml`. Сообщения, которые меняются во время работы, находятся в `MainWindow*.xaml.cs`. Общие пояснения к системным ошибкам — в `Runtime/UserMessages.cs`.

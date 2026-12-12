@@ -40,6 +40,17 @@ internal static class MotionChecks
             window.PageScroll.RaiseEvent(wheel);
             await Task.Delay(320);
             Require(wheel.Handled && window.PageScroll.VerticalOffset > remembered, "Mouse wheel scrolls the outer page smoothly");
+            // A programmatic scroll must replace the last completed wheel target.
+            window.PageScroll.ScrollToTop();
+            await Task.Delay(100);
+            double distance = SystemParameters.WheelScrollLines < 0
+                ? window.PageScroll.ViewportHeight * .85 : SystemParameters.WheelScrollLines * 24;
+            window.PageScroll.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                { RoutedEvent = Mouse.PreviewMouseWheelEvent });
+            await Task.Delay(320);
+            Require(Math.Abs(window.PageScroll.VerticalOffset - Math.Min(distance, window.PageScroll.ScrollableHeight)) < 1,
+                "Wheel input resumes from the visible position after scrolling to the top");
+
             var nestedWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
             double beforeNested = window.PageScroll.VerticalOffset;
             window.UserListBox.RaiseEvent(nestedWheel);
@@ -67,7 +78,25 @@ internal static class MotionChecks
                 await Task.Delay(frame == 2 ? 240 : 90);
             }
 
-            // Disable motion while a navigation is pending: settle immediately on its latest target.
+            // Keep the text, card and page in a single coordinate space.
+            window.SelectPage("Home");
+            Require(window.HomePanel.IsVisible && window.PageTitle.Text == "Обзор" && window.HeroCard.Opacity == 1
+                && window.PageScroll.RenderTransform.Value.IsIdentity && window.HeroCard.RenderTransform.Value.IsIdentity,
+                "Navigation changes content immediately without moving or dimming the card independently");
+            double maxWidth = window.HomePanel.MaxWidth;
+            try
+            {
+                window.HomePanel.MaxWidth = 500;
+                window.UpdateLayout();
+                await Task.Delay(100);
+                Require(Grid.GetRow(window.HeroActions) == 1 && Grid.GetRow(window.ServiceCard) == 1 &&
+                    window.HomeCheckText.ActualWidth <= window.HomeCheckButton.ActualWidth &&
+                    window.HeroActions.ActualWidth <= window.HeroLayout.ActualWidth + 1,
+                    "Compact overview stacks actions and keeps service check text inside the button");
+            }
+            finally { window.HomePanel.MaxWidth = maxWidth; }
+            window.SelectPage("Settings");
+            // Disable motion during the reveal and settle on the latest page.
             window.SelectPage("Home");
             Motion.EnabledOverride = false; window.ApplyMotionPreferences();
             window.SelectPage("Logs");

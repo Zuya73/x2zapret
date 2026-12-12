@@ -41,11 +41,17 @@ public static class SmoothScroll
         double lines = SystemParameters.WheelScrollLines;
         double distance = lines < 0 ? viewer.ViewportHeight * .85 : lines * 24;
         double previous = (double)viewer.GetValue(TargetProperty);
-        double target = Math.Clamp((double.IsNaN(previous) ? viewer.VerticalOffset : previous) - e.Delta / 120.0 * distance, 0, viewer.ScrollableHeight);
-        if (Math.Abs(target - viewer.VerticalOffset) < .1) return;
-        viewer.SetValue(TargetProperty, target);
-        Motion.To(viewer, OffsetProperty, target, 280, viewer.VerticalOffset);
+        if (distance <= 0 || e.Delta == 0) { Stop(viewer); return; }
+        // Reverse from the visible position, cancelling any remaining travel.
+        double origin = double.IsNaN(previous) || (previous - viewer.VerticalOffset) * e.Delta > 0
+            ? viewer.VerticalOffset : previous;
+        double target = Math.Clamp(origin - e.Delta / 120.0 * distance, 0, viewer.ScrollableHeight);
+        if (Math.Abs(target - viewer.VerticalOffset) < .1) { Stop(viewer); return; }
         e.Handled = true;
+        if (previous == target) return;
+        viewer.SetValue(TargetProperty, target);
+        Motion.To(viewer, OffsetProperty, target, 185, viewer.VerticalOffset,
+            () => viewer.ClearValue(TargetProperty));
     }
     private static DependencyObject? Parent(DependencyObject node) => node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
     private static void Pointer(object sender, MouseButtonEventArgs e) => Stop((ScrollViewer)sender);

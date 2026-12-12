@@ -17,6 +17,9 @@ public static class Motion
     internal static bool Enabled => EnabledOverride ?? SystemParameters.ClientAreaAnimation;
     private static readonly ConditionalWeakTable<DependencyObject, Dictionary<DependencyProperty, AnimationClock>> Clocks = new();
     private static readonly ConditionalWeakTable<FrameworkElement, Feedback> Feedbacks = new();
+    public static readonly DependencyProperty AllowSweepProperty = DependencyProperty.RegisterAttached("AllowSweep", typeof(bool), typeof(Motion), new PropertyMetadata(true));
+    public static bool GetAllowSweep(DependencyObject target) => (bool)target.GetValue(AllowSweepProperty);
+    public static void SetAllowSweep(DependencyObject target, bool value) => target.SetValue(AllowSweepProperty, value);
     public static readonly DependencyProperty KindProperty = DependencyProperty.RegisterAttached("Kind", typeof(MotionKind), typeof(Motion), new PropertyMetadata(MotionKind.None, KindChanged));
     public static MotionKind GetKind(DependencyObject target) => (MotionKind)target.GetValue(KindProperty);
     public static void SetKind(DependencyObject target, MotionKind value) => target.SetValue(KindProperty, value);
@@ -24,30 +27,50 @@ public static class Motion
     public static bool GetSelected(DependencyObject target) => (bool)target.GetValue(SelectedProperty);
     public static void SetSelected(DependencyObject target, bool value) => target.SetValue(SelectedProperty, value);
 
-    internal static void To(DependencyObject target, DependencyProperty property, double value, int milliseconds = 180, double? from = null) =>
-        Run(target, property, value, new DoubleAnimation(from ?? (double)target.GetValue(property), value,
-            TimeSpan.FromMilliseconds(milliseconds)) { EasingFunction = Ease }, milliseconds);
+    internal static void To(DependencyObject target, DependencyProperty property, double value,
+        int milliseconds = 160, double? from = null, Action? completed = null)
+    {
+        double start = from ?? (double)target.GetValue(property);
+        if (start == value || !Enabled || milliseconds <= 0)
+        {
+            Stop(target, property);
+            target.SetValue(property, value);
+            completed?.Invoke();
+            return;
+        }
+        Run(target, property, value, new DoubleAnimation(start, value, TimeSpan.FromMilliseconds(milliseconds))
+        { EasingFunction = Ease }, completed);
+    }
 
     // One shared, frozen curve: a quick start with a long soft landing reads as smooth without feeling slow.
     private static readonly IEasingFunction Ease = CreateEase();
-    private static IEasingFunction CreateEase() { var ease = new QuinticEase { EasingMode = EasingMode.EaseOut }; ease.Freeze(); return ease; }
+    private static IEasingFunction CreateEase() { var ease = new CubicEase { EasingMode = EasingMode.EaseOut }; ease.Freeze(); return ease; }
 
-    private static void ColorTo(SolidColorBrush brush, Color value, int milliseconds) =>
+    private static void ColorTo(SolidColorBrush brush, Color value, int milliseconds)
+    {
+        if (brush.Color == value || !Enabled || milliseconds <= 0)
+        {
+            Stop(brush, SolidColorBrush.ColorProperty);
+            brush.Color = value;
+            return;
+        }
         Run(brush, SolidColorBrush.ColorProperty, value, new ColorAnimation(brush.Color, value, TimeSpan.FromMilliseconds(milliseconds))
-        { EasingFunction = Ease }, milliseconds);
+        { EasingFunction = Ease });
+    }
 
-    private static void Run(DependencyObject target, DependencyProperty property, object value, AnimationTimeline animation, int milliseconds)
+    private static void Run(DependencyObject target, DependencyProperty property, object value, AnimationTimeline animation, Action? completed = null)
     {
         Stop(target, property);
-        if (!Enabled || milliseconds == 0) { target.SetValue(property, value); return; }
         var clock = animation.CreateClock();
         var clocks = Clocks.GetOrCreateValue(target);
         clocks[property] = clock;
         clock.Completed += (_, _) =>
         {
             if (!clocks.TryGetValue(property, out var active) || active != clock) return;
+            clocks.Remove(property);
             target.SetValue(property, value);
-            Stop(target, property);
+            ((IAnimatable)target).ApplyAnimationClock(property, null);
+            completed?.Invoke();
         };
         ((IAnimatable)target).ApplyAnimationClock(property, clock, HandoffBehavior.SnapshotAndReplace);
     }
@@ -55,10 +78,9 @@ public static class Motion
     internal static void Stop(DependencyObject target, DependencyProperty property)
     {
         // Preserve the current visual value when a newer interaction replaces a transition.
-        object value = target.GetValue(property);
-        if (Clocks.TryGetValue(target, out var clocks)) clocks.Remove(property);
+        if (!Clocks.TryGetValue(target, out var clocks) || !clocks.Remove(property)) return;
+        target.SetValue(property, target.GetValue(property));
         ((IAnimatable)target).ApplyAnimationClock(property, null);
-        target.SetValue(property, value);
     }
 
     internal static TranslateTransform Translation(FrameworkElement element)
@@ -116,6 +138,7 @@ public static class Motion
         private readonly FrameworkElement element;
         private readonly DependencyPropertyDescriptor? pressed;
         private readonly SolidColorBrush? cardBrush;
+        private SolidColorBrush? thumbBrush;
         private readonly string cardOutline = "LineBrush";
         private Color cardIdle, cardHover;
         internal Feedback(FrameworkElement element)
@@ -168,12 +191,6 @@ public static class Motion
                 if (Part("Chrome") is FrameworkElement chrome)
                 {
                     To(chrome, UIElement.OpacityProperty, button.IsEnabled ? 1 : .4, duration);
-                    if (chrome.RenderTransform is ScaleTransform scale)
-                    {
-                        if (scale.IsFrozen) { scale = scale.Clone(); chrome.RenderTransform = scale; }
-                        To(scale, ScaleTransform.ScaleXProperty, button.IsPressed ? .98 : 1, duration);
-                        To(scale, ScaleTransform.ScaleYProperty, button.IsPressed ? .98 : 1, duration);
-                    }
                 }
             }
             else if (element is CheckBox toggle)
@@ -183,8 +200,9 @@ public static class Motion
                 if (Part("Thumb") is System.Windows.Shapes.Ellipse thumb && thumb.Fill is SolidColorBrush fill)
                 {
                     To(Translation(thumb), TranslateTransform.XProperty, on ? 24 : 0, duration);
-                    if (fill.IsFrozen) { fill = fill.Clone(); thumb.Fill = fill; }
-                    ColorTo(fill, on ? ResourceColor(toggle, "AccentForegroundBrush", Colors.Black) : ResourceColor(toggle, "SwitchThumbBrush", Colors.Gray), duration);
+                    // Never animate a shared palette brush, even when WPF has not frozen it.
+                    if (fill != thumbBrush) thumb.Fill = thumbBrush = fill.CloneCurrentValue();
+                    ColorTo(thumbBrush!, on ? ResourceColor(toggle, "AccentForegroundBrush", Colors.Black) : ResourceColor(toggle, "SwitchThumbBrush", Colors.Gray), duration);
                 }
             }
         }

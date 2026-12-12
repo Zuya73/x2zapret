@@ -80,10 +80,10 @@ public partial class MainWindow : Window
         InitializeConnectionMonitor();
         InitializeExtendedTools();
         InitializeCleanup();
-        pageTransitions = new PageTransitions(Pages, PageScroll, PageHeading, NavigationPanel, NavigationMarker);
+        pageTransitions = new PageTransitions(Pages, PageScroll, NavigationPanel, NavigationMarker);
         Loaded += (_, _) => pageTransitions.Open();
         StateChanged += (_, _) => { UpdateWindowChrome(); UpdateStatePulse(); };
-        IsVisibleChanged += (_, _) => UpdateStatePulse();
+        StatePulse.IsVisibleChanged += (_, _) => UpdateStatePulse();
         SystemParameters.StaticPropertyChanged += MotionPreferencesChanged;
         ThemeManager.Changed += ThemeChanged;
         Navigate_Click(new Button { Tag = "Home" }, new RoutedEventArgs());
@@ -295,6 +295,22 @@ public partial class MainWindow : Window
 
     public void ExitForSmokeTest() { forceExit = true; Close(); }
 
+    private void HeroLayout_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        bool compact = e.NewSize.Width < 584;
+        if (compact == (Grid.GetRow(HeroActions) == 1)) return;
+
+        Grid.SetRow(HeroActions, compact ? 1 : 0);
+        Grid.SetColumn(HeroActions, compact ? 0 : 1);
+        HeroActions.Width = compact ? double.NaN : 244;
+        HeroActions.Margin = compact ? new Thickness(0, 18, 0, 0) : new Thickness(24, 0, 0, 0);
+        Grid.SetColumnSpan(AutoCard, compact ? 3 : 1);
+        Grid.SetColumnSpan(ServiceCard, compact ? 3 : 1);
+        Grid.SetColumn(ServiceCard, compact ? 0 : 2);
+        Grid.SetRow(ServiceCard, compact ? 1 : 0);
+    }
+
     private void Navigate_Click(object sender, RoutedEventArgs e)
     {
         string page = (sender as Button)?.Tag as string ?? "Home";
@@ -379,7 +395,6 @@ public partial class MainWindow : Window
         if (pendingComponents != null)
             ConnectionDetail.Text = "Файл движка занят. Проверим его снова перед запуском обхода.";
         SetHeaderStatus(running ? "ОБХОД ВКЛЮЧЁН" : "ОБХОД ОТКЛЮЧЁН", running);
-        HeaderStatusDot.Fill = StateDot.Fill;
     }
 
     private (string Text, bool Active) headerStatus = ("ПОДГОТОВКА", false);
@@ -387,7 +402,7 @@ public partial class MainWindow : Window
     {
         headerStatus = (text, active);
         HeaderStatusText.Text = text;
-        HeaderStatusText.Foreground = (Brush)FindResource(active ? "TextBrush" : "MutedBrush");
+        HeaderStatusText.Foreground = (Brush)FindResource(active ? "AccentBrush" : "MutedBrush");
         HeaderStatusDot.Fill = (Brush)FindResource(active ? "AccentBrush" : "SubtleBrush");
         bypassActive = active;
         UpdateStatePulse();
@@ -398,7 +413,7 @@ public partial class MainWindow : Window
     // A slow ring around the status dot while the bypass is running; it stops whenever it would not be seen.
     private void UpdateStatePulse()
     {
-        bool animate = bypassActive && Motion.Enabled && IsVisible && WindowState != WindowState.Minimized;
+        bool animate = bypassActive && Motion.Enabled && StatePulse.IsVisible && WindowState != WindowState.Minimized;
         if (animate == (statePulse != null)) return;
         if (!animate)
         {
