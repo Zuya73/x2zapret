@@ -19,7 +19,7 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 SetFont "Segoe UI" 9
 BrandingText "X2AIR · x2zapret ${APP_VERSION}"
-InstallColors F4F4F4 141414
+InstallColors ECF3FA 141D27
 InstProgressFlags smooth colored
 VIProductVersion "${APP_VERSION}.0"
 VIAddVersionKey "ProductName" "x2zapret"
@@ -28,11 +28,14 @@ VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "LegalCopyright" "2026 Zuya73. Third-party copyrights retained."
 !define MUI_ICON "..\src\Zapret.Desktop\Assets\app.ico"
 !define MUI_UNICON "..\src\Zapret.Desktop\Assets\app.ico"
-!define MUI_BGCOLOR "101010"
-!define MUI_TEXTCOLOR "F4F4F4"
-!define MUI_DIRECTORYPAGE_BGCOLOR "191919"
+!define MUI_BGCOLOR "0F151D"
+!define MUI_TEXTCOLOR "ECF3FA"
+!define MUI_DIRECTORYPAGE_BGCOLOR "1C2835"
 !define MUI_DIRECTORYPAGE_TEXTCOLOR "${MUI_TEXTCOLOR}"
 !define MUI_CUSTOMFUNCTION_GUIINIT X2WizardTheme
+!define MUI_CUSTOMFUNCTION_UNGUIINIT un.X2WizardTheme
+!define X2_ACCENT "63E3CD"
+!define X2_MUTED "B2C2D2"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
 !define MUI_HEADERIMAGE_BITMAP "branding\header.bmp"
@@ -44,6 +47,7 @@ VIAddVersionKey "LegalCopyright" "2026 Zuya73. Third-party copyrights retained."
 !define MUI_WELCOMEPAGE_TEXT "$(X2WelcomeText)"
 !define MUI_FINISHPAGE_TITLE "$(X2FinishTitle)"
 !define MUI_FINISHPAGE_TEXT "$(X2FinishText)"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW X2WelcomeTheme
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW X2LicenseTheme
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE.txt"
@@ -54,46 +58,88 @@ VIAddVersionKey "LegalCopyright" "2026 Zuya73. Third-party copyrights retained."
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW X2FinishTheme
 !insertmacro MUI_PAGE_FINISH
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.X2ConfirmTheme
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(X2RemoveText)"
 !insertmacro MUI_UNPAGE_CONFIRM
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.X2ProgressTheme
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
 
 LangString X2WelcomeTitle ${LANG_RUSSIAN} "Установка x2zapret"
 LangString X2WelcomeTitle ${LANG_ENGLISH} "Install x2zapret"
-LangString X2WelcomeText ${LANG_RUSSIAN} "Версия ${APP_VERSION} для Windows 10 и 11.$\r$\n$\r$\nПри обновлении сохранятся ваши настройки и пользовательские списки."
-LangString X2WelcomeText ${LANG_ENGLISH} "Version ${APP_VERSION} for Windows 10 and 11.$\r$\n$\r$\nUpdates keep your settings and custom lists."
-LangString X2FolderBody ${LANG_RUSSIAN} "Оставьте предложенную папку или укажите свою."
-LangString X2FolderBody ${LANG_ENGLISH} "Keep the suggested folder or choose another."
-LangString X2FinishTitle ${LANG_RUSSIAN} "x2zapret готов к работе"
-LangString X2FinishTitle ${LANG_ENGLISH} "x2zapret is ready"
-LangString X2FinishText ${LANG_RUSSIAN} "Версия ${APP_VERSION} установлена."
-LangString X2FinishText ${LANG_ENGLISH} "Version ${APP_VERSION} is installed."
+LangString X2WelcomeText ${LANG_RUSSIAN} "Windows 10 и 11 · x64 · Версия ${APP_VERSION}$\r$\n$\r$\nМастер установит x2zapret и создаст ярлыки на рабочем столе и в меню «Пуск».$\r$\n$\r$\nВы сможете подобрать профиль подключения и проверить доступ к сервисам."
+LangString X2WelcomeText ${LANG_ENGLISH} "Windows 10 and 11 · x64 · Version ${APP_VERSION}$\r$\n$\r$\nSetup will install x2zapret and create shortcuts on the desktop and in the Start menu.$\r$\n$\r$\nYou can then choose a connection profile and test access to services."
+LangString X2UpgradeTitle ${LANG_RUSSIAN} "Обновление x2zapret"
+LangString X2UpgradeTitle ${LANG_ENGLISH} "Update x2zapret"
+LangString X2UpgradeText ${LANG_RUSSIAN} "Новая версия ${APP_VERSION}$\r$\n$\r$\nВаши настройки и списки сохранятся. Если включено фоновое подключение, оно может ненадолго прерваться.$\r$\n$\r$\nЧтобы обновить программу в той же папке, оставьте предложенный путь."
+LangString X2UpgradeText ${LANG_ENGLISH} "New version ${APP_VERSION}$\r$\n$\r$\nYour settings and lists will be kept. The background connection may pause briefly.$\r$\n$\r$\nKeep the suggested folder to update the existing installation."
+LangString X2FolderBody ${LANG_RUSSIAN} "Выберите папку для установки x2zapret. Настройки и списки хранятся отдельно."
+LangString X2FolderBody ${LANG_ENGLISH} "Choose where to install x2zapret. Settings and lists are stored separately."
+LangString X2FinishTitle ${LANG_RUSSIAN} "Установка завершена"
+LangString X2FinishTitle ${LANG_ENGLISH} "Installation complete"
+LangString X2FinishText ${LANG_RUSSIAN} "x2zapret ${APP_VERSION} установлен.$\r$\n$\r$\nЕсли запускаете программу впервые, откройте «Автоподбор» и нажмите «Начать проверку»."
+LangString X2FinishText ${LANG_ENGLISH} "x2zapret ${APP_VERSION} is installed.$\r$\n$\r$\nOn first launch, open «Автоподбор» and select «Начать проверку» to test connection profiles."
 LangString X2Launch ${LANG_RUSSIAN} "Открыть x2zapret"
 LangString X2Launch ${LANG_ENGLISH} "Open x2zapret"
+LangString X2RemoveText ${LANG_RUSSIAN} "Мастер удалит файлы программы и ярлыки x2zapret. Настройки и пользовательские списки останутся на компьютере."
+LangString X2RemoveText ${LANG_ENGLISH} "Setup will remove the application files and shortcuts. Your settings and custom lists will stay on this computer."
+LangString X2Prepare ${LANG_RUSSIAN} "Подготовка к установке…"
+LangString X2Prepare ${LANG_ENGLISH} "Preparing installation…"
+LangString X2Copy ${LANG_RUSSIAN} "Копирование файлов x2zapret…"
+LangString X2Copy ${LANG_ENGLISH} "Copying x2zapret files…"
+LangString X2Startup ${LANG_RUSSIAN} "Проверка фонового подключения и автозапуска…"
+LangString X2Startup ${LANG_ENGLISH} "Checking background connection and startup…"
+LangString X2Shortcuts ${LANG_RUSSIAN} "Создание ярлыков…"
+LangString X2Shortcuts ${LANG_ENGLISH} "Creating shortcuts…"
 
-Function X2WizardTheme
+!macro WizardTheme PREFIX
+Function ${PREFIX}X2WizardTheme
   System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4) i.r0'
   ${If} $0 != 0
     System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 19, *i 1, i 4)'
   ${EndIf}
   ; Windows 11 supports explicit border and caption colors.
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 34, *i 0x002E2E2E, i 4)'
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x00101010, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 34, *i 0x00453426, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x001D150F, i 4)'
   SetCtlColors $HWNDPARENT "" "${MUI_BGCOLOR}"
-  SetCtlColors $mui.Branding.Background "B8B8B8" "${MUI_BGCOLOR}"
-  SetCtlColors $mui.Branding.Text "B8B8B8" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.Branding.Background "${X2_MUTED}" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.Branding.Text "${X2_MUTED}" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.Header.Text "${X2_ACCENT}" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.Header.SubText "${X2_MUTED}" "${MUI_BGCOLOR}"
+FunctionEnd
+!macroend
+!insertmacro WizardTheme ""
+!insertmacro WizardTheme "un."
+
+Function X2WelcomeTheme
+  SetCtlColors $mui.WelcomePage.Title "${X2_ACCENT}" "${MUI_BGCOLOR}"
+  ReadRegStr $0 HKLM "Software\Z-zapret" "InstallDir"
+  ${If} $0 != ""
+    ${If} ${FileExists} "$0\x2zapret.exe"
+    ${OrIf} ${FileExists} "$0\Z-zapret.exe"
+      ${NSD_SetText} $mui.WelcomePage.Title "$(X2UpgradeTitle)"
+      ${NSD_SetText} $mui.WelcomePage.Text "$(X2UpgradeText)"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function un.X2ConfirmTheme
+  SetCtlColors $mui.UnConfirmPage "" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.UnConfirmPage.Text "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.UnConfirmPage.DirectoryText "${X2_MUTED}" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.UnConfirmPage.Directory "${MUI_TEXTCOLOR}" "${MUI_DIRECTORYPAGE_BGCOLOR}"
 FunctionEnd
 
 Function X2LicenseTheme
   SetCtlColors $mui.LicensePage "" "${MUI_BGCOLOR}"
-  SetCtlColors $mui.LicensePage.TopText "B8B8B8" "${MUI_BGCOLOR}"
-  SetCtlColors $mui.LicensePage.Text "B8B8B8" "${MUI_BGCOLOR}"
-  SendMessage $mui.LicensePage.LicenseText ${EM_SETBKGNDCOLOR} 0 0x00191919
+  SetCtlColors $mui.LicensePage.TopText "${X2_MUTED}" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.LicensePage.Text "${X2_MUTED}" "${MUI_BGCOLOR}"
+  SendMessage $mui.LicensePage.LicenseText ${EM_SETBKGNDCOLOR} 0 0x00271D14
   ; CHARFORMATW with CFM_COLOR applies to the complete read-only license text.
   System::Alloc 92
   Pop $0
-  System::Call '*$0(i 92, i 0x40000000, i 0, i 0, i 0, i 0x00F4F4F4)'
+  System::Call '*$0(i 92, i 0x40000000, i 0, i 0, i 0, i 0x00FAF3EC)'
   SendMessage $mui.LicensePage.LicenseText 0x0444 4 $0
   System::Free $0
 FunctionEnd
@@ -102,22 +148,27 @@ Function X2DirectoryTheme
   SetCtlColors $mui.DirectoryPage "" "${MUI_BGCOLOR}"
   SetCtlColors $mui.DirectoryPage.Text "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
   ShowWindow $mui.DirectoryPage.DirectoryBox ${SW_HIDE}
-  SetCtlColors $mui.DirectoryPage.SpaceRequired "B8B8B8" "${MUI_BGCOLOR}"
-  SetCtlColors $mui.DirectoryPage.SpaceAvailable "B8B8B8" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.DirectoryPage.SpaceRequired "${X2_MUTED}" "${MUI_BGCOLOR}"
+  SetCtlColors $mui.DirectoryPage.SpaceAvailable "${X2_MUTED}" "${MUI_BGCOLOR}"
 FunctionEnd
 
 Function X2FinishTheme
+  SetCtlColors $mui.FinishPage.Title "${X2_ACCENT}" "${MUI_BGCOLOR}"
   ; The themed checkbox paints its label with the system foreground instead of SetCtlColors.
   System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.Run, w " ", w " ")'
 FunctionEnd
 
-Function X2ProgressTheme
+!macro ProgressTheme PREFIX
+Function ${PREFIX}X2ProgressTheme
   SetCtlColors $mui.InstFilesPage "" "${MUI_BGCOLOR}"
   SetCtlColors $mui.InstFilesPage.Text "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
   System::Call 'uxtheme::SetWindowTheme(p $mui.InstFilesPage.ProgressBar, w "", w "")'
-  SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBARCOLOR} 0 0x00F4F4F4
-  SendMessage $mui.InstFilesPage.ProgressBar 0x2001 0 0x00272727
+  SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBARCOLOR} 0 0x00CDE363
+  SendMessage $mui.InstFilesPage.ProgressBar 0x2001 0 0x00503D2A
 FunctionEnd
+!macroend
+!insertmacro ProgressTheme ""
+!insertmacro ProgressTheme "un."
 
 Var ResumeService
 
@@ -219,7 +270,10 @@ FunctionEnd
 Section "x2zapret" Main
   SetRegView 64
   SetShellVarContext all
+  DetailPrint "$(X2Prepare)"
   Call PrepareUpgrade
+  DetailPrint "$(X2Copy)"
+  SetDetailsPrint listonly
   SetOutPath "$INSTDIR"
   File /r "${PUBLISH_DIR}\*"
   !include "..\artifacts\upgrade-cleanup.nsh"
@@ -232,6 +286,8 @@ Section "x2zapret" Main
   Delete "$SMPROGRAMS\Z-zapret\Z-zapret.lnk"
   RMDir "$SMPROGRAMS\Z-zapret"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  SetDetailsPrint both
+  DetailPrint "$(X2Startup)"
   ClearErrors
   ExecWait '"$INSTDIR\x2zapret.exe" --refresh-startup$ResumeService' $0
   ${If} ${Errors}
@@ -243,6 +299,8 @@ Section "x2zapret" Main
     SetErrorLevel 5
     Abort
   ${EndIf}
+  DetailPrint "$(X2Shortcuts)"
+  SetDetailsPrint listonly
   CreateDirectory "$SMPROGRAMS\x2zapret"
   CreateShortcut "$SMPROGRAMS\x2zapret\x2zapret.lnk" "$INSTDIR\x2zapret.exe"
   CreateShortcut "$DESKTOP\x2zapret.lnk" "$INSTDIR\x2zapret.exe"
@@ -256,6 +314,7 @@ Section "x2zapret" Main
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Z-zapret" "QuietUninstallString" '$\"$INSTDIR\Uninstall.exe$\" /S'
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Z-zapret" "NoModify" 1
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Z-zapret" "NoRepair" 1
+  SetDetailsPrint both
 SectionEnd
 
 Function un.onInit

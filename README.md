@@ -1,48 +1,49 @@
 <p align="center">
-  <img src="docs/images/x2zapret-banner.svg" alt="x2zapret — X2AIR Connection Utility" width="100%">
-</p>
-
-<h1 align="center">x2zapret</h1>
-
-<p align="center">
-  <b>Удобное приложение для доступа к Discord, YouTube и Telegram Desktop, проверки сети и обслуживания компьютера.</b><br>
-  Windows 10 / 11 · x64 · интерфейс на русском языке · by Zuya
+  <img src="docs/images/x2zapret-banner.svg" alt="x2zapret для Windows 10 и 11 x64" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zuya73/x2zapret/releases/latest"><b>Скачать x2zapret</b></a> ·
+  <a href="https://github.com/Zuya73/x2zapret/releases/latest"><b>Скачать для Windows</b></a> ·
   <a href="docs/USER-GUIDE.md">Руководство</a> ·
-  <a href="docs/releases/0.2.21.md">Что нового</a> ·
-  <a href="https://github.com/Zuya73/x2zapret/issues">Сообщить об ошибке</a>
+  <a href="docs/releases/0.2.22.md">Что нового в 0.2.22</a> ·
+  <a href="https://github.com/Zuya73/x2zapret/issues/new?template=bug_report.yml">Сообщить об ошибке</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Zuya73/x2zapret/actions/workflows/desktop.yml"><img alt="Автоматические проверки" src="https://github.com/Zuya73/x2zapret/actions/workflows/desktop.yml/badge.svg"></a>
-  <a href="LICENSE.txt"><img alt="Лицензия и условия" src="https://img.shields.io/badge/License-MIT%20%2F%20Third--party-333333"></a>
-  <img alt="Windows 10 22H2 и Windows 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-333333">
-</p>
+**x2zapret** помогает подобрать профиль подключения для Discord и YouTube, запустить локальный прокси для Telegram Desktop и проверить сеть. В основе приложения — zapret и профили Flowseal. В разделе **X2 Tools** собраны инструменты диагностики Windows, дисков и оборудования.
 
----
+## Скачать и установить
 
-## О программе
+Откройте [последний выпуск](https://github.com/Zuya73/x2zapret/releases/latest) и выберите один файл из списка **Assets**.
 
-**x2zapret** — самостоятельное приложение с графическим интерфейсом на основе zapret и профилей Flowseal. Оно помогает подобрать подходящие настройки подключения к Discord и YouTube, управлять ими и проверять состояние сети без ручного редактирования консольных сценариев.
+| Вариант | Файл | Как запустить |
+| --- | --- | --- |
+| С установкой | `x2zapret-Setup-<версия>-x64.exe` | Запустите мастер. Он создаст ярлыки на рабочем столе и в меню «Пуск». |
+| Без установки | `x2zapret-<версия>-win-x64.zip` | Распакуйте весь архив и откройте `x2zapret.exe` из этой папки. |
 
-В дополнение к основному функционалу в программу встроен раздел **X2 Tools** — набор инструментов для диагностики компьютера, проверки накопителей и сети, управления автозагрузкой и таймером питания.
+Нужны Windows 10 22H2 или Windows 11 x64, права администратора и интернет для сетевых проверок. В обе сборки включён .NET. Приложение пока без цифровой подписи издателя. Сверить загруженный файл можно по `SHA256SUMS.txt` на странице выпуска.
 
-<p align="center">
-  <img src="docs/screenshots/overview.png" alt="Главный экран x2zapret 0.2.11 — Обзор" width="920">
-  <br><sub>Главный экран приложения · версия 0.2.11</sub>
-</p>
+Версия исходников в этой ветке — **0.2.22**. Ссылка для скачивания ведёт к последней опубликованной сборке. Номер версии в имени файла может отличаться.
 
-## Содержание
+## Первый запуск
 
-- [Возможности программы](#возможности-программы)
-- [X2 Tools](#x2-tools)
-- [Скачать и установить](#скачать-и-установить)
-- [Работа в фоне и обновления](#работа-в-фоне-и-обновления)
-- [Если что-то не работает](#если-что-то-не-работает)
-- [Для разработчиков](#для-разработчиков)
+**Discord и YouTube** — откройте «Автоподбор», нажмите «Начать проверку» и дождитесь результата. Если программа предложит профиль, нажмите «Включить рекомендованный профиль». Проверьте голосовой чат и воспроизведение видео в самих сервисах.
+
+**Telegram Desktop** — на «Обзоре» нажмите «Запустить прокси». При первом запуске x2zapret скачает с GitHub около 21 МиБ и проверит контрольную сумму. В меню значка TG WS Proxy рядом с часами выберите «Открыть в Telegram» и подтвердите подключение. [Подробнее о Telegram и отключении прокси](docs/USER-GUIDE.md#telegram-desktop).
+
+## Оформление
+
+В «Настройках» можно выбрать тёмную или светлую тему либо включить «Как в Windows». В версии 0.2.22 кнопки на узком экране располагаются под состоянием подключения. Верхняя метка показывает, запущен ли обход, а карточка на «Обзоре» — результат проверки сервисов.
+
+<details>
+<summary>Снимки интерфейса последнего опубликованного выпуска</summary>
+
+| Обзор | Светлая тема |
+| --- | --- |
+| ![Обзор](https://github.com/Zuya73/x2zapret/releases/latest/download/desktop-preview.png) | ![Светлая тема](https://github.com/Zuya73/x2zapret/releases/latest/download/light-theme-preview.png) |
+| **Настройки** | **Диагностика** |
+| ![Настройки](https://github.com/Zuya73/x2zapret/releases/latest/download/settings-preview.png) | ![Диагностика](https://github.com/Zuya73/x2zapret/releases/latest/download/diagnostics-preview.png) |
+
+</details>
 
 ## Возможности программы
 
@@ -56,18 +57,9 @@
 | **Настройки** | Выбирать тему, управлять автозапуском, обновлениями и пользовательскими списками. |
 | **Журнал** | Просматривать действия и сообщения об ошибках, сохранять журнал в файл. |
 
-### Интерфейс X2AIR
-
-В версии 0.2.11 переработано оформление: монохромная цветовая гамма, аккуратная навигация, плавные переходы между разделами и три варианта темы — тёмная, светлая и системная.
-
-<p align="center">
-  <img src="docs/screenshots/settings.png" alt="Настройки подключения и оформление x2zapret 0.2.11" width="900">
-  <br><sub>Настройки приложения · версия 0.2.11</sub>
-</p>
-
 ## X2 Tools
 
-Набор встроенных инструментов для повседневной диагностики ПК. Результаты проверок сопровождаются пояснениями на русском языке; дополнительные параметры доступны в режиме «Для опытных».
+Набор встроенных инструментов для повседневной диагностики ПК. Результаты проверок сопровождаются пояснениями на русском языке. Дополнительные параметры доступны в режиме «Для опытных».
 
 | Категория | Инструменты |
 | :--- | :--- |
@@ -78,51 +70,14 @@
 
 Личные данные в сведениях о ПК скрыты по умолчанию. Доступность отдельных аппаратных датчиков зависит от оборудования и установленных драйверов.
 
-<details>
-<summary><b>Дополнительные скриншоты X2 Tools и диагностики</b></summary>
-
-Ниже — реальные снимки интерфейса из опубликованного релиза 0.2.10. В версии 0.2.11 оформление и расположение некоторых элементов обновлены.
-
-| Сведения о ПК | Проверка диска |
-| :---: | :---: |
-| <img src="https://github.com/Zuya73/x2zapret/releases/download/desktop-v0.2.10/pc-information-preview.png" alt="Сведения о ПК" width="440"> | <img src="https://github.com/Zuya73/x2zapret/releases/download/desktop-v0.2.10/disk-benchmark-preview.png" alt="Тест диска" width="440"> |
-| **Датчики** | **Сетевые инструменты** |
-| <img src="https://github.com/Zuya73/x2zapret/releases/download/desktop-v0.2.10/sensor-history-preview.png" alt="История датчиков" width="440"> | <img src="https://github.com/Zuya73/x2zapret/releases/download/desktop-v0.2.10/network-tools-preview.png" alt="Сетевые инструменты" width="440"> |
-| **Анализ свободного места** | **Диагностика** |
-| <img src="https://github.com/Zuya73/x2zapret/releases/download/desktop-v0.2.10/space-analyzer-preview.png" alt="Анализ места на диске" width="440"> | <img src="https://github.com/Zuya73/x2zapret/releases/download/desktop-v0.2.10/diagnostics-preview.png" alt="Диагностика системы" width="440"> |
-
-</details>
-
-## Скачать и установить
-
-[**Открыть последнюю опубликованную версию →**](https://github.com/Zuya73/x2zapret/releases/latest)
-
-| Вариант | Файл |
-| :--- | :--- |
-| **Установщик (рекомендуется)** | `x2zapret-Setup-<версия>-x64.exe` |
-| **Без установки** | `x2zapret-<версия>-win-x64.zip` |
-
-> Ветка `main` содержит версию **0.2.21**. Кнопка загрузки ведёт на последний опубликованный релиз.
-
-### Системные требования
-
-- Windows 10 22H2 или Windows 11 (x64).
-- Права администратора для операций с сетевым драйвером.
-- Подключение к интернету для сетевых проверок и обновлений.
-- Отдельная установка .NET для готовых сборок не требуется.
-
-Для установки скачайте установщик со страницы Releases и следуйте шагам мастера. Для переносной версии распакуйте ZIP целиком и запускайте `x2zapret.exe` из распакованной папки.
-
-В корне репозитория также находится готовый EXE: при использовании **Code → Download ZIP** распакуйте репозиторий целиком, сохранив расположение папок `vendor` и `resources`.
-
-**Первый запуск:** подробные инструкции доступны в [руководстве пользователя](docs/USER-GUIDE.md#установка-и-первый-запуск). Проверяйте источник загрузки и опубликованные контрольные суммы в `SHA256SUMS.txt`. Приложение пока не подписано сертификатом издателя.
+[Сведения о ПК](https://github.com/Zuya73/x2zapret/releases/latest/download/pc-information-preview.png) · [Тест диска](https://github.com/Zuya73/x2zapret/releases/latest/download/disk-benchmark-preview.png) · [Датчики](https://github.com/Zuya73/x2zapret/releases/latest/download/sensor-history-preview.png) · [Сеть](https://github.com/Zuya73/x2zapret/releases/latest/download/network-tools-preview.png) · [Анализ места](https://github.com/Zuya73/x2zapret/releases/latest/download/space-analyzer-preview.png)
 
 ## Работа в фоне и обновления
 
 - **Автозапуск:** приложение может запускаться вместе с Windows и сворачиваться в область уведомлений.
 - **Фоновое подключение:** отдельная служба Windows может продолжать работать после выхода из приложения. Управление этой службой находится на странице «Обзор».
 - **Контроль подключения:** проверка доступности сервисов и, при включении соответствующей настройки, восстановление подключения.
-- **Обновления:** проверка доступна в настройках приложения. Скачивание и установка новой версии требуют подтверждения пользователя; настройки и списки сохраняются.
+- **Обновления:** проверка доступна в настройках приложения. Скачивание и установка новой версии требуют подтверждения пользователя. Настройки и списки сохраняются.
 
 Изменения в `main` не являются автоматически опубликованными обновлениями. Все выпущенные сборки доступны в [Releases](https://github.com/Zuya73/x2zapret/releases).
 
@@ -150,11 +105,14 @@
 | [TEXT-STYLE.md](docs/TEXT-STYLE.md) | Правила оформления текстов интерфейса |
 | [THIRD-PARTY-NOTICES.txt](docs/THIRD-PARTY-NOTICES.txt) | Лицензии сторонних компонентов |
 
-Сборка:
+Для локальной проверки основной логики и сборки окна на Windows с .NET SDK 10 выполните
 
 ```sh
+dotnet run --project tests/Zapret.Tests -c Release -- .
 dotnet build x2zapret.slnx -c Release
 ```
+
+Если скачали исходники через **Code → Download ZIP**, распакуйте их целиком. Для запуска готового EXE из корня нужны соседние папки `vendor` и `resources`. Сведения о его сборке хранятся в [build/root-executable.json](build/root-executable.json).
 
 Автоматические проверки доступны в [GitHub Actions](https://github.com/Zuya73/x2zapret/actions/workflows/desktop.yml). Консольные инструменты Flowseal сохраняются в `legacy/flowseal`, пользовательские данные — в `%ProgramData%\Z-zapret` (название сохранено для совместимости).
 
@@ -162,6 +120,8 @@ dotnet build x2zapret.slnx -c Release
 
 - [bol-van/zapret2](https://github.com/bol-van/zapret2) — сетевой движок.
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — исходные профили и инструменты.
+- [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) — отдельный прокси для Telegram Desktop.
+- [Microsoft DiskSpd](https://github.com/microsoft/diskspd) — проверка накопителей.
 - [WinDivert](https://github.com/basil00/WinDivert) — сетевой драйвер.
 - [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) — аппаратные датчики.
 

@@ -1,0 +1,59 @@
+"""Cross-platform checks for the WPF palettes and the NSIS artwork."""
+from pathlib import Path
+import re
+import struct
+import unittest
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+DESKTOP = ROOT / 'src/Zapret.Desktop'
+KEY = '{http://schemas.microsoft.com/winfx/2006/xaml}Key'
+
+
+def palette(name):
+    theme = ElementTree.parse(DESKTOP / 'Themes' / f'{name}.xaml')
+    return {item.attrib[KEY]: item.get('Color') for item in theme.getroot()}
+
+
+def luminance(color):
+    def linear(channel):
+        c = channel / 255
+        return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+
+    r, g, b = map(linear, bytes.fromhex(color.removeprefix('#')))
+    return .2126 * r + .7152 * g + .0722 * b
+
+
+class DesktopDesignTests(unittest.TestCase):
+    def test_theme_keys(self):
+        keys = palette('Dark').keys()
+        self.assertEqual(keys, palette('Light').keys())
+        for path in DESKTOP.glob('*.xaml'):
+            references = set(re.findall(r'{DynamicResource (\w+)}', path.read_text(encoding='utf-8')))
+            self.assertFalse(references - keys, f'{path.name}: {references - keys}')
+
+    def test_text_contrast(self):
+        for theme in ('Dark', 'Light'):
+            colors = palette(theme)
+
+            def check(text, background):
+                with self.subTest(theme=theme, text=text, background=background):
+                    low, high = sorted(luminance(colors[key + 'Brush']) for key in (text, background))
+                    self.assertGreaterEqual((high + .05) / (low + .05), 4.5)
+
+            check('AccentForeground', 'Accent')
+            for surface in ('Background', 'Sidebar', 'Raised', 'Field', 'Panel', 'Selected'):
+                for label in ('Text', 'Muted', 'Subtle', 'Accent'):
+                    check(label, surface)
+
+    def test_installer_bitmaps(self):
+        for name, width, height in [('header', 150, 57), ('rail', 164, 314)]:
+            with self.subTest(name=name):
+                asset = ROOT / 'build/branding' / name
+                svg = ElementTree.parse(asset.with_suffix('.svg')).getroot()
+                data = asset.with_suffix('.bmp').read_bytes()
+                self.assertEqual(data[:2], b'BM')
+                w, h, planes, depth, compression = struct.unpack_from('<iiHHI', data, 18)
+                self.assertEqual((w, h), (int(svg.attrib['width']), int(svg.attrib['height'])))
+                self.assertEqual((w, h), (width * 2, height * 2))
+                self.assertEqual((planes, depth, compression), (1, 24, 0))

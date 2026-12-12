@@ -44,6 +44,31 @@ try {
 
 При обновлении убираются только известные старые файлы из `build/obsolete-files.json`. Чужие файлы в папках пользователя не удаляются вместе с каталогом.
 
+## Локальная проверка оформления
+
+После сборки комплекта на Windows выполните из корня проекта в PowerShell. Дождитесь окончания каждого процесса и проверьте его код возврата.
+
+```powershell
+$client = 'artifacts/x2zapret/x2zapret.dll'
+dotnet $client --motion-check artifacts/motion-check.json
+dotnet $client --window-bounds-check artifacts/window-bounds.json
+dotnet $client --smoke-test artifacts/desktop-preview.png
+dotnet $client --smoke-test artifacts/settings-preview.png --settings-preview
+```
+
+Проверьте обе темы при масштабе 100, 125, 150 и 200 %. На «Обзоре» длинный статус должен переноситься, на узком экране действия должны располагаться под текстом. Проверьте прокрутку в обе стороны, быстрое переключение вкладок, ввод в списках и режим Windows с отключёнными анимациями.
+
+Для мастера используйте тестовую Windows. Проверьте первую установку, повторный запуск поверх установленной версии, выбор папки с пробелами и удаление. Сравните настройки и свои списки до и после обновления.
+
+NSIS использует готовые 24-битные BMP. Если изменили SVG, пересоберите соответствующие изображения с помощью Inkscape и ImageMagick в PowerShell. Для одинакового отображения подписей установите шрифт DejaVu Sans.
+
+```powershell
+foreach ($part in 'header', 'rail') {
+    inkscape "build/branding/$part.svg" -o "artifacts/$part.png"
+    magick "artifacts/$part.png" -alpha off -depth 8 "BMP3:build/branding/$part.bmp"
+}
+```
+
 ## Готовый EXE для корня репозитория
 
 На Windows выполните:
