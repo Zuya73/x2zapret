@@ -303,7 +303,9 @@ public partial class MainWindow : Window
 
         Grid.SetRow(HeroActions, compact ? 1 : 0);
         Grid.SetColumn(HeroActions, compact ? 0 : 1);
-        HeroActions.Width = compact ? double.NaN : 244;
+        HeroEmblem.Margin = compact ? new Thickness(0, 12, 0, 12) : new Thickness(0, 12, 250, 12);
+        HeroEmblem.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        HeroActions.Width = compact ? double.NaN : 224;
         HeroActions.Margin = compact ? new Thickness(0, 18, 0, 0) : new Thickness(24, 0, 0, 0);
         Grid.SetColumnSpan(AutoCard, compact ? 3 : 1);
         Grid.SetColumnSpan(ServiceCard, compact ? 3 : 1);

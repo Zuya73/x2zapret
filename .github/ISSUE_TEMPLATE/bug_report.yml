@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Версия x2zapret и Windows
-      placeholder: x2zapret 0.2.22, Windows 11 x64
+      placeholder: x2zapret 0.2.23, Windows 11 x64
     validations:
       required: true
   - type: dropdown

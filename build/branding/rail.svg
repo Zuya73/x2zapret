@@ -1,34 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="328" height="628" viewBox="0 0 164 314">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="328" height="628" viewBox="0 0 164 314">
   <defs>
-    <linearGradient id="sky" x2=".28" y2="1">
-      <stop stop-color="#0b1016"/><stop offset=".5" stop-color="#14343d"/><stop offset="1" stop-color="#0b1016"/>
-    </linearGradient>
-    <linearGradient id="beam" x1="0" x2="1" y1="0" y2=".6">
-      <stop stop-color="#4875ed"/><stop offset=".55" stop-color="#63e3cd"/><stop offset="1" stop-color="#80ead9"/>
-    </linearGradient>
-    <path id="arc" d="M-50 237 C20 250 38 192 99 207 S165 249 216 181"/>
-    <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".65" fill="#86c7d9" opacity=".23"/></pattern>
+    <pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="9" cy="8" r=".7" fill="#222"/></pattern>
+    <!-- Same crop as BrandMark in the desktop themes. -->
+    <clipPath id="mark"><rect x="153" y="695" width="268" height="120"/></clipPath>
   </defs>
-  <rect width="164" height="314" fill="url(#sky)"/>
+  <rect width="164" height="314" fill="#101010"/>
   <rect width="164" height="314" fill="url(#grid)"/>
-  <g stroke="url(#beam)" fill="none" xmlns:xlink="http://www.w3.org/1999/xlink">
-    <use xlink:href="#arc" y="-16" opacity=".12"/><use xlink:href="#arc" y="-8" opacity=".24"/>
-    <use xlink:href="#arc" opacity=".55"/><use xlink:href="#arc" y="8"/>
-    <use xlink:href="#arc" y="16" opacity=".75"/><use xlink:href="#arc" y="24" opacity=".5"/>
-    <use xlink:href="#arc" y="32" opacity=".32"/><use xlink:href="#arc" y="40" opacity=".15"/>
+  <text x="17" y="23" font-family="DejaVu Sans,sans-serif" fill="#DDD" font-size="12">X2AIR</text>
+  <path d="M16 33.5H148 M16 279.5H148" stroke="#333"/>
+  <g transform="translate(82 151)" fill="none" stroke="#333" stroke-width=".8">
+    <circle r="63"/>
+    <circle r="50" stroke="#505050"/>
+    <circle r="41" fill="#101010"/>
+    <path d="M-63 0H-37 M37 0H63 M0 -63V-37 M0 37V63"/>
+    <circle cy="-63" r="2" fill="#DDD" stroke="none"/>
+    <circle cx="50" r="2" fill="#BBB" stroke="none"/>
   </g>
-  <g transform="translate(82 123)" fill="none" stroke="#63e3cd">
-    <circle r="82" opacity=".12"/><circle r="71" stroke-dasharray="1 4" opacity=".5"/>
-    <circle r="60" stroke-opacity=".46" fill="#0c1a23"/>
-    <path d="M-60 0A60 60 0 0 1 0-60M60 0A60 60 0 0 1 52 30" stroke-width="2"/>
-    <circle cx="52" cy="30" r="2.6" fill="#63e3cd"/><circle cy="-60" r="2.6" fill="#63e3cd"/>
-    <g transform="translate(-1 -1) scale(.5)" stroke="none">
-      <path fill="#ecf3fa" d="M-81-36h22l23 25 23-25H9l-35 37L9 38h-22L-36 13l-23 25h-22l35-37z"/>
-      <path fill="#63e3cd" d="M22-36H72Q85-36 85-22V-7Q85 0 78 5L43 28H85V39H21V24L62-4Q65-6 65-11V-19Q65-23 61-23H22Z"/>
-    </g>
-  </g>
-  <g font-family="DejaVu Sans,sans-serif" text-anchor="middle" fill="#b2c2d2" font-size="8">
-    <text x="82" y="26" letter-spacing="3">X2AIR</text>
-    <text x="82" y="292" letter-spacing="1.5">WINDOWS  /  x64</text>
+  <g transform="translate(47 135.3) scale(.2612) translate(-153 -695)" clip-path="url(#mark)">
+    <image xlink:href="../../src/Zapret.Desktop/Assets/x2air.png" width="978" height="892"/>
   </g>
 </svg>

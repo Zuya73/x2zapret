@@ -32,6 +32,28 @@ class DesktopDesignTests(unittest.TestCase):
             references = set(re.findall(r'{DynamicResource (\w+)}', path.read_text(encoding='utf-8')))
             self.assertFalse(references - keys, f'{path.name}: {references - keys}')
 
+    def test_x2air_artwork(self):
+        window = ElementTree.parse(DESKTOP / 'MainWindow.xaml')
+        sources = [image.get('Source') for image in window.iterfind('.//{*}Image')]
+        self.assertGreaterEqual(sources.count('{DynamicResource BrandMark}'), 2)
+        self.assertIn('{DynamicResource BrandEmblem}', sources)
+        for theme, asset in [('Dark', 'x2air.png'), ('Light', 'x2air-ink.png')]:
+            elements = ElementTree.parse(DESKTOP / 'Themes' / f'{theme}.xaml').getroot()
+            resources = {node.attrib[KEY]: node for node in elements}
+            self.assertTrue(resources['BrandArtwork'].get('UriSource').endswith('/Assets/' + asset))
+            self.assertTrue((DESKTOP / 'Assets' / asset).is_file())
+            for key in ('BrandMark', 'BrandEmblem'):
+                self.assertEqual(resources[key].get('Source'), '{StaticResource BrandArtwork}')
+
+    def test_monochrome_themes(self):
+        for theme in ('Dark', 'Light'):
+            elements = ElementTree.parse(DESKTOP / 'Themes' / f'{theme}.xaml')
+            for node in elements.iter():
+                color = node.get('Color')
+                if color:
+                    with self.subTest(theme=theme, color=color):
+                        self.assertEqual(len(set(bytes.fromhex(color[-6:]))), 1)
+
     def test_text_contrast(self):
         for theme in ('Dark', 'Light'):
             colors = palette(theme)

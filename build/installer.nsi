@@ -19,7 +19,7 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 SetFont "Segoe UI" 9
 BrandingText "X2AIR · x2zapret ${APP_VERSION}"
-InstallColors ECF3FA 141D27
+InstallColors F4F4F4 141414
 InstProgressFlags smooth colored
 VIProductVersion "${APP_VERSION}.0"
 VIAddVersionKey "ProductName" "x2zapret"
@@ -28,14 +28,14 @@ VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "LegalCopyright" "2026 Zuya73. Third-party copyrights retained."
 !define MUI_ICON "..\src\Zapret.Desktop\Assets\app.ico"
 !define MUI_UNICON "..\src\Zapret.Desktop\Assets\app.ico"
-!define MUI_BGCOLOR "0F151D"
-!define MUI_TEXTCOLOR "ECF3FA"
-!define MUI_DIRECTORYPAGE_BGCOLOR "1C2835"
+!define MUI_BGCOLOR "101010"
+!define MUI_TEXTCOLOR "F4F4F4"
+!define MUI_DIRECTORYPAGE_BGCOLOR "191919"
 !define MUI_DIRECTORYPAGE_TEXTCOLOR "${MUI_TEXTCOLOR}"
 !define MUI_CUSTOMFUNCTION_GUIINIT X2WizardTheme
 !define MUI_CUSTOMFUNCTION_UNGUIINIT un.X2WizardTheme
-!define X2_ACCENT "63E3CD"
-!define X2_MUTED "B2C2D2"
+!define X2_ACCENT "F4F4F4"
+!define X2_MUTED "B8B8B8"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
 !define MUI_HEADERIMAGE_BITMAP "branding\header.bmp"
@@ -100,8 +100,8 @@ Function ${PREFIX}X2WizardTheme
     System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 19, *i 1, i 4)'
   ${EndIf}
   ; Windows 11 supports explicit border and caption colors.
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 34, *i 0x00453426, i 4)'
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x001D150F, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 34, *i 0x002E2E2E, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x00101010, i 4)'
   SetCtlColors $HWNDPARENT "" "${MUI_BGCOLOR}"
   SetCtlColors $mui.Branding.Background "${X2_MUTED}" "${MUI_BGCOLOR}"
   SetCtlColors $mui.Branding.Text "${X2_MUTED}" "${MUI_BGCOLOR}"
@@ -135,11 +135,11 @@ Function X2LicenseTheme
   SetCtlColors $mui.LicensePage "" "${MUI_BGCOLOR}"
   SetCtlColors $mui.LicensePage.TopText "${X2_MUTED}" "${MUI_BGCOLOR}"
   SetCtlColors $mui.LicensePage.Text "${X2_MUTED}" "${MUI_BGCOLOR}"
-  SendMessage $mui.LicensePage.LicenseText ${EM_SETBKGNDCOLOR} 0 0x00271D14
+  SendMessage $mui.LicensePage.LicenseText ${EM_SETBKGNDCOLOR} 0 0x00191919
   ; CHARFORMATW with CFM_COLOR applies to the complete read-only license text.
   System::Alloc 92
   Pop $0
-  System::Call '*$0(i 92, i 0x40000000, i 0, i 0, i 0, i 0x00FAF3EC)'
+  System::Call '*$0(i 92, i 0x40000000, i 0, i 0, i 0, i 0x00F4F4F4)'
   SendMessage $mui.LicensePage.LicenseText 0x0444 4 $0
   System::Free $0
 FunctionEnd
@@ -163,8 +163,8 @@ Function ${PREFIX}X2ProgressTheme
   SetCtlColors $mui.InstFilesPage "" "${MUI_BGCOLOR}"
   SetCtlColors $mui.InstFilesPage.Text "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
   System::Call 'uxtheme::SetWindowTheme(p $mui.InstFilesPage.ProgressBar, w "", w "")'
-  SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBARCOLOR} 0 0x00CDE363
-  SendMessage $mui.InstFilesPage.ProgressBar 0x2001 0 0x00503D2A
+  SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBARCOLOR} 0 0x00F4F4F4
+  SendMessage $mui.InstFilesPage.ProgressBar 0x2001 0 0x00272727
 FunctionEnd
 !macroend
 !insertmacro ProgressTheme ""
