@@ -18,4 +18,13 @@ Ctrl + K открывает поиск X2 Tools, Ctrl + F открывает ж�
 
 ## Сборка
 
-Нужны Rust stable с целью x86_64-pc-windows-msvc, MSVC и Windows SDK. Из корня репозитория выполните `cargo build --manifest-path rust/Cargo.toml --locked --release`, затем `cargo test --manifest-path rust/Cargo.toml --locked --release` и `pwsh -File rust/package.ps1` в чистой рабочей копии. Сценарий распаковывает полученный архив и запускает проверку в отдельном каталоге. Без доступа к оборудованию проверка не подтверждает работу драйвера, сети, датчиков, звука, экрана и контроллеров на конкретном ПК.
+Нужны Rust stable с целью x86_64-pc-windows-msvc, MSVC и Windows SDK. В чистой рабочей копии откройте PowerShell 7 в корне репозитория.
+
+```powershell
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
+cargo build --manifest-path rust/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
+cargo test --manifest-path rust/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
+pwsh -File rust/package.ps1
+```
+
+Сценарий распаковывает полученный архив и запускает проверку в отдельном каталоге. Без доступа к оборудованию проверка не подтверждает работу драйвера, сети, датчиков, звука, экрана и контроллеров на конкретном ПК.

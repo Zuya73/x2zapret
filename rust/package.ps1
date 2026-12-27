@@ -11,13 +11,23 @@ foreach ($path in @($dir, $out, $stage, $check)) {
     New-Item -ItemType Directory -Path $path | Out-Null
 }
 Set-Content artifacts/version.txt $v -NoNewline
-Copy-Item rust/target/release/x2zapret-rust.exe,LICENSE.txt,rust/README.md,docs/THIRD-PARTY-NOTICES.txt $dir
+Copy-Item rust/target/x86_64-pc-windows-msvc/release/x2zapret-rust.exe,LICENSE.txt,rust/README.md,docs/THIRD-PARTY-NOTICES.txt $dir
 Copy-Item resources,vendor $dir -Recurse
 Copy-Item src/Zapret.Desktop/Assets/x2air*.png "$dir/resources"
 $zip = "$out/x2zapret-rust-$v-win-x64.zip"
 [System.IO.Compression.ZipFile]::CreateFromDirectory($dir, $zip)
 Expand-Archive $zip $stage
 $exe = Join-Path $stage 'x2zapret-rust.exe'
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$tools = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe'
+$dumpbin = $tools | Select-Object -First 1
+if (!$dumpbin) { throw 'MSVC dumpbin not found' }
+$deps = & $dumpbin /nologo /dependents $exe
+if ($LASTEXITCODE) { throw 'Cannot inspect packaged Windows client' }
+$deps | Write-Output
+if ($deps -match '^\s*(vcruntime.*|msvcp[0-9].*|mscoree|hostfxr|coreclr)\.dll\s*$') {
+    throw 'Unexpected Visual C++ or .NET runtime dependency'
+}
 $p = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList @('--smoke', "`"$check`"", "`"$zip`"") -PassThru
 if (!$p.WaitForExit(180000)) { $p.Kill(); throw 'Desktop smoke timeout' }
 if (Test-Path "$stage/smoke-error.txt") { Get-Content "$stage/smoke-error.txt" }
