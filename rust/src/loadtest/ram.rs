@@ -234,13 +234,21 @@ fn translate(indices: &[usize]) -> Checked<Vec<Pattern>> {
         .collect()
 }
 
+pub(super) struct Measurement {
+    pub text: String,
+    pub passes: u64,
+    pub workers: usize,
+    pub elapsed: std::time::Duration,
+    pub reached_cycles: bool,
+}
+
 pub(super) fn run(
     mib: usize,
     initial: Memory,
     session: &Session,
     ctx: &Context,
     plan: Plan,
-) -> Checked<(String, u64, usize)> {
+) -> Checked<Measurement> {
     check(ctx)?;
     let custom;
     let (plan, label, suite, cycles) = if let Some(seq) = session.custom.as_ref() {
@@ -264,6 +272,7 @@ pub(super) fn run(
         s.steps = suite.len();
     }
     let progress = engine::exercise(&mut data, suite, cycles, count, &live)?;
+    let elapsed = session.start.elapsed();
     drop(data);
     check(ctx)?;
     let checked = progress.words as f64 * WORD as f64 / MIB as f64;
@@ -272,7 +281,7 @@ pub(super) fn run(
     let mut text = format!(
         "RAM · {} · {:.2} с · буфер {mib} МиБ · потоков {count}\nПолных циклов {} · полных проходов {passes} · тестов в цикле {total}\nПроверено с учётом повторений {checked:.2} МиБ · резерв {} МиБ.",
         label,
-        session.start.elapsed().as_secs_f64(),
+        elapsed.as_secs_f64(),
         passes / total,
         initial.reserve()
     );
@@ -311,7 +320,13 @@ pub(super) fn run(
         text.push_str(&format!("\nОбнаружены расхождения · {errors}. Повторите при штатных частотах. По смещению нельзя определить неисправный модуль."));
     }
     text.push_str(" Проверен выделенный буфер процесса. Windows может использовать кэш и подкачку. Для проверки всей физической памяти нужна отдельная диагностика.");
-    Ok((text, passes as u64, count))
+    Ok(Measurement {
+        text,
+        passes: passes as u64,
+        workers: count,
+        elapsed,
+        reached_cycles: cycles > 0 && passes / total == cycles,
+    })
 }
 
 pub(super) fn smoke(ctx: &Context, session: &Session) -> Checked<()> {

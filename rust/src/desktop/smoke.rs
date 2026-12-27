@@ -376,7 +376,7 @@ impl App {
         }
         Ok(())
     }
-    pub(super) unsafe fn smoke(&mut self, root: &std::path::Path) -> Fallible<()> {
+    pub(super) unsafe fn smoke(&mut self, root: &std::path::Path, clicks: Value) -> Fallible<()> {
         self.scheduled = Instant::now() + Duration::from_secs(3600);
         let verified = connection::verify(&self.bundle)?;
         let mut pages = vec!["Tools", "lists", "ports"];
@@ -607,7 +607,7 @@ impl App {
         let navigation = self.check_navigation(root)?;
         fs::write(
             root.join("smoke.json"),
-            json!({"navigation":navigation,"diagnostics":hardware,"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"compactRestore":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
+            json!({"nativeButtons":clicks,"navigation":navigation,"diagnostics":hardware,"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"compactRestore":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
                 .to_string(),
         )
         .map_err(err)?;

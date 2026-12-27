@@ -5,6 +5,7 @@ use crate::{
     settings,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 const LIMIT: usize = 120;
 const FILE: &str = "bench-v1.json";
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -20,8 +21,59 @@ struct Sample {
     at: u64,
     setup: Setup,
     completed: u64,
+    // Older CFG samples only recorded the budget. Their stop condition is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cfg_end: Option<CfgEnd>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+enum CfgEnd {
+    Timer,
+    Cycles { elapsed_us: u64 },
+}
+
+pub(crate) struct Interval {
+    seconds: u64,
+    cfg_end: Option<CfgEnd>,
+}
+impl From<u64> for Interval {
+    fn from(seconds: u64) -> Self {
+        Self {
+            seconds,
+            cfg_end: None,
+        }
+    }
+}
+impl Interval {
+    pub(crate) fn cfg(seconds: u64, reached_cycles: bool, elapsed: Duration) -> Self {
+        let end = if reached_cycles {
+            CfgEnd::Cycles {
+                elapsed_us: elapsed.as_micros().max(1) as u64,
+            }
+        } else {
+            CfgEnd::Timer
+        };
+        Self {
+            seconds,
+            cfg_end: Some(end),
+        }
+    }
 }
 impl Sample {
+    fn is_cfg(&self) -> bool {
+        self.setup.kind == "RAM" && self.setup.profile.contains(" · CFG ")
+    }
+    fn comparable(&self, other: &Self) -> bool {
+        self.setup == other.setup
+            && match (self.cfg_end, other.cfg_end) {
+                (None, None) => !self.is_cfg(),
+                (Some(CfgEnd::Timer), Some(CfgEnd::Timer)) => true,
+                (Some(CfgEnd::Cycles { .. }), Some(CfgEnd::Cycles { .. })) => {
+                    self.completed == other.completed
+                }
+                _ => false,
+            }
+    }
     fn valid(&self) -> bool {
         let s = &self.setup;
         matches!(s.kind.as_str(), "CPU" | "RAM" | "GPU" | "VRAM")
@@ -31,10 +83,27 @@ impl Sample {
             && s.profile.len() <= 512
             && !s.profile.chars().any(char::is_control)
             && self.at <= 253402300799
+            && (self.cfg_end.is_none() || self.is_cfg())
+            && !matches!(self.cfg_end, Some(CfgEnd::Cycles { elapsed_us: 0 }))
     }
     fn line(&self, private: bool) -> String {
         let s = &self.setup;
-        let mut line = format!("{} · {} с", s.kind, s.seconds);
+        let mut line = match self.cfg_end {
+            Some(CfgEnd::Cycles { elapsed_us }) if elapsed_us >= 1_000_000 => format!(
+                "RAM · по циклам за {:.3} с · лимит {} с",
+                elapsed_us as f64 / 1_000_000.,
+                s.seconds
+            ),
+            Some(CfgEnd::Cycles { elapsed_us }) => format!(
+                "RAM · по циклам за {:.3} мс · лимит {} с",
+                elapsed_us as f64 / 1000.,
+                s.seconds
+            ),
+            None if self.is_cfg() => {
+                format!("RAM · лимит {} с · точное время неизвестно", s.seconds)
+            }
+            _ => format!("{} · {} с", s.kind, s.seconds),
+        };
         if !private {
             line = format!("{} · {line} · {}", clock::format(self.at), s.profile);
         }
@@ -73,11 +142,27 @@ fn compare(rows: &[Sample]) -> Report {
     let (last, earlier) = rows
         .split_last()
         .ok_or("Сначала завершите тест CPU, памяти или видеокарты.")?;
-    let prev = earlier.iter().rev().find(|r| r.setup == last.setup).ok_or(
-        "Повторите последний тест с такой же длительностью, профилем, объёмом и числом потоков.",
-    )?;
+    if last.is_cfg() && last.cfg_end.is_none() {
+        return Err(
+            "В старом замере CFG нет фактического времени. Выполните два новых замера.".into(),
+        );
+    }
+    let prev = earlier.iter().rev().find(|r| r.comparable(last)).ok_or(if last.is_cfg() {
+        "Повторите CFG с теми же параметрами. Оба теста должны завершиться одинаково, по таймеру или по циклам."
+    } else {
+        "Повторите последний тест с такой же длительностью, профилем, объёмом и числом потоков."
+    })?;
     let delta = if prev.completed == 0 || last.completed == 0 {
         "Недостаточно полных проходов. Увеличьте длительность.".into()
+    } else if let (
+        Some(CfgEnd::Cycles { elapsed_us: before }),
+        Some(CfgEnd::Cycles { elapsed_us: after }),
+    ) = (prev.cfg_end, last.cfg_end)
+    {
+        format!(
+            "Изменение времени на то же число проходов · {:+.1}% (меньше — быстрее)",
+            (after as f64 / before as f64 - 1.) * 100.
+        )
     } else {
         format!(
             "Изменение объёма выполненной работы за тот же интервал · {:+.1}%",
@@ -94,7 +179,7 @@ pub(crate) fn record(
     ctx: &Context,
     kind: &str,
     profile: &str,
-    seconds: u64,
+    interval: impl Into<Interval>,
     workers: u64,
     mib: u64,
     completed: u64,
@@ -102,16 +187,18 @@ pub(crate) fn record(
     if ctx.cancelled() || ctx.data.as_os_str().is_empty() {
         return String::new();
     }
+    let interval = interval.into();
     let row = Sample {
         at: clock::now(),
         setup: Setup {
             kind: kind.into(),
             profile: profile.into(),
-            seconds,
+            seconds: interval.seconds,
             workers,
             mib,
         },
         completed,
+        cfg_end: interval.cfg_end,
     };
     let append = || -> Report {
         if !row.valid() {
@@ -195,6 +282,45 @@ pub fn run(_: &str, action: &str, _: &str, ctx: &Context) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cfg_compares_fixed_work_by_elapsed_time_and_timed_work_by_passes() {
+        let c = Context {
+            data: std::env::temp_dir().join(files::nonce()),
+            bundle: Default::default(),
+            confirmed: true,
+            cancel: Default::default(),
+        };
+        let profile = "DDR4 · CFG 1234567890abcdef";
+        // A v1 row has no way to distinguish an expired timer from a cycle limit.
+        let old = r#"[{"at":1,"setup":{"kind":"RAM","profile":"DDR4 · CFG 1234567890abcdef","seconds":60,"workers":1,"mib":16},"completed":2}]"#;
+        std::fs::create_dir(&c.data).unwrap();
+        std::fs::write(c.data.join(FILE), old).unwrap();
+        let compare_ram = || run("bench", "ram", "", &c);
+        assert!(compare_ram().unwrap_err().contains("старом замере"));
+        let add = |cycles, ms, passes| {
+            let interval = Interval::cfg(60, cycles, Duration::from_millis(ms));
+            record(&c, "RAM", profile, interval, 1, 16, passes)
+        };
+        assert!(add(true, 4000, 2).contains("сохранён"));
+        assert!(compare_ram().is_err());
+        add(false, 60000, 1);
+        assert!(compare_ram().is_err());
+        add(true, 2000, 2);
+        let delta = compare_ram().unwrap();
+        assert!(delta.contains("-50.0%") && delta.contains("2.000 с"));
+        assert!(!delta.contains("за тот же интервал"));
+        add(true, 14, 3);
+        assert!(compare_ram().is_err());
+        add(false, 60000, 2);
+        let delta = compare_ram().unwrap();
+        assert!(delta.contains("+100.0%") && delta.contains("за тот же интервал"));
+        let history = run("bench", "history", "", &c).unwrap();
+        assert!(history.contains("14.000 мс"));
+        assert!(history.contains("лимит 60 с · точное время неизвестно"));
+        assert_eq!(read(&c).unwrap().len(), 6);
+        std::fs::remove_dir_all(c.data).unwrap();
+    }
+
     #[test]
     fn pairs_only_matching_parameters_and_drops_personal_text() {
         let data = std::env::temp_dir().join(files::nonce());

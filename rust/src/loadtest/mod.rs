@@ -269,7 +269,7 @@ pub(crate) fn run_with(
                     None,
                 )?;
                 let (text, blocks) = cpu::run_plan(count, &session, local, plan)?;
-                metric = Some(("CPU", count as u64, 0, blocks));
+                metric = Some(("CPU", options.seconds.into(), count as u64, 0, blocks));
                 Ok(text)
             })
         }
@@ -301,31 +301,42 @@ pub(crate) fn run_with(
                     errors,
                     settings.custom.clone(),
                 )?;
-                let (text, passes, workers) = ram::run(mib, memory, &session, local, plan)?;
-                profile_key = format!(
-                    "{label} · {}",
-                    settings
-                        .custom
-                        .as_ref()
-                        .map_or_else(|| plan.name().to_owned(), |s| format!("CFG {}", s.code))
-                );
-                metric = Some(("RAM", workers as u64, mib as u64, passes));
+                let result = ram::run(mib, memory, &session, local, plan)?;
+                let interval = if let Some(seq) = &settings.custom {
+                    profile_key = format!("{label} · CFG {}", seq.code);
+                    crate::bench::Interval::cfg(
+                        options.seconds,
+                        result.reached_cycles,
+                        result.elapsed,
+                    )
+                } else {
+                    profile_key = format!("{label} · {}", plan.name());
+                    options.seconds.into()
+                };
+                metric = Some((
+                    "RAM",
+                    interval,
+                    result.workers as u64,
+                    mib as u64,
+                    result.passes,
+                ));
                 Ok(format!(
-                    "Профиль {label} · SMBIOS · {}. Частоты и тайминги не менялись.\n{text}",
-                    detected.name()
+                    "Профиль {label} · SMBIOS · {}. Частоты и тайминги не менялись.\n{}",
+                    detected.name(),
+                    result.text
                 ))
             })
         }
         _ => Err("Неизвестная проверка.".into()),
     }?;
     if errors.count() == 0
-        && let Some((kind, workers, mib, count)) = metric
+        && let Some((kind, interval, workers, mib, count)) = metric
     {
         report.push_str(&crate::bench::record(
             ctx,
             kind,
             &profile_key,
-            options.seconds,
+            interval,
             workers,
             mib,
             count,

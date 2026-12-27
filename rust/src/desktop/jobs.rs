@@ -1,5 +1,25 @@
 //! Confirm actions on the UI thread, run work in the background and route results to their originating page.
 use super::*;
+// Only classify explicit worker cancellation messages as a normal stop.
+// A hardware failure or a timeout racing with Escape must remain visible.
+fn user_stopped(key: &str, requested: bool, error: &str) -> bool {
+    let message = error.trim_end_matches('.');
+    (key == "3d" && message == "Проверка 3D остановлена")
+        || requested
+            && matches!(
+                message,
+                "Отменено"
+                    | "Операция отменена"
+                    | "Операция остановлена"
+                    | "Проверка отменена"
+                    | "Проверка остановлена"
+                    | "Проверка остановлена пользователем"
+                    | "Проверка остановлена пользователем. Результат неполный"
+                    | "Проверка 3D отменена"
+                    | "Распаковка остановлена"
+                    | "Импорт отменён"
+            )
+}
 impl App {
     pub(super) fn launch(&mut self, key: &'static str, scheduled: bool) -> Fallible<()> {
         let id = if scheduled && key == "watch" {
@@ -130,6 +150,9 @@ impl App {
                 return Ok(());
             }
         }
+        if shell::probing() {
+            return Err("Запуск задач во время проверки кнопок запрещён.".into());
+        }
         if id == "backups" && key == "restore" {
             connection::check_running()?;
         }
@@ -186,16 +209,9 @@ impl App {
             if job.id == "Diagnostics" {
                 self.background = connection::background_running();
             }
-            let cancelled = (job.key == "3d"
-                && result
-                    .as_ref()
-                    .is_err_and(|e| e == "Проверка 3D остановлена."))
-                || self.cancel.load(Ordering::Relaxed)
-                    && result.as_ref().err().is_some_and(|e| {
-                        e.starts_with("Отменено")
-                            || e.starts_with("Проверка отменена")
-                            || e.starts_with("Проверка остановлена пользователем")
-                    });
+            let cancelled = result
+                .as_ref()
+                .is_err_and(|e| user_stopped(job.key, self.cancel.load(Ordering::Relaxed), e));
             let bad = result.is_err() && !cancelled;
             if bad && job.id == "Home" && unsafe { IsWindowVisible(self.hwnd) == 0 } {
                 unsafe {
@@ -273,6 +289,142 @@ impl App {
             if self.opts["autoUpdate"] == true {
                 let _ = self.launch("scheduled", true);
             }
+        }
+    }
+}
+
+impl App {
+    // Runs only in the isolated --smoke profile. Use the real UI cancellation
+    // and completion paths without starting a hardware workload.
+    pub(super) unsafe fn check_workflows(&mut self) -> Fallible<()> {
+        self.handle(Cmd::Page("Logs"))?;
+        self.query = "проверка".into();
+        set(self.field, &self.query);
+        self.only_errors = true;
+        self.handle(Cmd::Page("notifications"))?;
+        self.only_errors = false;
+        self.handle(Cmd::History(-1))?;
+        if self.page != "Logs"
+            || self.query != "проверка"
+            || get(self.field) != self.query
+            || !self.only_errors
+        {
+            return Err("История не восстановила фильтр журнала".into());
+        }
+        self.handle(Cmd::History(1))?;
+        if self.page != "notifications" || !self.query.is_empty() || self.only_errors {
+            return Err("История не восстановила фильтр уведомлений".into());
+        }
+        for (page, tab, error) in [
+            ("ports", 1, "Операция отменена."),
+            ("lists", 2, "Проверка остановлена."),
+        ] {
+            self.handle(Cmd::Page(page))?;
+            self.handle(Cmd::List(tab))?;
+            let edit = if page == "ports" {
+                self.field
+            } else {
+                self.report
+            };
+            let original = get(edit);
+            self.handle(Cmd::Page("health"))?;
+            self.cancel = Arc::default();
+            let cancel = self.cancel.clone();
+            self.job = Some(Job {
+                id: "health",
+                key: "check",
+                label: "Проверка остановки",
+                started: Instant::now(),
+                worker: thread::spawn(move || {
+                    let started = Instant::now();
+                    while !cancel.load(Ordering::Relaxed) {
+                        if started.elapsed() > Duration::from_secs(5) {
+                            return Err("Рабочий поток не получил запрос остановки".into());
+                        }
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(error.into())
+                }),
+            });
+            self.click(Cmd::History(-1));
+            if self.page != page || self.list != tab || get(edit) != original || self.unsaved() {
+                return Err(format!("История изменила вкладку редактора {page}"));
+            }
+            let draft = if page == "ports" {
+                "65536"
+            } else {
+                "# Черновик"
+            };
+            set(edit, draft);
+            self.handle(Cmd::List(tab))?;
+            if !self.unsaved() || get(edit) != draft {
+                return Err(format!("Повторный выбор вкладки удалил правки {page}"));
+            }
+            SetFocus(edit);
+            if page == "ports" {
+                self.keyboard(VK_ESCAPE);
+            } else {
+                self.smoke_frame(None)?;
+                let stop = self
+                    .hits
+                    .iter()
+                    .find(|(_, cmd)| matches!(cmd, Cmd::Cancel))
+                    .ok_or("Нет кнопки Стоп при переходе из задачи")?
+                    .1
+                    .clone();
+                self.click(stop);
+            }
+            if !self.cancel.load(Ordering::Relaxed) {
+                return Err(format!("Не передан запрос остановки из {page}"));
+            }
+            let start = Instant::now();
+            while self.busy() && start.elapsed() < Duration::from_secs(5) {
+                self.poll();
+                thread::sleep(Duration::from_millis(1));
+            }
+            if self.busy()
+                || self.page != page
+                || self.list != tab
+                || get(edit) != draft
+                || !self.unsaved()
+                || self.logs.last().is_none_or(|(bad, _)| *bad)
+                || self.results.get("health").map(String::as_str) != Some("Остановлено по запросу.")
+            {
+                return Err(format!(
+                    "Остановка повредила редактор {page} или попала в ошибки"
+                ));
+            }
+            set(edit, &original);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::user_stopped;
+
+    #[test]
+    fn only_a_requested_stop_or_scene_exit_is_a_cancellation() {
+        for message in [
+            "Отменено",
+            "Операция отменена.",
+            "Проверка остановлена.",
+            "Проверка остановлена пользователем. Результат неполный.",
+            "Проверка 3D отменена.",
+            "Импорт отменён.",
+            "Распаковка остановлена.",
+        ] {
+            assert!(user_stopped("check", true, message));
+            assert!(!user_stopped("check", false, message));
+        }
+        assert!(user_stopped("3d", false, "Проверка 3D остановлена."));
+        for message in [
+            "GPU не ответил за 4 секунды. Проверка остановлена.",
+            "Проверка RAM остановлена из-за нехватки свободной памяти.",
+            "Операция отменена. Не удалось восстановить исходный профиль.",
+        ] {
+            assert!(!user_stopped("3d", true, message));
         }
     }
 }

@@ -17,6 +17,8 @@ struct Visit {
     page: &'static str,
     catalog: Option<Selection>,
     offset: usize,
+    tab: usize,
+    filter: Option<(String, bool)>,
 }
 #[derive(Default)]
 pub(super) struct Navigation {
@@ -78,6 +80,9 @@ impl App {
                 self.tools_return.clone()
             },
             offset: self.offset,
+            tab: self.list,
+            filter: matches!(self.page, "Logs" | "notifications")
+                .then(|| (self.query.clone(), self.only_errors)),
         }
     }
     pub(super) fn jump_to(&mut self, id: &'static str) -> Fallible<()> {
@@ -155,7 +160,7 @@ impl App {
             now,
         );
         self.tools_return = None;
-        self.goto(target.page);
+        self.goto_view(target.page, target.tab, target.filter);
         if target.page == "Tools" {
             self.restore_selection(target.catalog.unwrap_or_default());
         } else {

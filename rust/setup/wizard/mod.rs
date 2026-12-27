@@ -1,5 +1,6 @@
 //! Single-window setup. All file and registration work runs outside the message pump.
 #![allow(unsafe_op_in_unsafe_fn)]
+mod legacy;
 mod paint;
 use crate::{
     integration,
@@ -353,6 +354,9 @@ unsafe fn fit(scale: f32) -> f32 {
 pub fn show(plan: Plan) -> ResultOf<()> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if !plan.update && !plan.remove && !legacy::prepare()? {
+            return Ok(());
+        }
         let _graphics = paint::Graphics::init()?;
         let instance = GetModuleHandleW(null());
         let class = w!("Zuya73.X2AIR.Install");

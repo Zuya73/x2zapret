@@ -1,4 +1,6 @@
 use super::*;
+mod buttons;
+pub(super) use buttons::probing;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
@@ -339,6 +341,9 @@ impl App {
                     ReleaseCapture();
                 }
                 if let Some(i) = pressed.filter(|&i| Some(i) == self.at(p)) {
+                    if buttons::captured(i) {
+                        return Some(0);
+                    }
                     let cmd = self.hits[i].1.clone();
                     SetFocus(self.hwnd);
                     self.click(cmd)
@@ -647,8 +652,9 @@ pub fn start() -> Fallible<()> {
             for (id, _, _) in NAV {
                 click(id)?
             }
+            let clicks = buttons::run(hwnd)?;
             let mut app = APP.with(|cell| cell.borrow_mut().take().unwrap());
-            let result = app.smoke(&root);
+            let result = app.smoke(&root, clicks).and_then(|_| app.check_workflows());
             DestroyWindow(hwnd);
             return result;
         }

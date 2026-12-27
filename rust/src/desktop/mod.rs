@@ -367,16 +367,16 @@ impl App {
                 self.offset = offset;
             }
             Cmd::List(i) => {
-                self.list = i;
-                if self.page == "ports" {
-                    set(
-                        self.field,
-                        self.opts[if i == 0 { "tcpPorts" } else { "udpPorts" }]
-                            .as_str()
-                            .unwrap_or(""),
-                    )
-                } else {
-                    self.output()
+                if !matches!(self.page, "lists" | "ports") || i >= self.editor_tabs() {
+                    return Err("Неизвестная вкладка редактора".into());
+                }
+                if i != self.list {
+                    self.list = i;
+                    if self.page == "ports" {
+                        set(self.field, self.port_value());
+                    } else {
+                        self.output();
+                    }
                 }
             }
             Cmd::Theme => self.update(
@@ -504,19 +504,14 @@ impl App {
                         &self.data.join("lists").join(settings::LISTS[self.list]),
                         s.as_bytes(),
                     )?
-                } else {
+                } else if self.page == "ports" {
                     let ports = get(self.field);
                     if !settings::valid_ports(&ports) {
                         return Err("Укажите порты от 1 до 65535 через запятую или диапазон".into());
                     }
-                    self.update(
-                        if self.list == 0 {
-                            "tcpPorts"
-                        } else {
-                            "udpPorts"
-                        },
-                        json!(ports),
-                    )?;
+                    self.update(self.port_key(), json!(ports))?;
+                } else {
+                    return Err("На этой странице нет редактора".into());
                 }
                 if self.page == "lists" {
                     self.edited_list = Some(get(self.report));
@@ -550,16 +545,7 @@ impl App {
     }
     fn unsaved(&self) -> bool {
         match self.page {
-            "ports" => {
-                self.opts[if self.list == 0 {
-                    "tcpPorts"
-                } else {
-                    "udpPorts"
-                }]
-                .as_str()
-                .unwrap_or("")
-                    != get(self.field)
-            }
+            "ports" => self.port_value() != get(self.field),
             "lists" => self
                 .edited_list
                 .as_ref()
@@ -568,6 +554,9 @@ impl App {
         }
     }
     fn click(&mut self, cmd: Cmd) {
+        if matches!(cmd, Cmd::List(i) if i == self.list) {
+            return;
+        }
         if let Cmd::History(dir) = cmd
             && !self.history_available(dir)
         {

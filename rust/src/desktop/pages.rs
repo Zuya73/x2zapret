@@ -67,7 +67,32 @@ impl App {
             None
         };
     }
+    pub(super) fn port_key(&self) -> &'static str {
+        if self.list == 0 {
+            "tcpPorts"
+        } else {
+            "udpPorts"
+        }
+    }
+    pub(super) fn port_value(&self) -> &str {
+        self.opts[self.port_key()].as_str().unwrap_or("")
+    }
+    pub(super) fn editor_tabs(&self) -> usize {
+        match self.page {
+            "ports" => 2,
+            "lists" => settings::LISTS.len(),
+            _ => 0,
+        }
+    }
     pub(super) fn goto(&mut self, id: &'static str) {
+        self.goto_view(id, 0, None);
+    }
+    pub(super) fn goto_view(
+        &mut self,
+        id: &'static str,
+        tab: usize,
+        filter: Option<(String, bool)>,
+    ) {
         let restore = if id == "Tools" {
             self.tools_return.take()
         } else {
@@ -91,18 +116,22 @@ impl App {
             self.unread = 0;
         }
         self.wheel = 0;
-        self.list = 0;
+        self.list = tab.min(self.editor_tabs().saturating_sub(1));
         self.query.clear();
+        if let Some((query, errors)) = filter {
+            self.query = query;
+            self.only_errors = errors;
+        }
         self.offset = 0;
         self.category = "";
         self.cursor = 0;
         self.focus = None;
         set(
             self.field,
-            if id == "Tools" {
+            if matches!(id, "Tools" | "Logs" | "notifications") {
                 &self.query
             } else if id == "ports" {
-                self.opts["tcpPorts"].as_str().unwrap_or("")
+                self.port_value()
             } else {
                 self.params.get(id).map_or("", String::as_str)
             },
