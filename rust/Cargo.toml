@@ -1,7 +1,7 @@
 [package]
 name = "x2zapret-rust"
 default-run = "x2zapret-rust"
-description = "X2AIR · Windows network profiles and PC diagnostics"
+description = "x2zapret · Windows network profiles and PC diagnostics"
 version = "0.11.4"
 edition = "2024"
 publish = false

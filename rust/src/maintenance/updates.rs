@@ -349,7 +349,7 @@ fn download(ctx: &Context, pkg: &Package) -> Report {
     let copy = backup::before_update(ctx)?;
     if pkg.format == Format::Setup {
         return Ok(format!(
-            "Установщик X2AIR {} · SHA-256 проверен\n{}\nРезервная копия: {copy}\n\nЗавершите работу X2AIR через меню значка рядом с часами и откройте скачанный EXE вручную.",
+            "Установщик x2zapret {} · SHA-256 проверен\n{}\nРезервная копия: {copy}\n\nЗавершите работу x2zapret через меню значка рядом с часами и откройте скачанный EXE вручную.",
             pkg.version,
             path.display()
         ));

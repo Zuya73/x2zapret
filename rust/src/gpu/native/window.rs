@@ -74,7 +74,7 @@ impl Window {
             let hwnd = CreateWindowExW(
                 0,
                 CLASS,
-                w!("X2AIR · Flux · Esc — остановить"),
+                w!("x2zapret · Flux · Esc — остановить"),
                 style,
                 work.left + (avail_x - width) / 2,
                 work.top + (avail_y - height) / 2,
@@ -104,7 +104,7 @@ impl Window {
     pub(super) fn caption(&self, fps: f64, width: u32, height: u32) {
         let status = crate::loadtest::progress().unwrap_or_default();
         let title = format!(
-            "X2AIR  ·  Flux  ·  {fps:.1} FPS  ·  {width}×{height}  ·  Esc — стоп  ·  {status}\0"
+            "x2zapret  ·  Flux  ·  {fps:.1} FPS  ·  {width}×{height}  ·  Esc — стоп  ·  {status}\0"
         );
         let text = title.encode_utf16().collect::<Vec<_>>();
         unsafe {

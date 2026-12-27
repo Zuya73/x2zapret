@@ -30,7 +30,7 @@ https://github.com/hyperion-cs/dpi-checkers (Apache-2.0).
 Copyright and notices remain with the respective authors.
 The desktop implementation is independent; it consumes the public suite.v2.json data.
 
-X2AIR client source and Rust dependency versions:
+x2zapret client source and Rust dependency versions:
 https://github.com/Zuya73/x2zapret/tree/main/rust
 
 Hardware monitoring can read WMI data provided by independently installed tools.

@@ -291,13 +291,7 @@ impl App {
         if !self.layout.narrow {
             c.logo(Area(21, 24, 66, 30));
             c.text(Area(102, 17, 110, 40), "zapret", 22, ink, 0);
-            c.text(
-                Area(22, 59, 190, 20),
-                "X2AIR     /     WIN x64",
-                11,
-                muted,
-                1,
-            );
+            c.text(Area(22, 59, 190, 20), "WINDOWS   /   x64", 11, muted, 1);
         } else {
             c.logo(Area(14, 32, 44, 20))
         }

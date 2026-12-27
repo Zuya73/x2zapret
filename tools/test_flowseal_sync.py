@@ -113,7 +113,7 @@ class FlowsealSyncTests(unittest.TestCase):
             self.assertEqual(manifest['package']['version'], '0.10.3')
             self.assertEqual(manifest['dependencies']['example'], '0.10.0')
             self.assertEqual([p['version'] for p in lock['package']], ['0.10.0', '0.10.3'])
-            self.assertIn('X2AIR 0.10.3', plan[rust / 'RELEASE.md'])
+            self.assertIn('x2zapret 0.10.3', plan[rust / 'RELEASE.md'])
             self.assertIn('Flowseal 2.0.1', plan[rust / 'RELEASE.md'])
             self.assertFalse((rust / 'RELEASE.md').exists())
 

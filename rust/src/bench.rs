@@ -255,7 +255,7 @@ pub fn run(_: &str, action: &str, _: &str, ctx: &Context) -> Report {
             .join("\n")),
         "summary" => {
             let mut out = format!(
-                "X2AIR {} · {} / {}\nЗавершённых тестов в истории · {}\n",
+                "x2zapret {} · {} / {}\nЗавершённых тестов в истории · {}\n",
                 env!("CARGO_PKG_VERSION"),
                 std::env::consts::OS,
                 std::env::consts::ARCH,

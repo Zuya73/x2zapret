@@ -118,7 +118,7 @@ def release_files(tag):
     package = tomllib.loads(source)['package']
     old, name = package['version'], package['name']
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', old):
-        raise ValueError('Expected a numeric X2AIR version in Cargo.toml.')
+        raise ValueError('Expected a numeric x2zapret version in Cargo.toml.')
     major, minor, patch = map(int, old.split('.'))
     # The scheduled job checks out all tags. Reserve a fresh patch even if an
     # earlier publish created a tag but did not finish uploading the assets.
@@ -151,9 +151,9 @@ def release_files(tag):
         return ''.join(parts)
 
     notes = (
-        f'# X2AIR {new} · Windows x64\n\n'
+        f'# x2zapret {new} · Windows x64\n\n'
         f'Обновлены компоненты Flowseal до версии {tag}, включая профили и стандартные списки.\n\n'
-        'Запустите установщик X2AIR или распакуйте ZIP целиком в отдельную папку и откройте `x2zapret-rust.exe`.\n\n'
+        'Запустите установщик x2zapret или распакуйте ZIP целиком в отдельную папку и откройте `x2zapret-rust.exe`.\n\n'
         f'[Изменения Flowseal {tag}](https://github.com/{REPOSITORY}/releases/tag/{tag})\n')
     return {
         manifest: replace_in_section(source, '[package]'),

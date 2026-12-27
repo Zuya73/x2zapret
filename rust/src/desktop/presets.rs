@@ -176,7 +176,7 @@ impl App {
                         MessageBoxW(
                             self.hwnd,
                             wide(&text).as_ptr(),
-                            wide("Импорт RAM · X2AIR").as_ptr(),
+                            wide("Импорт RAM · x2zapret").as_ptr(),
                             MB_OK | MB_ICONINFORMATION,
                         )
                     };

@@ -465,7 +465,7 @@ pub fn bundle_root(exe: &Path) -> Fallible<PathBuf> {
         for name in SEED_LISTS {
             if !resources.join("lists").join(name).is_file() {
                 return Err(format!(
-                    "Отсутствует resources/lists/{name}. Повторите установку X2AIR или распакуйте весь ZIP в отдельную папку."
+                    "Отсутствует resources/lists/{name}. Повторите установку x2zapret или распакуйте весь ZIP в отдельную папку."
                 ));
             }
         }
@@ -479,7 +479,7 @@ pub fn bundle_root(exe: &Path) -> Fallible<PathBuf> {
     {
         return Ok(repo.into());
     }
-    Err("Не найден каталог профилей. Повторите установку X2AIR или распакуйте весь ZIP. Рядом с программой нужны папки resources и vendor.".into())
+    Err("Не найден каталог профилей. Повторите установку x2zapret или распакуйте весь ZIP. Рядом с программой нужны папки resources и vendor.".into())
 }
 #[cfg(test)]
 mod tests {

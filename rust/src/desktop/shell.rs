@@ -512,7 +512,7 @@ pub fn start() -> Fallible<()> {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("x2zapret   /   X2AIR").as_ptr(),
+            wide("x2zapret").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
