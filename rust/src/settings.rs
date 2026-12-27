@@ -394,6 +394,7 @@ pub(crate) fn validate_list_content(list: usize, text: &str) -> Fallible<()> {
 pub struct Layout {
     pub favorites: Vec<String>,
     pub narrow: bool,
+    pub dense: bool,
     pub muted: Vec<String>,
     pub welcomed: bool,
     pub pinned: bool,
@@ -408,8 +409,9 @@ impl Layout {
                 serde_json::from_slice(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).ok()
             })
             .unwrap_or_default();
+        let mut seen = std::collections::BTreeSet::new();
         obj.favorites
-            .retain(|id| crate::catalog::find(id).is_some());
+            .retain(|id| crate::catalog::find(id).is_some() && seen.insert(id.clone()));
         obj
     }
     pub fn save(&self, data: &Path) -> Fallible<()> {
@@ -533,10 +535,13 @@ mod migration_tests {
         assert!(layout.narrow);
         assert_eq!(layout.visible_cards, ["profile", "telegram"]);
         assert_eq!(layout.muted, ["Обновления"]);
+        assert!(!layout.dense);
+        layout.dense = true;
         layout.narrow = false;
         layout.save(&data).unwrap();
         initialize(&data, &old, repo()).unwrap();
         assert!(!Layout::load(&data).narrow);
+        assert!(Layout::load(&data).dense);
         let value: Value =
             serde_json::from_slice(&read(&data.join("workspace.json")).unwrap()).unwrap();
         assert_eq!(value["future"], 42);

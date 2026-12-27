@@ -42,7 +42,21 @@ impl App {
                 }
             }
         }
+        if self.page != "compact" && !self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Jump)) {
+            return Err(format!("{} · нет быстрого перехода", caption()));
+        }
+        if catalog::module(self.page).is_some()
+            && !self
+                .hits
+                .iter()
+                .any(|(_, cmd)| matches!(cmd,Cmd::Star(id) if *id==self.page))
+        {
+            return Err(format!("{} · нет звезды инструмента", caption()));
+        }
         if self.page == "Tools" {
+            if !self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Dense)) {
+                return Err(format!("{} · нет переключателя вида", caption()));
+            }
             for category in ["", "Избранное", "Недавние"]
                 .into_iter()
                 .chain(catalog::ALL.iter().map(|e| e.category))
@@ -55,22 +69,35 @@ impl App {
                     return Err(format!("{} · нет фильтра {category}", caption()));
                 }
             }
-            // A navigation item in the sidebar can point to the same page. Require
-            // the visible result and its own favourite control on the same row.
+            // Match each star to the nearest result immediately to its left.
+            // A link in the sidebar, or the other cell on a grid row, must not
+            // satisfy this check when the star belongs to the wrong tool.
             let items = self.tool_items();
-            for entry in items.iter().skip(self.offset).take(self.rows()) {
-                let visible = self.hits.iter().any(|(star, cmd)| {
-                    matches!(cmd,Cmd::Star(id) if *id==entry.id)
-                        && self.hits.iter().any(|(area, cmd)| {
-                            matches!(cmd,Cmd::Page(id) if *id==entry.id)
-                                && area.1 <= star.1 + star.3 / 2
-                                && area.1 + area.3 > star.1 + star.3 / 2
-                                && area.0 + area.2 <= star.0
-                        })
-                });
-                if !visible {
-                    return Err(format!("{} · нет строки {}", caption(), entry.id));
+            let visible =
+                &items[self.offset.min(items.len())..items.len().min(self.offset + self.rows())];
+            let mut seen = std::collections::BTreeSet::new();
+            for (star, cmd) in &self.hits {
+                let Cmd::Star(id) = cmd else { continue };
+                let center = star.1 + star.3 / 2;
+                let neighbor = self
+                    .hits
+                    .iter()
+                    .filter_map(|(area, cmd)| {
+                        let Cmd::Page(key) = cmd else { return None };
+                        let right = area.0 + area.2;
+                        (area.0 >= self.side()
+                            && right <= star.0
+                            && area.1 <= center
+                            && center < area.1 + area.3)
+                            .then_some((right, *key))
+                    })
+                    .max_by_key(|(right, _)| *right);
+                if neighbor.map(|(_, key)| key) != Some(*id) || !seen.insert(*id) {
+                    return Err(format!("{} · неверная звезда {id}", caption()));
                 }
+            }
+            if seen.len() != visible.len() || visible.iter().any(|entry| !seen.contains(entry.id)) {
+                return Err(format!("{} · неверный набор видимых строк", caption()));
             }
         }
         if self.busy() {
@@ -93,6 +120,78 @@ impl App {
             }
         }
         Ok(())
+    }
+    // Extra coverage kept separate from the baseline layout/performance counts.
+    pub(super) unsafe fn check_grid(&mut self, root: &std::path::Path) -> Fallible<usize> {
+        self.handle(Cmd::Search)?;
+        if self.layout.dense {
+            return Err("Сетка включена в чистом профиле".into());
+        }
+        let narrow_before = self.layout.narrow;
+        self.handle(Cmd::Dense)?;
+        if !self.layout.dense || !Layout::load(&self.data).dense {
+            return Err("Выбор сетки не сохранён".into());
+        }
+        let mut pages = 0;
+        let mut captured = false;
+        for (width, height) in [(908, 620), (1028, 719), (1366, 800), (1600, 1000)] {
+            for narrow in [false, true] {
+                self.layout.narrow = narrow;
+                (self.w, self.h) = (width, height);
+                let count = self.count();
+                let step = self.rows();
+                if count != catalog::ALL.len() || step == 0 {
+                    return Err("Неверная вместимость каталога".into());
+                }
+                for offset in (0..count).step_by(step) {
+                    self.handle(Cmd::SelectTool(offset))?;
+                    if self.offset != offset || self.cursor != offset {
+                        return Err(format!("Сетка · потеря позиции {offset}"));
+                    }
+                    let preview = width == 1366 && !narrow && offset == 0;
+                    self.smoke_frame(preview.then(|| root.join("Tools-grid.bmp")))?;
+                    self.check_layout()?;
+                    let visible = step.min(count - offset);
+                    let columns = self
+                        .hits
+                        .iter()
+                        .filter_map(|(area, cmd)| matches!(cmd, Cmd::Star(_)).then_some(area.0))
+                        .collect::<std::collections::BTreeSet<_>>();
+                    if columns.len() != visible.min(2) {
+                        return Err(format!(
+                            "Сетка · неверное число столбцов при {width}×{height}"
+                        ));
+                    }
+                    if visible > 1 {
+                        let right = self
+                            .grid_neighbor(true)
+                            .ok_or("Недоступен правый столбец")?;
+                        self.handle(Cmd::SelectTool(right))?;
+                        if self.grid_neighbor(false) != Some(offset) || self.offset != offset {
+                            return Err(
+                                "Не восстановлена строка после перехода между столбцами".into()
+                            );
+                        }
+                    }
+                    captured |= preview;
+                    pages += 1;
+                }
+            }
+        }
+        self.layout.narrow = narrow_before;
+        let selected = self.cursor;
+        self.handle(Cmd::Dense)?;
+        if self.cursor != selected
+            || self.layout.dense
+            || Layout::load(&self.data).dense
+            || !captured
+            || self.busy()
+        {
+            return Err("Не восстановлен обычный список инструментов".into());
+        }
+        self.arrange();
+        self.handle(Cmd::Search)?;
+        Ok(pages)
     }
     pub(super) unsafe fn stress(&mut self, pages: &[&'static str]) -> Fallible<Value> {
         let screen = GetDC(self.hwnd);

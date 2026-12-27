@@ -69,6 +69,20 @@ struct Row {
 }
 
 impl Row {
+    fn contains(&self, word: &str) -> bool {
+        if !self.text.contains(word) {
+            return false;
+        }
+        // Short Latin queries are typically technical abbreviations. Match
+        // token prefixes (DDR → DDR5), not arbitrary infixes (RAM → frametime).
+        !word.is_ascii()
+            || word.len() > 4
+            || self
+                .text
+                .split_whitespace()
+                .any(|term| term.starts_with(word) || (word == "ram" && term == "vram"))
+    }
+
     fn rank(&self, query: &str, words: &[(&str, String)], pass: u8) -> Option<usize> {
         if self.title == query {
             return Some(0);
@@ -92,9 +106,9 @@ impl Row {
         let mut rank = 3;
         let mut corrected = false;
         for (word, other) in words {
-            let item = if self.text.contains(word) {
+            let item = if self.contains(word) {
                 *word
-            } else if pass >= 1 && self.text.contains(other) {
+            } else if pass >= 1 && self.contains(other) {
                 other.as_str()
             } else if pass == 2
                 && !corrected
@@ -207,6 +221,22 @@ mod tests {
         assert_eq!(ids, ["Settings", "pc", "Logs", "audio"]);
         assert_eq!(search("", "Все", &[]).len(), ALL.len());
         assert_eq!(search("", "", &[])[0].id, "pc-health");
+    }
+    #[test]
+    fn short_codes_match_prefixes_and_related_terms_only() {
+        let ids = |q: &str| {
+            search(q, "", &[])
+                .into_iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("RAM"), ["loadtest", "bench", "gpu-test"]);
+        assert_eq!(ids("кфь"), ids("RAM"));
+        assert_eq!(ids("VRAM"), ["gpu-test", "bench"]);
+        assert_eq!(ids("DDR"), ["loadtest"]);
+        assert_eq!(ids("spd"), ["pc"]);
+        assert_eq!(ids("frametime"), ["session"]);
+        assert!(!ids("ram fps").contains(&"session"));
     }
     #[test]
     fn layout_aliases_and_fallback() {

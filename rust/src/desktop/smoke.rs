@@ -1,6 +1,6 @@
 use super::*;
 impl App {
-    unsafe fn smoke_frame(&mut self, path: Option<PathBuf>) -> Fallible<()> {
+    pub(super) unsafe fn smoke_frame(&mut self, path: Option<PathBuf>) -> Fallible<()> {
         let screen = GetDC(self.hwnd);
         let dc = CreateCompatibleDC(screen);
         let bitmap = CreateCompatibleBitmap(screen, self.w, self.h);
@@ -243,9 +243,105 @@ impl App {
         {
             return Err("Не очищено поле поиска".into());
         }
-        Ok(
-            json!({"tools":tools.len(),"adjacent":true,"categoryReturns":returns,"history":true,"recent":true,"keyboard":true,"emptySearch":true,"reset":true}),
-        )
+        let menu_items = self.smoke_menu()?;
+        if menu_items != tools.len() {
+            return Err(format!(
+                "Быстрое меню · {menu_items} пунктов вместо {}",
+                tools.len()
+            ));
+        }
+        let mut quick_returns = 0;
+        for entry in catalog::ALL {
+            self.handle(Cmd::JumpTo(entry.id))?;
+            if self.page != entry.id || self.title() != entry.title || self.busy() {
+                return Err(format!("Быстрый переход · неверный экран {}", entry.id));
+            }
+            // With a real destination selected, the native menu must also
+            // mark it checked in all relevant submenus, including recent items.
+            if entry.id == "loadtest" && self.smoke_menu()? != menu_items {
+                return Err("Изменился состав меню инструментов".into());
+            }
+            self.arrange();
+            self.smoke_frame(None)?;
+            self.check_layout()?;
+            self.handle(Cmd::Page("Tools"))?;
+            self.arrange();
+            let filtered = self.tool_items();
+            if self.page != "Tools"
+                || self.busy()
+                || !self.query.is_empty()
+                || !get(self.field).is_empty()
+                || self.category != entry.category
+                || filtered.get(self.cursor).map(|row| (row.id, row.title))
+                    != Some((entry.id, entry.title))
+                || !(self.offset..self.offset + self.rows()).contains(&self.cursor)
+            {
+                return Err(format!(
+                    "Быстрое меню · потеря позиции {} в {}",
+                    entry.id, entry.category
+                ));
+            }
+            quick_returns += 1;
+        }
+        self.check_retained()?;
+        self.handle(Cmd::Star("loadtest"))?;
+        if self.smoke_menu()? != tools.len()
+            || !Layout::load(&self.data)
+                .favorites
+                .contains(&"loadtest".to_owned())
+        {
+            return Err("Проверка быстрого доступа из избранного".into());
+        }
+        self.handle(Cmd::Star("loadtest"))?;
+        let grid_pages = self.check_grid(root)?;
+        Ok(json!({
+            "tools":tools.len(),
+            "menuItems":menu_items,
+            "quickReturns":quick_returns,
+            "retained":true,
+            "gridPages":grid_pages,
+            "adjacent":true,
+            "categoryReturns":returns,
+            "history":true,
+            "recent":true,
+            "keyboard":true,
+            "emptySearch":true,
+            "reset":true
+        }))
+    }
+    fn check_retained(&mut self) -> Fallible<()> {
+        // Seed the same result map that the worker normally fills without
+        // starting a workload. Multiple direct jumps must preserve both edits.
+        const REPORT: &str = "Контрольный результат проверки памяти";
+        let original_result = self.results.insert("loadtest", REPORT.into());
+        let original_stress = self.stress.clone();
+        self.handle(Cmd::JumpTo("loadtest"))?;
+        let original_input = get(self.field);
+        self.handle(Cmd::Preset(presets::Control::Cpu(2)))?;
+        self.handle(Cmd::Preset(presets::Control::Ram(1)))?;
+        set(self.field, "17|128@77!");
+        for id in ["gpu-test", "disk", "bench", "loadtest"] {
+            self.handle(Cmd::JumpTo(id))?;
+            if self.page != id || self.busy() {
+                return Err(format!("Не выполнен переход {id}"));
+            }
+        }
+        if self.stress.cpu != 2
+            || self.stress.ram != 1
+            || get(self.field) != "17|128@77!"
+            || !self.has_report
+            || get(self.report) != REPORT
+        {
+            return Err("Быстрый переход сбросил параметры или отчёт нагрузки".into());
+        }
+        self.stress = original_stress;
+        set(self.field, &original_input);
+        if let Some(result) = original_result {
+            self.results.insert("loadtest", result);
+        } else {
+            self.results.remove("loadtest");
+        }
+        Ok(())
     }
     pub(super) unsafe fn smoke(&mut self, root: &std::path::Path) -> Fallible<()> {
         self.scheduled = Instant::now() + Duration::from_secs(3600);

@@ -23,10 +23,18 @@ impl App {
                 .position(|(a, _)| a.contains(c.pointer.0, c.pointer.1))
         })?;
         let (a, cmd) = c.hits.get(index)?;
+        if let Cmd::Star(id) = cmd {
+            return Some(if self.layout.favorites.iter().any(|e| e == id) {
+                "Убрать из избранного"
+            } else {
+                "Добавить в избранное"
+            });
+        }
         if a.0 >= self.side() {
             return None;
         }
         match cmd {
+            Cmd::Jump => Some("Быстрый доступ ко всем инструментам   ·   Ctrl + J"),
             Cmd::Theme => Some("Сменить тему оформления"),
             Cmd::Narrow => Some(if self.layout.narrow {
                 "Развернуть меню"
@@ -58,7 +66,8 @@ impl App {
                 2
             };
         }
-        ((self.h - if self.page == "Tools" { 310 } else { 202 }) / 51).max(1) as usize
+        let lines = ((self.h - if self.page == "Tools" { 310 } else { 202 }) / 51).max(1) as usize;
+        if self.is_grid() { 2 * lines } else { lines }
     }
     pub(super) fn input_box(&self) -> Option<Area> {
         let x = self.side() + 32;
@@ -291,7 +300,12 @@ impl App {
             c.logo(Area(14, 32, 44, 20))
         }
         for (i, (id, name, glyph)) in NAV.iter().enumerate() {
-            let a = Area(12, 104 + 43 * i as i32, s - 24, 39);
+            let y = if self.layout.narrow {
+                92 + 42 * i as i32
+            } else {
+                104 + 43 * i as i32
+            };
+            let a = Area(12, y, s - 24, 39);
             let selected =
                 self.page == *id || (*id == "Tools" && catalog::module(self.page).is_some());
             c.hit(a, Cmd::Page(id));
@@ -324,6 +338,7 @@ impl App {
                 c.text(Area(55, a.1, s - 65, 39), name, 14, color, 0)
             }
         }
+        self.jump_control(c);
         for (i, (glyph, cmd)) in [
             ("\u{e700}", Cmd::Narrow),
             ("\u{e790}", Cmd::Theme),
@@ -365,7 +380,17 @@ impl App {
             c.text(Area(21, h - 53, s - 34, 24), "by Zuya", 13, ink, 1);
         }
         if self.page == "Tools" {
-            c.text(Area(x, 23, width - 294, 46), self.title(), 30, ink, 17);
+            c.text(Area(x, 23, width - 380, 46), self.title(), 30, ink, 17);
+            c.button(
+                Area(w - 400, 29, 88, 34),
+                if self.layout.dense {
+                    "Список"
+                } else {
+                    "Плитки"
+                },
+                Cmd::Dense,
+                false,
+            );
             c.button(
                 Area(w - 304, 29, 118, 34),
                 "Недавние",
@@ -373,7 +398,17 @@ impl App {
                 self.category == "Недавние",
             );
         } else {
-            c.text(Area(x, 23, width - 157, 46), self.title(), 30, ink, 17);
+            let star = catalog::module(self.page).is_some();
+            c.text(
+                Area(x, 23, width - if star { 200 } else { 157 }, 46),
+                self.title(),
+                30,
+                ink,
+                17,
+            );
+            if star {
+                self.tool_star(c, Area(w - 223, 28, 37, 36), self.page);
+            }
         }
         let (label, target) = if self.page == "Home" && self.tools_return.is_none() {
             ("Настроить обзор", "dashboard")
@@ -546,22 +581,10 @@ impl App {
                 let tools = self.page == "Tools";
                 let y = if tools { 222 } else { 114 };
                 if tools {
-                    for (i, (cat, t)) in [
-                        ("", "Все"),
-                        ("Избранное", "Избранное"),
-                        ("Сеть", "Сеть"),
-                        ("Оборудование", "Оборудование"),
-                        ("Система", "Система"),
-                        ("Игровые", "Игровые"),
-                        ("Диагностика", "Диагностика"),
-                        ("Накопители", "Накопители"),
-                        ("Очистка", "Очистка"),
-                        ("Программы", "Программы"),
-                        ("Клиент", "Клиент"),
-                        ("История", "История"),
-                    ]
-                    .into_iter()
-                    .enumerate()
+                    for (i, (cat, t)) in [("", "Все"), ("Избранное", "Избранное")]
+                        .into_iter()
+                        .chain(catalog::jump::CATEGORIES.iter().map(|&name| (name, name)))
+                        .enumerate()
                     {
                         // Give longer Russian names the extra space they need on small windows.
                         let weights = if i < 6 {
@@ -619,15 +642,16 @@ impl App {
                     )
                 }
                 for (i, k) in (self.offset..n).take(self.rows()).enumerate() {
-                    let a = Area(x, y + i as i32 * 51, width, 46);
-                    let (name, category, cmd, starred) = if tools {
+                    let grid = self.is_grid();
+                    let a = if grid {
+                        self.grid_cell(x, y, width, i, n)
+                    } else {
+                        Area(x, y + i as i32 * 51, width, 46)
+                    };
+                    let Area(x, _, width, _) = a;
+                    let (name, category, cmd) = if tools {
                         let e = hits[k];
-                        (
-                            e.title,
-                            e.category,
-                            Cmd::Page(e.id),
-                            self.layout.favorites.iter().any(|id| id == e.id),
-                        )
+                        (e.title, e.category, Cmd::Page(e.id))
                     } else {
                         let p = &connection::profiles()[k];
                         (
@@ -638,10 +662,9 @@ impl App {
                                 "Выбрать"
                             },
                             Cmd::Profile(k),
-                            false,
                         )
                     };
-                    c.hit(Area(x, a.1, width - if tools { 54 } else { 0 }, 46), cmd);
+                    c.hit(Area(x, a.1, width - if tools { 46 } else { 0 }, 46), cmd);
                     let selected = tools && self.cursor == k;
                     let card_fill = draw::blend(
                         card,
@@ -667,42 +690,38 @@ impl App {
                     }
                     let indent = if tools {
                         c.text(
-                            Area(x + 12, a.1, 30, 46),
+                            Area(x + if grid { 6 } else { 12 }, a.1, 30, 46),
                             tool_icon(hits[k].id),
                             16,
                             muted,
                             10,
                         );
-                        50
+                        if grid { 38 } else { 50 }
                     } else {
                         18
                     };
-                    c.text(
-                        Area(x + indent, a.1, width - indent - 212, 46),
-                        name,
-                        15,
-                        ink,
-                        17,
-                    );
-                    c.text(Area(x + width - 207, a.1, 150, 46), category, 13, muted, 0);
-                    if tools {
-                        let star = Area(x + width - 48, a.1 + 5, 41, 36);
-                        c.hit(star, Cmd::Star(hits[k].id));
-                        if c.heat > 0. {
-                            let fill = draw::blend(card, raised, c.heat);
-                            c.panel(star, 8, fill, fill);
-                        }
+                    if grid {
+                        let space = width - indent - 46;
+                        c.text(Area(x + indent, a.1 + 3, space, 22), name, 14, ink, 17);
                         c.text(
-                            star,
-                            if starred { "\u{e735}" } else { "\u{e734}" },
-                            16,
-                            if starred {
-                                ink
-                            } else {
-                                draw::blend(muted, ink, c.heat)
-                            },
-                            10,
-                        )
+                            Area(x + indent, a.1 + 23, space, 19),
+                            category,
+                            12,
+                            muted,
+                            0,
+                        );
+                    } else {
+                        c.text(
+                            Area(x + indent, a.1, width - indent - 212, 46),
+                            name,
+                            15,
+                            ink,
+                            17,
+                        );
+                        c.text(Area(x + width - 207, a.1, 150, 46), category, 13, muted, 0);
+                    }
+                    if tools {
+                        self.tool_star(c, Area(x + width - 44, a.1 + 5, 38, 36), hits[k].id);
                     }
                 }
                 if tools {
@@ -965,6 +984,7 @@ impl App {
             let reset = tools && (!self.query.is_empty() || !self.category.is_empty());
             let default = match self.page {
                 "Tools" if self.count() == 0 => "Сбросьте фильтры или измените запрос",
+                "Tools" if self.layout.dense => "↑ ↓   Выбор     ← →   Столбец     Enter   Открыть",
                 "Tools" => "↑ ↓   Выбор     Enter   Открыть     PgUp / PgDn   Страницы",
                 "ports" | "lists" => "Ctrl + S   ·   Сохранить изменения",
                 "Logs" => "Показаны события текущего сеанса",

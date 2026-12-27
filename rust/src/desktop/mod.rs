@@ -41,6 +41,9 @@ enum Cmd {
     Preset(presets::Control),
     Category(&'static str),
     Search,
+    Jump,
+    JumpTo(&'static str),
+    Dense,
     SelectTool(usize),
     Adjacent(isize),
     History(i32),
@@ -92,12 +95,14 @@ pub fn fatal(e: &str) {
 }
 mod events;
 mod jobs;
+mod jump;
 mod navigation;
 mod pages;
 mod presets;
 mod shell;
 mod smoke;
 mod stress;
+mod tool_controls;
 mod view;
 mod workspace;
 use serde_json::{Value, json};
@@ -269,6 +274,9 @@ impl App {
                     | Cmd::Page(_)
                     | Cmd::Next(_)
                     | Cmd::Search
+                    | Cmd::Jump
+                    | Cmd::JumpTo(_)
+                    | Cmd::Dense
                     | Cmd::SelectTool(_)
                     | Cmd::Adjacent(_)
                     | Cmd::History(_)
@@ -289,6 +297,17 @@ impl App {
         match cmd {
             Cmd::Page(id) => self.open_page(id),
             Cmd::Search => self.open_catalog(""),
+            Cmd::Jump => unsafe { self.show_jump() },
+            Cmd::JumpTo(id) => self.jump_to(id)?,
+            Cmd::Dense => {
+                if self.page == "Tools" {
+                    let mut next = self.layout.clone();
+                    next.dense = !next.dense;
+                    next.save(&self.data)?;
+                    self.layout = next;
+                    self.choose_tool(self.cursor);
+                }
+            }
             Cmd::SelectTool(index) => self.choose_tool(index),
             Cmd::History(dir) => self.move_history(dir),
             Cmd::Adjacent(step) => self.adjacent(step),
@@ -319,8 +338,10 @@ impl App {
             Cmd::Preset(control) => self.select_preset(control)?,
             Cmd::Star(id) => {
                 let previous = (self.page == "Tools").then(|| self.selection());
-                toggle(&mut self.layout.favorites, id);
-                self.layout.save(&self.data)?;
+                let mut next = self.layout.clone();
+                toggle(&mut next.favorites, id);
+                next.save(&self.data)?;
+                self.layout = next;
                 if let Some(selected) = previous {
                     self.restore_selection(selected);
                 }
@@ -558,6 +579,7 @@ impl App {
             Cmd::Favorites
                 | Cmd::Page(_)
                 | Cmd::History(_)
+                | Cmd::JumpTo(_)
                 | Cmd::Search
                 | Cmd::Adjacent(_)
                 | Cmd::Compact

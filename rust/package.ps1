@@ -34,6 +34,7 @@ if (!$p.WaitForExit(300000)) { $p.Kill(); throw 'Desktop smoke timeout' }
 if (Test-Path "$stage/smoke-error.txt") { Get-Content "$stage/smoke-error.txt" }
 if ($p.ExitCode -ne 0) { throw "Desktop error $($p.ExitCode)" }
 $report = Get-Content "$check/smoke.json" -Raw | ConvertFrom-Json
+if ($report.navigation.menuItems -ne 45 -or $report.navigation.quickReturns -ne 45 -or !$report.navigation.retained -or $report.navigation.gridPages -lt 8) { throw 'Incomplete quick-access and grid checks' }
 if ($report.navigation.tools -ne 45 -or $report.navigation.categoryReturns -ne 45 -or !$report.navigation.history -or !$report.navigation.recent -or !$report.navigation.adjacent -or !$report.navigation.emptySearch -or !$report.navigation.keyboard -or !$report.navigation.reset) { throw 'Incomplete tool navigation checks' }
 if ($report.offlineProfiles -ne 48 -or $report.frames -ne 96 -or $report.stress.layouts -ne 384 -or $report.stress.busyLayouts -ne 448 -or $report.diagnostics.combinations.Count -ne 12 -or $report.diagnostics.cpuPlans.Count -ne 5 -or $report.diagnostics.ramPlans.Count -ne 4 -or !$report.diagnostics.config -or $report.diagnostics.memoryProfiles.Count -ne 3 -or !$report.diagnostics.health -or !$report.diagnostics.timeline -or !$report.diagnostics.gpu -or !$report.diagnostics.observation -or $report.stress.reportLayouts -lt 250 -or $report.stress.morePages -lt 45 -or $report.stress.frames -lt 400 -or $report.commands.routed -lt 100 -or $report.version -ne $v) { throw 'Incomplete smoke run' }
 Get-Content "$check/smoke.json"

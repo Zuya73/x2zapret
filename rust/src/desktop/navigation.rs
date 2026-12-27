@@ -22,7 +22,7 @@ struct Visit {
 pub(super) struct Navigation {
     back: Vec<Visit>,
     next: Vec<Visit>,
-    recent: Vec<String>,
+    pub(super) recent: Vec<String>,
 }
 
 fn push(items: &mut Vec<Visit>, visit: Visit) {
@@ -80,6 +80,33 @@ impl App {
             offset: self.offset,
         }
     }
+    pub(super) fn jump_to(&mut self, id: &'static str) -> Fallible<()> {
+        let entry = catalog::find(id).ok_or("Инструмент недоступен")?;
+        let items: Vec<_> = catalog::search("", entry.category, &self.layout.favorites)
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        let index = items
+            .iter()
+            .position(|&e| e == id)
+            .ok_or("Не найдена категория инструмента")?;
+        if self.page != id {
+            self.open_page(id);
+        }
+        self.remember(id);
+        self.tools_return = Some(Selection {
+            category: entry.category,
+            index,
+            items,
+            ..Default::default()
+        });
+        Ok(())
+    }
+    fn remember(&mut self, id: &'static str) {
+        self.nav.recent.retain(|entry| entry != id);
+        self.nav.recent.insert(0, id.into());
+        self.nav.recent.truncate(12);
+    }
     pub(super) fn open_page(&mut self, id: &'static str) {
         if self.page == "Tools"
             && catalog::find(id).is_some()
@@ -100,9 +127,7 @@ impl App {
             catalog::module(id).is_some() || (self.page == "Tools" && catalog::find(id).is_some());
         self.goto(id);
         if recent {
-            self.nav.recent.retain(|entry| entry != id);
-            self.nav.recent.insert(0, id.into());
-            self.nav.recent.truncate(12);
+            self.remember(id);
         }
     }
     pub(super) fn history_available(&self, dir: i32) -> bool {

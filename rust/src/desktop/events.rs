@@ -69,10 +69,11 @@ impl App {
             self.redraw_control(self.previous);
             if self.page != "compact"
                 && !self.busy()
-                && [from, to]
-                    .into_iter()
-                    .flatten()
-                    .any(|i| self.hits.get(i).is_some_and(|(a, _)| a.0 < self.side()))
+                && [from, to].into_iter().flatten().any(|i| {
+                    self.hits
+                        .get(i)
+                        .is_some_and(|(a, cmd)| a.0 < self.side() || matches!(cmd, Cmd::Star(_)))
+                })
             {
                 InvalidateRect(
                     self.hwnd,

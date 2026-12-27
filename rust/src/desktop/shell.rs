@@ -146,6 +146,29 @@ impl App {
     }
     pub(super) unsafe fn keyboard(&mut self, v: u16) -> bool {
         let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+        if ctrl && GetKeyState(VK_MENU as i32) >= 0 {
+            if v == VK_J {
+                self.click(Cmd::Jump);
+                return true;
+            }
+            if v == VK_D
+                && let Some(entry) = catalog::find(self.page)
+            {
+                self.click(Cmd::Star(entry.id));
+                return true;
+            }
+            if (VK_1..=VK_9).contains(&v)
+                && let Some(id) = self
+                    .layout
+                    .favorites
+                    .get((v - VK_1) as usize)
+                    .and_then(|s| catalog::find(s))
+                    .map(|e| e.id)
+            {
+                self.click(Cmd::JumpTo(id));
+                return true;
+            }
+        }
         if ctrl && (v == VK_K || v == VK_F) {
             let target = if v == VK_K { "Tools" } else { "Logs" };
             self.click(if v == VK_K {
@@ -163,6 +186,18 @@ impl App {
         let focused = GetFocus();
         let in_search = focused == self.field;
         let in_catalog = self.page == "Tools" && (in_search || focused == self.hwnd);
+        if in_catalog
+            && self.is_grid()
+            && matches!(v, VK_LEFT | VK_RIGHT)
+            && (!in_search || self.query.is_empty())
+            && !ctrl
+            && GetKeyState(VK_SHIFT as i32) >= 0
+        {
+            if let Some(i) = self.grid_neighbor(v == VK_RIGHT) {
+                self.click(Cmd::SelectTool(i));
+            }
+            return true;
+        }
         if in_catalog
             && (matches!(v, VK_UP | VK_DOWN)
                 || (matches!(v, VK_HOME | VK_END)
@@ -282,6 +317,14 @@ impl App {
             WM_XBUTTONUP => {
                 self.click(Cmd::History(history_button(w)?));
                 return Some(1);
+            }
+            WM_RBUTTONUP
+                if self
+                    .at(p)
+                    .and_then(|i| self.hits.get(i))
+                    .is_some_and(|(_, cmd)| matches!(cmd, Cmd::Page("Tools"))) =>
+            {
+                self.click(Cmd::Jump)
             }
             WM_MOUSEMOVE => self.point(p),
             WM_MOUSELEAVE => self.point((-1, -1)),
@@ -662,6 +705,13 @@ pub fn start() -> Fallible<()> {
                 continue;
             }
             // Holding Esc after a fast cancellation must not also leave the tool.
+            if msg.message == WM_KEYDOWN
+                && msg.lParam & (1 << 30) != 0
+                && matches!(msg.wParam as u16, VK_D | VK_J | VK_1..=VK_9)
+                && GetKeyState(VK_CONTROL as i32) < 0
+            {
+                continue;
+            }
             if msg.message == WM_KEYDOWN
                 && msg.wParam == VK_ESCAPE as usize
                 && msg.lParam & (1 << 30) != 0
