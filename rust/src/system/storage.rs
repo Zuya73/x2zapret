@@ -169,33 +169,57 @@ impl Drop for TestFile {
         }
     }
 }
-fn value<'a>(xml: &'a str, tag: &str) -> Result<&'a str, String> {
-    xml.split_once(&format!("<{tag}>"))
-        .and_then(|(_, v)| v.split_once(&format!("</{tag}>")))
-        .map(|(v, _)| v.trim())
-        .ok_or_else(|| format!("В отчёте DiskSpd нет поля {tag}."))
+fn child<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    tag: &str,
+) -> Result<roxmltree::Node<'a, 'input>, String> {
+    let mut found = node.children().filter(|n| n.has_tag_name(tag));
+    let first = found
+        .next()
+        .ok_or_else(|| format!("В отчёте DiskSpd нет поля {tag}."))?;
+    if found.next().is_some() {
+        return Err(format!("Повтор поля {tag} в отчёте DiskSpd."));
+    }
+    Ok(first)
+}
+fn value<'a>(node: roxmltree::Node<'a, '_>, tag: &str) -> Result<&'a str, String> {
+    let item = child(node, tag)?;
+    if item.children().count() != 1 {
+        return Err(format!("Неоднозначное поле {tag}."));
+    }
+    item.text()
+        .map(str::trim)
+        .ok_or_else(|| format!("Нет значения {tag}."))
 }
 fn measurement(xml: &str, expected: &str, block: u64, write: bool) -> Report {
-    let span = xml
-        .split("<TimeSpan>")
-        .find(|s| s.contains("<TestTimeSeconds>"))
-        .ok_or("Нет измерений DiskSpd.")?;
-    if span.matches("<Thread>").count() != 1
-        || span.matches("<Target>").count() != 1
-        || xml.matches("<TestTimeSeconds>").count() != 1
-    {
-        return Err("Неоднозначный результат DiskSpd.".into());
+    // DiskSpd 2.3 adds histogram counts to the opening Latency element. Read
+    // measurements only from the result span, never the nested profile template.
+    if xml.len() > 4 * 1024 * 1024 {
+        return Err("Слишком большой отчёт DiskSpd.".into());
     }
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 200_000,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| "Некорректный XML DiskSpd.")?;
+    let root = doc.root_element();
+    let span = if root.has_tag_name("TimeSpan") {
+        root
+    } else {
+        child(root, "TimeSpan")?
+    };
     let duration = value(span, "TestTimeSeconds")?
         .parse::<f64>()
         .map_err(|_| "Некорректное время.")?;
     if !(0.1..=60.0).contains(&duration) {
         return Err("Недостоверная длительность теста.".into());
     }
-    let target = value(value(span, "Thread")?, "Target")?;
-    let path = value(target, "Path")?
-        .replace("&apos;", "'")
-        .replace("&amp;", "&");
+    let target = child(child(span, "Thread")?, "Target")?;
+    let path = value(target, "Path")?;
     if !path.eq_ignore_ascii_case(expected) {
         return Err("Отчёт получен для другого файла.".into());
     }
@@ -214,14 +238,15 @@ fn measurement(xml: &str, expected: &str, block: u64, write: bool) -> Report {
     if ops == 0 || ops.checked_mul(block) != Some(bytes) || num(&format!("{other}Count"))? != 0 {
         return Err("Неожиданные счётчики DiskSpd.".into());
     }
-    let latency = value(span, &format!("Average{mode}Milliseconds"))?
+    let hist = child(span, "Latency")?;
+    let latency = value(hist, &format!("Average{mode}Milliseconds"))?
         .parse::<f64>()
         .map_err(|_| "Нет показателя задержки.")?;
     if !latency.is_finite() || latency < 0.0 {
         return Err("Некорректная задержка.".into());
     }
     let mut p95 = String::new();
-    for bucket in value(span, "Latency")?.split("<Bucket>").skip(1) {
+    for bucket in hist.children().filter(|n| n.has_tag_name("Bucket")) {
         if value(bucket, "Percentile")?.parse::<f64>() == Ok(95.0) {
             let time = value(bucket, &format!("{mode}Milliseconds"))?
                 .parse::<f64>()
@@ -409,6 +434,37 @@ mod tests {
         ] {
             assert!(options(value).is_err());
         }
+    }
+    #[test]
+    fn diskspd_23_histogram_attributes_and_profile_are_supported() {
+        let xml = r#"<Results><Profile><TimeSpans><TimeSpan><Duration>5</Duration></TimeSpan></TimeSpans></Profile>
+        <TimeSpan><TestTimeSeconds>1.0</TestTimeSeconds>
+        <Latency ReadHistoBuckets="10" WriteHistoBuckets="0" TotalHistoBuckets="10">
+        <AverageReadMilliseconds>0.061</AverageReadMilliseconds>
+        <Bucket><Percentile>95.00</Percentile><ReadMilliseconds>0.103</ReadMilliseconds></Bucket>
+        </Latency><Thread><Target><Path>D:\A &amp; B\check.tmp</Path><ReadBytes>40960</ReadBytes><ReadCount>10</ReadCount><WriteCount>0</WriteCount></Target></Thread></TimeSpan></Results>"#;
+        let path = r"D:\A & B\check.tmp";
+        let result = measurement(xml, path, 4096, false).unwrap();
+        assert!(result.contains("P95 0.103"));
+        let write = xml
+            .replace("Write", "Temp")
+            .replace("Read", "Write")
+            .replace("Temp", "Read");
+        assert!(
+            measurement(&write, path, 4096, true)
+                .unwrap()
+                .contains("P95 0.103")
+        );
+        assert!(measurement(&format!("<!DOCTYPE Results>{xml}"), path, 4096, false).is_err());
+        assert!(
+            measurement(
+                &xml.replace("</Latency>", "</Latency><Latency/>"),
+                path,
+                4096,
+                false
+            )
+            .is_err()
+        );
     }
     #[test]
     fn diskspd_rejects_mixed_and_foreign_results() {
