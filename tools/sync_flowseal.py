@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import urllib.request
-import xml.etree.ElementTree as ET
+import tomllib
 from import_flowseal_strategies import parse_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,30 +110,63 @@ def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
-def bump_version(tag):
-    props = ROOT / 'Directory.Build.props'
-    old = ET.parse(props).findtext('.//Version')
-    match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)', old or '')
-    if not match: raise ValueError('Invalid desktop version.')
-    major, minor, patch = map(int, match.groups())
+def release_files(tag):
+    """Plan a patch release without running Cargo or modifying dependencies."""
+    manifest = ROOT / 'rust/Cargo.toml'
+    lock = ROOT / 'rust/Cargo.lock'
+    source, pinned = (path.read_text(encoding='utf-8') for path in (manifest, lock))
+    package = tomllib.loads(source)['package']
+    old, name = package['version'], package['name']
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', old):
+        raise ValueError('Expected a numeric X2AIR version in Cargo.toml.')
+    major, minor, patch = map(int, old.split('.'))
+    # The scheduled job checks out all tags. Reserve a fresh patch even if an
+    # earlier publish created a tag but did not finish uploading the assets.
+    prefix = f'rust-v{major}.{minor}.'
+    tags = git('tag', '--list', prefix + '*').decode().splitlines()
+    for ref in tags:
+        suffix = ref.removeprefix(prefix)
+        if suffix.isascii() and suffix.isdigit():
+            patch = max(patch, int(suffix))
     new = f'{major}.{minor}.{patch + 1}'
-    # Match complete version numbers only. In particular, 0.2.2 is a prefix of 0.2.24.
-    version = re.compile(r'(?<![0-9.])' + re.escape(old) + r'(?![0-9])')
-    for name in ['Directory.Build.props', 'src/Zapret.Desktop/app.manifest', 'docs/USER-GUIDE.md',
-                 'README.md', '.github/ISSUE_TEMPLATE/bug_report.yml']:
-        path = ROOT / name
-        text = path.read_text(encoding='utf-8')
-        path.write_text(version.sub(new, text), encoding='utf-8')
-    (ROOT / f'docs/releases/{new}.md').write_text(
-        f'x2zapret {new}\n\n- Обновлены компоненты Flowseal до {tag}: движок, профили и стандартные списки.\n'
-        '- Настройки и пользовательские списки сохраняются.\n\n'
-        f'Изменения автора: https://github.com/{REPOSITORY}/releases/tag/{tag}\n', encoding='utf-8')
+
+    def replace_in_section(text, section):
+        parts = re.split(r'(?m)(?=^\[)', text)
+        matches = []
+        for i, block in enumerate(parts):
+            if not block.startswith(section + '\n'):
+                continue
+            entry = tomllib.loads(block)['package']
+            if section == '[[package]]':
+                entry = entry[0]
+            if entry.get('name') == name and 'source' not in entry:
+                matches.append(i)
+        if len(matches) != 1:
+            raise ValueError(f'Expected exactly one local {name} package in {section}.')
+        index = matches[0]
+        parts[index], count = re.subn(
+            rf'(?m)^version = "{re.escape(old)}"$', f'version = "{new}"', parts[index])
+        if count != 1:
+            raise ValueError('Cargo.toml and Cargo.lock versions must match before synchronization.')
+        return ''.join(parts)
+
+    notes = (
+        f'# X2AIR {new} · Windows x64\n\n'
+        f'Обновлены компоненты Flowseal до версии {tag}, включая профили и стандартные списки.\n\n'
+        'Распакуйте ZIP целиком в отдельную папку и запустите `x2zapret-rust.exe`.\n\n'
+        f'[Изменения Flowseal {tag}](https://github.com/{REPOSITORY}/releases/tag/{tag})\n')
+    return {
+        manifest: replace_in_section(source, '[package]'),
+        lock: replace_in_section(pinned, '[[package]]'),
+        ROOT / 'rust/RELEASE.md': notes,
+    }
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tag')
-    parser.add_argument('--check', action='store_true')
-    parser.add_argument('--bump-version', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check', action='store_true')
+    mode.add_argument('--bump-version', action='store_true')
     args = parser.parse_args()
     if not args.check and git('status', '--porcelain', '--untracked-files=no').strip():
         raise ValueError('Commit or stash tracked changes before importing upstream files.')
@@ -151,6 +184,9 @@ def main():
         print('Pinned upstream snapshot and compatibility overrides verified.')
         return
     if changed:
+        # Validate both package files before changing the pinned snapshot.
+        release = release_files(tag) if args.bump_version else {}
+
         def batch_text(path):
             return content[path].decode('utf-8-sig').replace('\r\n', '\n')
 
@@ -173,15 +209,12 @@ def main():
         write_json(LOCK, lock)
         write_json(ROOT / 'resources/catalogs/upstream-info.json',
                    {key: lock[key] for key in ['version', 'profileCount', 'repository', 'commit']})
-        obsolete_path = ROOT / 'build/obsolete-files.json'
-        obsolete = set(json.loads(obsolete_path.read_text(encoding='utf-8')))
-        obsolete.update(item['source'] for item in lock['files'] if item['path'].startswith('legacy/flowseal/') and item['source'] != 'README.md')
-        write_json(obsolete_path, sorted(obsolete))
         write_json(ROOT / 'resources/catalogs/strategies.json', profiles)
         subprocess.run([sys.executable, str(ROOT / 'tools/generate_engine_manifest.py')], cwd=ROOT, check=True)
         vendor_readme = ROOT / 'vendor/zapret/README.md'
         vendor_readme.write_text(vendor_readme.read_text(encoding='utf-8').replace(previous['version'], tag), encoding='utf-8')
-        if args.bump_version: bump_version(tag)
+        for path, text in release.items():
+            path.write_text(text, encoding='utf-8', newline='\n')
     summary = ROOT / 'artifacts/upstream-summary.md'
     summary.parent.mkdir(parents=True, exist_ok=True)
     summary.write_text(f'Flowseal {tag}\n\nPinned commit: {lock["commit"]}\n\n'

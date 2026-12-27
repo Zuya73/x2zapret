@@ -437,8 +437,8 @@ pub(super) fn tray(action: &str, ctx: &Context) -> Report {
 #[test]
 fn startup_is_bound_to_the_local_client_and_never_auto_connects() {
     assert_eq!(
-        tray_command(r"\\?\C:\Program Files\x2zapret.exe").unwrap(),
-        r#""C:\Program Files\x2zapret.exe" --tray"#
+        tray_command(r"\\?\C:\Program Files\x2zapret-rust.exe").unwrap(),
+        r#""C:\Program Files\x2zapret-rust.exe" --tray"#
     );
     for input in [
         r"\\server\app.exe",

@@ -52,9 +52,10 @@ impl Resources {
         let mut logos = [null_mut(); 2];
         if GdiplusStartup(&mut token, &input, null_mut()) == 0 {
             for (i, file) in ["x2air.png", "x2air-ink.png"].iter().enumerate() {
-                let mut p = root.join("resources").join(file);
+                let mut p = root.join("resources/branding").join(file);
+                // Older Rust portable packages stored the logos directly under resources.
                 if !p.is_file() {
-                    p = root.join("src/Zapret.Desktop/Assets").join(file)
+                    p = root.join("resources").join(file)
                 }
                 GdipLoadImageFromFile(wide(&p.to_string_lossy()).as_ptr(), &mut logos[i]);
             }

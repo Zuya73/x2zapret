@@ -30,36 +30,18 @@ https://github.com/hyperion-cs/dpi-checkers (Apache-2.0).
 Copyright and notices remain with the respective authors.
 The desktop implementation is independent; it consumes the public suite.v2.json data.
 
-Microsoft .NET runtime, redistributed with self-contained builds:
-https://github.com/dotnet/runtime
-https://github.com/dotnet/wpf
-MIT and third-party notices supplied in the licenses directory.
+X2AIR client source and Rust dependency versions:
+https://github.com/Zuya73/x2zapret/tree/main/rust
 
-Desktop source is available in the repository at the URL below.
-Project repository:
-https://github.com/Zuya73/x2zapret
-
-
-Hardware monitoring (x2zapret 0.2.7):
-LibreHardwareMonitorLib 0.9.6, unmodified, MPL-2.0.
-Source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701
-Includes signed PawnIO modules, LGPL-2.1; source: https://github.com/namazso/PawnIO.Modules
-MPL/LGPL texts and upstream notices are in vendor/hardware/licenses (source repository),
-embedded in the root EXE, and copied to licenses/hardware (installed/portable package).
-Resolved transitive package versions, licence expressions and source URLs are in
-licenses/hardware/resolved-packages.json, with licence files copied from NuGet packages.
-DiskInfoToolkit and RAMSPDToolkit-NDD source links are included in that metadata.
-The public project can be rebuilt with modified/replacement libraries; none are modified here.
-PawnIO Setup 2.2.0 is downloaded only on explicit use of the driver button, directly
-from the official publisher. It is not bundled with x2zapret. Driver source/licence:
-https://github.com/namazso/PawnIO (GPL-2.0-or-later with the publisher's IOCTL exception).
-
+Hardware monitoring can read WMI data provided by independently installed tools.
+LibreHardwareMonitor and OpenHardwareMonitor are not distributed with this client.
+https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+https://github.com/openhardwaremonitor/openhardwaremonitor
 
 Microsoft DiskSpd 2.3, unmodified x64 executable, MIT.
 Copyright (c) 2014 Microsoft. Source: https://github.com/microsoft/diskspd/tree/5e7025bfc9d1364f185d4c30963d7ac79195435e
 Pinned upstream executable, archive provenance and full MIT licence are in vendor/diskspd.
-The executable and licence are embedded in x2zapret; installed/portable packages also
-include licenses/DiskSpd-MIT.txt. The application exposes only owned temporary regular
+The archive includes vendor/diskspd/bin/diskspd.exe and vendor/diskspd/LICENSE.txt. The application exposes only owned temporary regular
 file targets; DiskSpd is never given a physical device, partition or existing user file.
 
 Flowseal TG WS Proxy v1.12.0 for Telegram Desktop, MIT:

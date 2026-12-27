@@ -43,7 +43,7 @@ pub fn dry_run(ctx: &Context) -> Fallible<usize> {
                 }
                 let bytes = fs::read(&path).map_err(err)?;
                 let diagnostic = String::from_utf8_lossy(&bytes);
-                // Match the WPF harness: retry only if Windows failed before the banner.
+                // Retry only if Windows failed before the banner.
                 if attempt == 3 || !diagnostic.trim().is_empty() {
                     return Err(format!("{} / {game} / {status}: {diagnostic}", profile.id));
                 }

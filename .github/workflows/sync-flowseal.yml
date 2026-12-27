@@ -3,7 +3,7 @@ name: Sync Flowseal components
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/sync-flowseal.yml', 'tools/sync_flowseal.py', 'tools/flowseal-overrides.json']
+    paths: ['.github/workflows/sync-flowseal.yml', 'tools/*flowseal*.py', 'tools/verify_upstream.py', 'tools/flowseal-overrides.json']
   schedule:
     - cron: '20 */6 * * *'
   workflow_dispatch:
@@ -32,7 +32,19 @@ jobs:
         id: sync
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python tools/sync_flowseal.py --bump-version
+        run: |
+          python tools/sync_flowseal.py --bump-version
+          python tools/verify_upstream.py
+          python tools/import_flowseal_strategies.py --check
+          python tools/generate_engine_manifest.py --check
+      - name: Record the exact tree before opening a PR
+        id: prepared
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          export GIT_INDEX_FILE="$RUNNER_TEMP/flowseal.index"
+          git read-tree HEAD
+          git add -A -- vendor/zapret resources legacy/flowseal rust/Cargo.toml rust/Cargo.lock rust/RELEASE.md
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
       - name: Open or update component PR
         id: pr
         if: steps.sync.outputs.changed == 'true'
@@ -48,39 +60,42 @@ jobs:
             vendor/zapret
             resources
             legacy/flowseal
-            build/obsolete-files.json
-            Directory.Build.props
-            src/Zapret.Desktop/app.manifest
-            README.md
-            docs/USER-GUIDE.md
-            docs/releases
-            .github/ISSUE_TEMPLATE/bug_report.yml
+            rust/Cargo.toml
+            rust/Cargo.lock
+            rust/RELEASE.md
       - name: Resolve prepared branch for Windows validation
         id: source
         if: steps.sync.outputs.changed == 'true' || github.event_name == 'push'
         env:
           SYNC_CHANGED: ${{ steps.sync.outputs.changed }}
           PR_OUTCOME: ${{ steps.pr.outcome }}
+          EXPECTED_TREE: ${{ steps.prepared.outputs.tree }}
         run: |
           python - <<'PY'
           import os, re, subprocess
           if os.environ['SYNC_CHANGED'] == 'true':
-              data = subprocess.check_output(['git', 'ls-remote', 'origin', 'refs/heads/upstream/flowseal'], text=True).strip()
-              sha = data.split()[0] if data else ''
+              # A PR can be denied after its branch is pushed. Only validate
+              # that fallback branch if it contains the exact prepared files.
+              subprocess.run(['git', 'fetch', '--no-tags', 'origin', 'refs/heads/upstream/flowseal'], check=True)
+              sha = subprocess.check_output(['git', 'rev-parse', 'FETCH_HEAD^{commit}'], text=True).strip()
+              tree = subprocess.check_output(['git', 'rev-parse', 'FETCH_HEAD^{tree}'], text=True).strip()
+              if tree != os.environ['EXPECTED_TREE']:
+                  raise SystemExit('Prepared branch is missing changes or has become stale. Rerun synchronization.')
           else:
               sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           if not re.fullmatch('[0-9a-f]{40}', sha): raise SystemExit('Prepared branch was not pushed.')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output: output.write('sha=' + sha + '\n')
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
-              output.write('Prepared component branch: https://github.com/' + os.environ['GITHUB_REPOSITORY'] + '/compare/main...upstream/flowseal\n')
-              if os.environ['SYNC_CHANGED'] == 'true' and os.environ['PR_OUTCOME'] != 'success':
-                  output.write('\nGitHub did not allow automatic PR creation. The prepared branch will still receive Windows validation; open the comparison link to create its PR.\n')
+          if os.environ['SYNC_CHANGED'] == 'true':
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+                  output.write('Prepared component branch: https://github.com/' + os.environ['GITHUB_REPOSITORY'] + '/compare/main...upstream/flowseal\n')
+                  if os.environ['PR_OUTCOME'] != 'success':
+                      output.write('\nGitHub did not allow automatic PR creation. The prepared branch will still receive Windows validation. Open the comparison link to create its PR.\n')
           PY
 
   validate:
     needs: import
     if: needs.import.outputs.sha != ''
-    uses: ./.github/workflows/desktop.yml
+    uses: ./.github/workflows/rust-desktop.yml
     with:
       source_ref: ${{ needs.import.outputs.sha }}
 
@@ -102,5 +117,5 @@ jobs:
           url = os.environ['GITHUB_SERVER_URL'] + '/' + repo + '/actions/runs/' + os.environ['GITHUB_RUN_ID']
           subprocess.run(['gh', 'api', '--method', 'POST', 'repos/' + repo + '/statuses/' + os.environ['SOURCE_SHA'],
               '-f', 'state=' + state, '-f', 'context=Flowseal Windows validation', '-f', 'target_url=' + url,
-              '-f', 'description=Desktop build, regression tests, installer and UI checks'], check=True)
+              '-f', 'description=Windows x64 build, regression tests, portable archive and UI checks'], check=True)
           PY

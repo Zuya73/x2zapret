@@ -2,29 +2,50 @@ name: Rust desktop
 on:
   push:
     branches: [main]
-    paths: ['rust/**', '.github/workflows/rust-desktop.yml', 'resources/**', 'vendor/**', 'src/Zapret.Desktop/Assets/**']
+    paths: ['rust/**', '.github/workflows/rust-desktop.yml', 'resources/**', 'vendor/**', 'legacy/flowseal/**', 'tools/**', 'docs/THIRD-PARTY-NOTICES.txt', 'LICENSE.txt']
   pull_request:
-    paths: ['rust/**', '.github/workflows/rust-desktop.yml', 'resources/**', 'vendor/**', 'src/Zapret.Desktop/Assets/**']
+    paths: ['rust/**', '.github/workflows/rust-desktop.yml', 'resources/**', 'vendor/**', 'legacy/flowseal/**', 'tools/**', 'docs/THIRD-PARTY-NOTICES.txt', 'LICENSE.txt']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_ref:
+        description: Exact commit SHA to validate without publishing
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
-  group: rust-desktop-${{ github.ref }}
+  group: rust-desktop-${{ inputs.source_ref || github.ref }}
   cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
+      PYTHONUTF8: '1'
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+      - name: Confirm exact component revision
+        if: inputs.source_ref != ''
+        env:
+          SOURCE_SHA: ${{ inputs.source_ref }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $env:SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $actual -cne $env:SOURCE_SHA) {
+            throw 'Unexpected component revision'
+          }
       - run: rustc --version
+      - run: python tools/verify_repository.py
+      - run: python -m unittest discover -s tools
       - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - run: python tools/verify_upstream.py
+      - run: python tools/import_flowseal_strategies.py --check
       - run: python tools/generate_engine_manifest.py --check
       - run: python tools/verify_diskspd.py
       - run: cargo build --manifest-path rust/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
@@ -32,7 +53,10 @@ jobs:
       - name: Test packaged executable and render both themes
         run: ./rust/package.ps1
       - name: Publish new Rust preview after successful tests
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: >-
+          github.workflow == 'Rust desktop' && !inputs.source_ref &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

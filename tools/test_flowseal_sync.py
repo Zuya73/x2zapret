@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch as mock
 import import_flowseal_strategies as importer
@@ -10,7 +11,7 @@ import sync_flowseal as sync
 class FlowsealSyncTests(unittest.TestCase):
     def test_upstream_code_and_workflows_cannot_replace_the_app(self):
         self.assertIsNone(sync.destination('.github/workflows/release.yml'))
-        self.assertIsNone(sync.destination('src/MainWindow.cs'))
+        self.assertIsNone(sync.destination('rust/src/main.rs'))
         self.assertEqual(sync.destination('bin/winws.exe'), 'vendor/zapret/bin/winws.exe')
         self.assertEqual(sync.destination('lua/blobs.lua'), 'vendor/zapret/bin/blobs.lua')
         self.assertEqual(sync.destination('lists/list-general.txt'), 'resources/lists/list-general.txt')
@@ -86,29 +87,75 @@ class FlowsealSyncTests(unittest.TestCase):
         with directory, mock.object(importer, 'ROOT', root):
             with self.assertRaises(ValueError): importer.generate()
 
-    def test_version_bump_updates_visible_release_link_and_manifest(self):
+    def package(self, root, pinned='0.10.0'):
+        rust = root / 'rust'
+        rust.mkdir()
+        (rust / 'Cargo.toml').write_text(
+            '[package]\nname = "x2zapret-rust"\nversion = "0.10.0"\n'
+            '[dependencies]\nexample = "0.10.0"\n', encoding='utf-8')
+        (rust / 'Cargo.lock').write_text(
+            'version = 4\n\n[[package]]\nname = "example"\nversion = "0.10.0"\n'
+            'source = "registry+https://example.org"\n\n'
+            f'[[package]]\nname = "x2zapret-rust"\nversion = "{pinned}"\n'
+            'dependencies = [\n "example",\n]\n', encoding='utf-8')
+        return rust
+
+    def test_release_plan_skips_published_tags_and_preserves_dependency_versions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'docs/releases').mkdir(parents=True)
-            (root / 'src/Zapret.Desktop').mkdir(parents=True)
-            (root / '.github/ISSUE_TEMPLATE').mkdir(parents=True)
-            files = {
-                'Directory.Build.props': '<Project><Version>0.2.2</Version></Project>',
-                'src/Zapret.Desktop/app.manifest': '<assemblyIdentity version="0.2.2.0" />',
-                'docs/USER-GUIDE.md': '0.2.2 and 192.0.2.2',
-                'README.md': '<a href="docs/releases/0.2.2.md">Что нового в 0.2.2</a> **0.2.2** 0.2.24',
-                '.github/ISSUE_TEMPLATE/bug_report.yml': 'placeholder: x2zapret 0.2.2',
-            }
-            for name, content in files.items():
-                (root / name).write_text(content, encoding='utf-8')
-            with mock.object(sync, 'ROOT', root):
-                sync.bump_version('2.0.0')
-            self.assertTrue((root / 'docs/releases/0.2.3.md').is_file())
-            self.assertEqual((root / 'README.md').read_text(encoding='utf-8'),
-                             '<a href="docs/releases/0.2.3.md">Что нового в 0.2.3</a> **0.2.3** 0.2.24')
-            self.assertEqual((root / 'docs/USER-GUIDE.md').read_text(encoding='utf-8'), '0.2.3 and 192.0.2.2')
-            self.assertIn('version="0.2.3.0"', (root / 'src/Zapret.Desktop/app.manifest').read_text())
-            self.assertIn('<Version>0.2.3</Version>', (root / 'Directory.Build.props').read_text())
+            rust = self.package(root)
+            tags = b'rust-v0.10.1\nrust-v0.10.2\nrust-v0.10.4-rc1\n'
+            with mock.object(sync, 'ROOT', root), mock.object(sync, 'git', return_value=tags) as git:
+                plan = sync.release_files('2.0.1')
+            git.assert_called_once_with('tag', '--list', 'rust-v0.10.*')
+            manifest = tomllib.loads(plan[rust / 'Cargo.toml'])
+            lock = tomllib.loads(plan[rust / 'Cargo.lock'])
+            self.assertEqual(manifest['package']['version'], '0.10.3')
+            self.assertEqual(manifest['dependencies']['example'], '0.10.0')
+            self.assertEqual([p['version'] for p in lock['package']], ['0.10.0', '0.10.3'])
+            self.assertIn('X2AIR 0.10.3', plan[rust / 'RELEASE.md'])
+            self.assertIn('Flowseal 2.0.1', plan[rust / 'RELEASE.md'])
+            self.assertFalse((rust / 'RELEASE.md').exists())
+
+    def test_release_plan_fails_closed_if_lock_is_out_of_sync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust = self.package(root, pinned='0.9.0')
+            with mock.object(sync, 'ROOT', root), mock.object(sync, 'git', return_value=b''):
+                with self.assertRaisesRegex(ValueError, 'Cargo.lock'):
+                    sync.release_files('2.0.1')
+            self.assertIn('version = "0.10.0"', (rust / 'Cargo.toml').read_text())
+            self.assertFalse((rust / 'RELEASE.md').exists())
+
+    def test_update_uses_only_managed_resources_and_one_patch_per_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust = self.package(root)
+            vendor = root / 'vendor/zapret'
+            vendor.mkdir(parents=True)
+            (vendor / 'README.md').write_text('Flowseal 2.0.0')
+            lock = vendor / 'upstream.lock.json'
+            lock.write_text(json.dumps(dict(version='2.0.0', commit='a' * 40, files=[])))
+            pin = dict(version='2.0.1', repository=sync.REPOSITORY, commit='b' * 40, profileCount=1, files=[])
+            data = {}
+            for name in ['general.bat', 'service.bat']:
+                path = sync.destination(name)
+                pin['files'].append(dict(source=name, path=path))
+                data[path] = b'fixture'
+            with mock.object(sync, 'ROOT', root), mock.object(sync, 'LOCK', lock), \
+                 mock.object(sync, 'git', return_value=b''), mock.object(sync, 'snapshot', return_value=(pin, data)), \
+                 mock.object(sync, 'parse_profiles', return_value=[{'id': 'general'}]), \
+                 mock.object(sync.subprocess, 'run') as command, mock.dict(sync.os.environ, {'GITHUB_OUTPUT': ''}), \
+                 mock('sys.argv', ['sync_flowseal.py', '--tag', '2.0.1', '--bump-version']):
+                sync.main()
+                sync.main()
+            command.assert_called_once()
+            self.assertIn('version = "0.10.1"', (rust / 'Cargo.toml').read_text())
+            self.assertIn('version = "0.10.1"', (rust / 'Cargo.lock').read_text())
+            self.assertIn('Flowseal 2.0.1', (rust / 'RELEASE.md').read_text(encoding='utf-8'))
+            self.assertEqual(json.loads(lock.read_text()), pin)
+            self.assertEqual((root / 'legacy/flowseal/general.bat').read_bytes(), b'fixture')
+            self.assertFalse((root / 'build').exists())
 
     def test_retagged_release_cannot_silently_replace_a_pinned_version(self):
         with tempfile.TemporaryDirectory() as directory:

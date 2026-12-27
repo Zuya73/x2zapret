@@ -5,13 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        [Руководство пользователя](https://github.com/Zuya73/x2zapret/blob/main/docs/USER-GUIDE.md)
+        [Руководство пользователя](https://github.com/Zuya73/x2zapret/blob/main/rust/README.md)
         Перед публикацией скройте личные данные, IP-адреса, имена пользователей и ключи прокси.
   - type: input
     id: version
     attributes:
       label: Версия x2zapret и Windows
-      placeholder: x2zapret 0.2.25, Windows 11 x64
+      placeholder: Версия из окна приложения, Windows 11 x64
     validations:
       required: true
   - type: dropdown
@@ -19,9 +19,7 @@ body:
     attributes:
       label: Как запускали программу?
       options:
-        - Через установщик
         - Из распакованного архива
-        - Из папки репозитория
         - Собрал самостоятельно
   - type: textarea
     id: steps

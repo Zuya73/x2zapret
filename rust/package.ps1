@@ -14,10 +14,17 @@ Set-Content artifacts/version.txt $v -NoNewline
 Copy-Item rust/target/x86_64-pc-windows-msvc/release/x2zapret-rust.exe,LICENSE.txt,rust/README.md,docs/THIRD-PARTY-NOTICES.txt $dir
 Copy-Item rust/parity-*.md $dir
 Copy-Item resources,vendor $dir -Recurse
-Copy-Item src/Zapret.Desktop/Assets/x2air*.png "$dir/resources"
 $zip = "$out/x2zapret-rust-$v-win-x64.zip"
 [System.IO.Compression.ZipFile]::CreateFromDirectory($dir, $zip)
 Expand-Archive $zip $stage
+python tools/verify_package.py $stage
+if ($LASTEXITCODE -ne 0) { throw 'Invalid Rust runtime package' }
+foreach ($asset in 'app.ico', 'x2air.png', 'x2air-ink.png') {
+    $relative = "resources/branding/$asset"
+    $expected = (Get-FileHash -LiteralPath $relative -Algorithm SHA256).Hash
+    $actual = (Get-FileHash -LiteralPath (Join-Path $stage $relative) -Algorithm SHA256).Hash
+    if ($expected -ne $actual) { throw "Packaged branding mismatch: $relative" }
+}
 $exe = Join-Path $stage 'x2zapret-rust.exe'
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $tools = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe'
@@ -27,7 +34,7 @@ $deps = & $dumpbin /nologo /dependents $exe
 if ($LASTEXITCODE) { throw 'Cannot inspect packaged Windows client' }
 $deps | Write-Output
 if ($deps -match '^\s*(vcruntime.*|msvcp[0-9].*|mscoree|hostfxr|coreclr)\.dll\s*$') {
-    throw 'Unexpected Visual C++ or .NET runtime dependency'
+    throw 'Unexpected runtime dependency in Windows executable'
 }
 $p = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList @('--smoke', "`"$check`"", "`"$zip`"") -PassThru
 if (!$p.WaitForExit(300000)) { $p.Kill(); throw 'Desktop smoke timeout' }

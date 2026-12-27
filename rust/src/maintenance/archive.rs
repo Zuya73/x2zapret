@@ -14,7 +14,7 @@ pub struct Snapshot {
     pub lists: [String; 4],
 }
 
-// serde_json::Value normally keeps the last duplicate property. The WPF reader rejects
+// serde_json::Value normally keeps the last duplicate property. Version 1 rejects
 // duplicates. Check the original spelling and case variants before normalizing enum names.
 fn unique_settings<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
     use serde::de::{Error, MapAccess, Visitor};
@@ -55,8 +55,8 @@ struct Envelope {
     sha256: String,
 }
 
-// System.Text.Json re-serializes a JsonElement compactly and escapes non-ASCII and HTML-sensitive characters.
-// Preserve the original property order when checking WPF archives, including keys inside settings.
+// Version 1 checksums require compact JSON with escaped non-ASCII and HTML-sensitive characters.
+// Preserve the original property order when checking version 1 archives, including keys inside settings.
 fn compact(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let (mut quoted, mut escaped) = (false, false);
@@ -76,7 +76,7 @@ fn compact(input: &str) -> String {
     out
 }
 
-fn dotnet_encoding(input: &str) -> String {
+fn v1_encoding(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars();
     while let Some(c) = chars.next() {
@@ -108,7 +108,7 @@ fn dotnet_encoding(input: &str) -> String {
 
 pub fn encode(snapshot: &Snapshot) -> Report {
     validate(snapshot)?;
-    let data = dotnet_encoding(&serde_json::to_string(snapshot).map_err(|e| e.to_string())?);
+    let data = v1_encoding(&serde_json::to_string(snapshot).map_err(|e| e.to_string())?);
     let digest = Sha256::digest(data.as_bytes());
     let text = format!(r#"{{"format":1,"data":{data},"sha256":"{digest:X}"}}"#);
     if text.len() as u64 > files::LIMIT {
@@ -144,7 +144,7 @@ pub fn decode(bytes: &[u8]) -> ResultOf<Snapshot> {
     Ok(archive.data)
 }
 
-// V1 is shared with the WPF client. Machine-local extensions stay in settings.json.
+// Keep the portable v1 format stable. Machine-local extensions stay in settings.json.
 pub fn shared_key(key: &str) -> bool {
     matches!(
         key,

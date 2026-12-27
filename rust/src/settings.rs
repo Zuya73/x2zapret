@@ -55,8 +55,8 @@ fn enum_text<'a>(v: &Value, names: &'a [&'a str]) -> Option<&'a str> {
     names.iter().copied().find(|s| s.eq_ignore_ascii_case(text))
 }
 
-// System.Text.Json accepts case-insensitive property names and numeric enum representations.
-// GameFilterMode follows the original C# declaration order, not the order of buttons in the Rust UI.
+// Imported settings allow case-insensitive property names and numeric enum representations.
+// Preserve the original numeric GameFilterMode values independently of UI button order.
 pub(crate) fn canonical_fields(value: &mut Value) {
     let Some(fields) = value.as_object_mut() else {
         return;
@@ -501,7 +501,7 @@ mod migration_tests {
         std::env::temp_dir().join(format!("x2-settings-{}", files::nonce()))
     }
     #[test]
-    fn migrates_numeric_and_case_insensitive_wpf_names_without_dropping_unknown_fields() {
+    fn migrates_numeric_and_case_insensitive_legacy_names_without_dropping_unknown_fields() {
         let value=migrate(json!({"IpSet":1,"GameFilter":"1","STARTUP":"trayandconnect","TcpPorts":"80, 443","future":{"k":2},
             "SensorAlerts":[null,{"sensorId":"gpu","above":91}],"discordFake":"../foreign.bin","theme":"System"}),repo()).unwrap();
         assert_eq!(value["ipSet"], "Loaded");
@@ -613,7 +613,7 @@ mod migration_tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
-    fn wpf_addresses() {
+    fn legacy_addresses() {
         assert!(validate_list(0, "# example\n^foo.example.org\n_srv.example.org\n").is_ok());
         assert!(validate_list(1, "a..example.org").is_err());
         assert!(validate_list(2, "# bad\0").is_err());
