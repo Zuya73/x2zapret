@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zuya73/x2zapret/releases/tag/rust-v0.6.0"><b>Скачать Rust для Windows</b></a> ·
+  <a href="https://github.com/Zuya73/x2zapret/releases/tag/rust-v0.7.0"><b>Скачать Rust для Windows</b></a> ·
   <a href="https://github.com/Zuya73/x2zapret/releases/tag/desktop-v0.3.0">Стабильная версия 0.3.0</a> ·
   <a href="docs/USER-GUIDE.md">Руководство</a> ·
   <a href="docs/releases/0.3.0.md">Что нового в 0.3.0</a> ·
@@ -14,15 +14,17 @@
 
 ## Клиент Rust для Windows x64
 
-[Скачать ZIP 0.6.0](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/x2zapret-rust-0.6.0-win-x64.zip) · [Инструкция](rust/README.md) · [Перенос функций и ограничения](rust/parity-client.md) · [Проверки Windows](https://github.com/Zuya73/x2zapret/actions/workflows/rust-desktop.yml)
+[Скачать ZIP 0.7.0](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/x2zapret-rust-0.7.0-win-x64.zip) · [Инструкция](rust/README.md) · [Перенос функций и ограничения](rust/parity-client.md) · [Проверки Windows](https://github.com/Zuya73/x2zapret/actions/workflows/rust-desktop.yml)
 
-Предварительная версия на Rust работает без отдельной установки .NET. В этой версии доступны все 38 разделов каталога прежнего клиента и четыре новых раздела. В X2 Tools есть поиск по Ctrl + K, десять категорий и избранное. Различия со стабильной версией описаны в [таблице переноса](rust/parity-client.md).
+Предварительная версия на Rust работает без отдельной установки .NET. В этой версии доступны все 38 разделов каталога прежнего клиента и семь новых разделов. В X2 Tools есть поиск по Ctrl + K, десять категорий и избранное. Различия со стабильной версией описаны в [таблице переноса](rust/parity-client.md).
 
 Распакуйте архив целиком в новую папку. Если включено фоновое подключение прежнего клиента, сначала отключите его в этом клиенте. Закройте прежнюю версию и запустите `x2zapret-rust.exe`. Для подключения нужны права администратора. Клиент при первом запуске копирует настройки и списки в `%LocalAppData%\x2zapret\rust`. Для установки фоновой службы откройте «Диагностику». Автоматической замены прежнего приложения нет.
 
-**[Диагностика ПК в X2 Tools](docs/PC-DIAGNOSTICS.md)**. Для проверки CPU, RAM или видеокарты откройте «Диагностику» в X2 Tools. В «Скорости диска» можно сверить запись и чтение временного файла. «Поиск признаков майнинга» анализирует нагрузку процессов локально. Автоостановки по температуре нет. Нагрузочные тесты требуют подтверждения.
+**[Диагностика ПК в X2 Tools](docs/PC-DIAGNOSTICS.md)**. Выберите время, затем запустите CPU, RAM (авто, DDR3, DDR4 или DDR5), GPU или VRAM. Для остановки нажмите «Стоп» или Esc в окне клиента. При отсутствии температурных датчиков обычный режим работает без автоостановки по нагреву. Чтобы запретить такой запуск, включите «Строгий °C». Совместный тест CPU и GPU требует датчики обоих компонентов.
 
-[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/Tools-light.png) · [Автоподбор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/Tests-light.png) · [Настройки](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/Settings-dark.png) · [CPU и память](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/loadtest-light.png) · [GPU](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/gpu-test-dark.png) · [Нагрузка процессов](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/miner-dark.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.6.0/smoke.json)
+В «Экспресс-диагностике ПК» можно проверить загрузку Windows, фоновые программы и историю SMART. В «Сравнении тестов» доступны история и сводка для поддержки. «Регистратор фризов и вылетов» сохраняет последние пять минут измерений. Для анализа отдельных кадров нужен CSV PresentMon.
+
+[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/Tools-light.png) · [Автоподбор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/Tests-light.png) · [Настройки](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/Settings-dark.png) · [CPU и память](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/loadtest-light.png) · [GPU](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/gpu-test-dark.png) · [Нагрузка процессов](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/miner-dark.png) · [Регистратор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/timeline-dark.png) · [История](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/bench-light.png) · [Проверка ПК](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/health-dark.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.7.0/smoke.json)
 
 ### Возврат к стабильной версии
 
