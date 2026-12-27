@@ -238,6 +238,8 @@ jobs:
           if (-not $installedCheck.WaitForExit(60000)) { $installedCheck.Kill(); throw 'Installed application startup timed out.' }
           if ($installedCheck.ExitCode -ne 0) { if (Test-Path smoke-error.txt) { Get-Content smoke-error.txt }; throw "Installed application failed: $($installedCheck.ExitCode)" }
           $preferences = Join-Path $env:ProgramData 'Z-zapret/settings.json'
+          # Preview and startup probes use isolated data. Create the fixture independently on a clean runner.
+          New-Item -ItemType Directory -Path (Split-Path -Parent $preferences) -Force | Out-Null
           @{ startup = 'Tray'; strategyId = 'general' } | ConvertTo-Json | Set-Content $preferences -Encoding utf8NoBOM
           $register = Start-Process "$directory/x2zapret.exe" -ArgumentList '--refresh-startup' -Wait -PassThru
           if ($register.ExitCode -ne 0) { Get-Content (Join-Path ([IO.Path]::GetTempPath()) 'Z-zapret-maintenance-error.txt') -ErrorAction SilentlyContinue; throw 'Autostart registration failed.' }
