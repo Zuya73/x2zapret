@@ -39,7 +39,7 @@ public partial class MainWindow
         {
             bool reconnect = AutoReconnectSwitch.IsChecked == true;
             var updated = settings with { MonitorConnection = MonitorConnectionSwitch.IsChecked == true || reconnect, AutoReconnect = reconnect };
-            AtomicFile.WriteJson(paths.Settings, updated); settings = updated;
+            preferences.Commit(updated);
             ConfigureConnectionMonitor(); RefreshState();
             StatusText.Text = "Настройки проверки подключения сохранены.";
         }
@@ -64,7 +64,7 @@ public partial class MainWindow
                 await RecoverConnectionAsync();
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { Log("Проверка доступности: " + error.Message); }
+        catch (Exception error) { LogError("Проверка доступности: " + error.Message); }
         finally { if (ReferenceEquals(healthCancellation, cancellation)) healthCancellation = null; healthSampling = false; }
     }
     private void RenderConnectionHealth(bool running)
@@ -81,7 +81,7 @@ public partial class MainWindow
     }
     private async Task RecoverConnectionAsync()
     {
-        if (engine == null || busy || pendingComponents != null || !connectionWanted || File.Exists(paths.Recovery) ||
+        if (engine == null || busy || pendingComponents != null || !connectionWanted || journal.Pending ||
             !reconnectPolicy.BeginAttempt(DateTimeOffset.UtcNow)) return;
         await Execute(async token =>
         {
@@ -91,7 +91,7 @@ public partial class MainWindow
             string originalId = snapshot.StrategyId ?? activeStrategy ?? settings.StrategyId;
             snapshot = snapshot with { WasRunning = true, StrategyId = originalId, ServiceMode = snapshot.ServiceMode || engine.OwnsService };
             var previous = settings;
-            AtomicFile.WriteJson(paths.Recovery, new RecoveryRecord(snapshot, previous));
+            journal.Begin(snapshot, previous);
             bool committed = false, completedNormally = false;
             try
             {
@@ -103,13 +103,13 @@ public partial class MainWindow
                     (candidate, health) =>
                     {
                         var updated = previous with { StrategyId = candidate.Id };
-                        AtomicFile.WriteJson(paths.Settings, updated); settings = updated;
+                        preferences.Commit(updated);
                         activeStrategy = candidate.Id; HomeStrategyPicker.SelectedItem = candidate; connectionHealth = health;
                     }, message => Log("Переподключение: " + message), ct, engineRunning: () => engine.IsRunning);
                 completedNormally = true;
                 if (committed)
                 {
-                    File.Delete(paths.Recovery);
+                    journal.Complete();
                     Log("Подключение восстановлено. Профиль: " + (strategies.FirstOrDefault(s => s.Id == activeStrategy)?.Name ?? activeStrategy));
                     tray?.ShowBalloonTip(5000, "x2zapret", "Доступ к сервисам восстановлен.", System.Windows.Forms.ToolTipIcon.Info);
                 }
@@ -123,10 +123,10 @@ public partial class MainWindow
             {
                 if (!committed)
                 {
-                    AtomicFile.WriteJson(paths.Settings, previous); settings = previous;
+                    preferences.Commit(previous);
                     activeStrategy = originalId; HomeStrategyPicker.SelectedItem = strategies.FirstOrDefault(x => x.Id == originalId);
                     // A failed or interrupted restoration deliberately retains its durable journal.
-                    if (completedNormally) File.Delete(paths.Recovery);
+                    if (completedNormally) journal.Complete();
                 }
             }
         }, "Восстановление подключения…", writesSettings: true);

@@ -25,7 +25,7 @@ def verify(directory, legacy=False):
         needed += ['lua/' + file.name for file in lua]
     else:
         needed += ['x2zapret.exe', 'x2zapret.dll', 'x2zapret.deps.json', 'x2zapret.runtimeconfig.json',
-                   'Zapret.Core.dll', 'strategies.json', 'targets.json', 'engine-manifest.json', 'upstream-info.json', 'legacy-seed-hashes.json']
+                   'Zapret.Core.dll', 'Zapret.Client.dll', 'strategies.json', 'targets.json', 'engine-manifest.json', 'upstream-info.json', 'legacy-seed-hashes.json']
         scripts = [p for p in directory.rglob('*') if p.suffix.lower() in {'.bat', '.ps1'}]
         require(not scripts, f'Runtime must not contain legacy scripts: {scripts}')
         require(not (directory / 'utils').exists() and not (directory / '.service').exists(), 'Runtime contains legacy folders.')

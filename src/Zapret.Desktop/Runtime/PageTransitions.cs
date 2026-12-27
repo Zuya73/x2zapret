@@ -21,17 +21,21 @@ internal sealed class PageTransitions : IDisposable
         this.navigation = navigation;
         this.marker = marker;
         navigation.SizeChanged += NavigationSizeChanged;
+        scroll.ScrollChanged += ScrollChanged;
+    }
+
+    private void ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        // Consecutive clicks can switch several pages before WPF arranges the first one.
+        // Only record offsets that the outer viewer has actually displayed.
+        if (current != null && e.OriginalSource == scroll) offsets[current] = e.VerticalOffset;
     }
 
     internal void Select(FrameworkElement page, Button button, Action title)
     {
         if (current == page) return;
         SmoothScroll.Stop(scroll);
-        if (current != null)
-        {
-            offsets[current] = scroll.VerticalOffset;
-            if (current.IsKeyboardFocusWithin) button.Focus();
-        }
+        if (current?.IsKeyboardFocusWithin == true) button.Focus();
 
         // Commit title, selection and content together. Moving text and the scrollbar
         // independently of the cards causes subpixel shimmer at fractional DPI.
@@ -43,11 +47,15 @@ internal sealed class PageTransitions : IDisposable
         title();
         if (!scroll.IsLoaded) return;
         scroll.ScrollToVerticalOffset(offsets.GetValueOrDefault(page));
-        scroll.UpdateLayout();
         Reveal();
     }
 
-    private void Reveal() => Motion.To(scroll, UIElement.OpacityProperty, 1, 150, .78);
+    private void Reveal()
+    {
+        // Keep a running reveal during rapid navigation instead of dimming the page on every click.
+        if (Motion.Enabled && DependencyPropertyHelper.GetValueSource(scroll, UIElement.OpacityProperty).IsAnimated) return;
+        Motion.To(scroll, UIElement.OpacityProperty, 1, 135, .86);
+    }
 
     internal void RefreshNavigation()
     {
@@ -70,7 +78,7 @@ internal sealed class PageTransitions : IDisposable
     {
         if (selected == null || selected.ActualHeight == 0) return;
         double y = selected.TranslatePoint(new Point(), navigation).Y + (selected.ActualHeight - marker.Height) / 2;
-        Motion.To(Motion.Translation(marker), TranslateTransform.YProperty, y, animate ? 185 : 0);
+        Motion.To(Motion.Translation(marker), TranslateTransform.YProperty, y, animate ? 155 : 0);
     }
 
     internal void Finish()
@@ -79,5 +87,10 @@ internal sealed class PageTransitions : IDisposable
         MoveMarker(false);
         SmoothScroll.Stop(scroll);
     }
-    public void Dispose() => navigation.SizeChanged -= NavigationSizeChanged;
+    public void Dispose()
+    {
+        navigation.SizeChanged -= NavigationSizeChanged;
+        scroll.ScrollChanged -= ScrollChanged;
+        SmoothScroll.Stop(scroll);
+    }
 }

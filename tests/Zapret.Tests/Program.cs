@@ -12,6 +12,7 @@ ToolVerdictTests.Run(Check);
 SimpleToolsTests.Run(Check);
 UpdateManifestTests.Run(Check);
 SettingsRecoveryTests.Run(Check);
+ClientTests.Run(Check);
 string repository = Path.GetFullPath(args.FirstOrDefault() ?? ".");
 var strategiesPath = Path.Combine(repository, "resources", "catalogs", "strategies.json");
 var catalog = StrategyCatalog.Load(strategiesPath);
@@ -22,38 +23,38 @@ StrategyReport Report(string id, params ProbeResult[] results) => new(id, id, re
 
 Check("A 900px window fits above the taskbar on a 1366x768 desktop", () =>
 {
-    var work = new Zapret.Desktop.Runtime.PixelBounds(0, 0, 1366, 728);
-    var result = Zapret.Desktop.Runtime.WindowGeometry.Fit(new(43, -66, 1280, 900), work);
-    Equal(new Zapret.Desktop.Runtime.PixelBounds(43, 0, 1280, 728), result);
+    var work = new Zapret.Client.Layout.PixelBounds(0, 0, 1366, 728);
+    var result = Zapret.Client.Layout.WindowGeometry.Fit(new(43, -66, 1280, 900), work);
+    Equal(new Zapret.Client.Layout.PixelBounds(43, 0, 1280, 728), result);
 });
 Check("Window minimums fit the work area at 100, 125, 150 and 200 percent DPI", () =>
 {
     foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
     {
-        var minimum = Zapret.Desktop.Runtime.WindowGeometry.Minimum(new(0, 0, 1366, 728), dpi);
+        var minimum = Zapret.Client.Layout.WindowGeometry.Minimum(new(0, 0, 1366, 728), dpi);
         Assert(minimum.Width * dpi / 96 <= 1366.001);
         Assert(minimum.Height * dpi / 96 <= 728.001);
     }
 });
 Check("Maximizing respects taskbars on all four edges and negative monitor coordinates", () =>
 {
-    var monitor = new Zapret.Desktop.Runtime.PixelBounds(-1920, -1080, 1920, 1080);
-    var areas = new Zapret.Desktop.Runtime.PixelBounds[]
+    var monitor = new Zapret.Client.Layout.PixelBounds(-1920, -1080, 1920, 1080);
+    var areas = new Zapret.Client.Layout.PixelBounds[]
     {
         new(-1920, -1080, 1920, 1040), new(-1920, -1040, 1920, 1040),
         new(-1880, -1080, 1880, 1080), new(-1920, -1080, 1880, 1080)
     };
     foreach (var area in areas)
     {
-        var result = Zapret.Desktop.Runtime.WindowGeometry.Maximized(monitor, area);
+        var result = Zapret.Client.Layout.WindowGeometry.Maximized(monitor, area);
         Equal(area.Left, monitor.Left + result.Left); Equal(area.Top, monitor.Top + result.Top);
         Equal(area.Width, result.Width); Equal(area.Height, result.Height);
     }
 });
 Check("Restoring a window after a monitor change keeps every edge in its work area", () =>
 {
-    var result = Zapret.Desktop.Runtime.WindowGeometry.Fit(new(1600, 850, 1600, 1000), new(-1280, 40, 1280, 680));
-    Equal(new Zapret.Desktop.Runtime.PixelBounds(-1280, 40, 1280, 680), result);
+    var result = Zapret.Client.Layout.WindowGeometry.Fit(new(1600, 850, 1600, 1000), new(-1280, 40, 1280, 680));
+    Equal(new Zapret.Client.Layout.PixelBounds(-1280, 40, 1280, 680), result);
 });
 Check("Every pinned upstream profile is imported exactly once", () =>
 {

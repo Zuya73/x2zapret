@@ -24,7 +24,7 @@ public partial class MainWindow
         catch (Exception error)
         {
             DiagnosticStatusText.Text = "Не удалось завершить диагностику. Повторите проверку.";
-            Log("Диагностика: " + error.Message);
+            LogError("Диагностика: " + error.Message);
         }
     }
 
@@ -67,7 +67,7 @@ public partial class MainWindow
         try { return await serviceHealth.CheckAsync(token); }
         catch (Exception error) when (error is InvalidOperationException or HttpRequestException)
         {
-            Log("Сетевая часть диагностики: " + error.Message);
+            LogError("Сетевая часть диагностики: " + error.Message);
             return null;
         }
     }
@@ -123,7 +123,7 @@ public partial class MainWindow
         catch (System.Runtime.InteropServices.ExternalException error)
         {
             DiagnosticStatusText.Text = "Не удалось скопировать отчёт. Повторите попытку.";
-            Log("Копирование диагностики: " + error.Message);
+            LogError("Копирование диагностики: " + error.Message);
         }
     }
 

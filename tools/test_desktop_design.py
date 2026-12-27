@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / 'src/Zapret.Desktop'
 KEY = '{http://schemas.microsoft.com/winfx/2006/xaml}Key'
+NAME = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
 
 
 def palette(name):
@@ -67,6 +68,46 @@ class DesktopDesignTests(unittest.TestCase):
             for surface in ('Background', 'Sidebar', 'Raised', 'Field', 'Panel', 'Selected'):
                 for label in ('Text', 'Muted', 'Subtle', 'Accent'):
                     check(label, surface)
+
+    def test_keyboard_focus(self):
+        app = ElementTree.parse(DESKTOP / 'App.xaml')
+        styles = {style.get(KEY) or style.get('TargetType'): style for style in app.iterfind('.//{*}Style')}
+        for control in ('ComboBox', 'TextBox', 'DataGridCell'):
+            with self.subTest(control=control):
+                setter = styles[control].find("./{*}Setter[@Property='FocusVisualStyle']")
+                resource = re.fullmatch(r'{StaticResource (\w+)}', setter.get('Value')).group(1)
+                outline = styles[resource].find('.//{*}Border')
+                self.assertEqual(outline.get('BorderBrush'), '{DynamicResource FocusBrush}')
+                self.assertEqual(outline.get('IsHitTestVisible'), 'False')
+        for control in ('CheckBox', 'Switch'):
+            with self.subTest(control=control):
+                style = styles[control]
+                outlines = [node for node in style.iterfind('.//{*}Border') if node.get(NAME) == 'FocusRing']
+                self.assertEqual(len(outlines), 1)
+                self.assertEqual(outlines[0].get('IsHitTestVisible'), 'False')
+                trigger = style.find(".//{*}Trigger[@Property='IsKeyboardFocused'][@Value='True']")
+                self.assertEqual(trigger.find("./{*}Setter[@TargetName='FocusRing']").get('Value'),
+                                 '{DynamicResource FocusBrush}')
+        for theme in ('Dark', 'Light'):
+            colors = palette(theme)
+            for surface in ('Field', 'Panel', 'Raised', 'Hover', 'Selected'):
+                with self.subTest(theme=theme, surface=surface):
+                    low, high = sorted(luminance(colors[key + 'Brush']) for key in ('Focus', surface))
+                    self.assertGreaterEqual((high + .05) / (low + .05), 3)
+
+    def test_motion_respects_system_preference(self):
+        app = ElementTree.parse(DESKTOP / 'App.xaml')
+        progress = app.find(".//{*}Style[@TargetType='ProgressBar']")
+        self.assertEqual(progress.find("./{*}Setter[@Property='ui:Motion.AllowSweep']").get('Value'),
+                         '{DynamicResource {x:Static SystemParameters.ClientAreaAnimationKey}}')
+        for trigger in app.iterfind('.//{*}MultiTrigger'):
+            if trigger.find('.//{*}BeginStoryboard') is None:
+                continue
+            conditions = {c.get('Property') for c in trigger.iterfind(".//{*}Condition[@Value='True']")}
+            self.assertTrue({'IsVisible', 'ui:Motion.AllowSweep'} <= conditions)
+            self.assertIsNotNone(trigger.find('.//{*}RemoveStoryboard'))
+        for popup in app.iterfind('.//{*}Popup'):
+            self.assertEqual(popup.get('PopupAnimation'), 'None')
 
     def test_installer_bitmaps(self):
         for name, width, height in [('header', 150, 57), ('rail', 164, 314)]:

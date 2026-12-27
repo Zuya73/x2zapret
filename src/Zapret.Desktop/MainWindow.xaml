@@ -564,7 +564,46 @@
             </StackPanel></Border>
             </StackPanel>
           </StackPanel>
-          <StackPanel x:Name="LogsPanel" Visibility="Collapsed"><Border Style="{StaticResource Card}"><StackPanel><DockPanel><Button DockPanel.Dock="Right" Content="Сохранить журнал" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,0,0" Click="ExportLog_Click" Padding="14,8" /><TextBlock Text="События приложения" Style="{StaticResource Heading}" /></DockPanel><TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="490" VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource MonoFont}" FontSize="12" BorderThickness="0" Padding="16,14" Margin="0,8,0,0" /></StackPanel></Border></StackPanel>
+          <StackPanel x:Name="LogsPanel" Visibility="Collapsed">
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Сохранить журнал" Margin="0,-4,0,0" Click="ExportLog_Click"
+                          ToolTip="Сохранить все события из журнала без фильтров" Padding="14,8" />
+                  <TextBlock Text="События приложения" Style="{StaticResource Heading}" />
+                </DockPanel>
+                <DockPanel Margin="0,18,0,10">
+                  <CheckBox DockPanel.Dock="Right" x:Name="LogErrors" Content="Только ошибки" Margin="16,0,0,0"
+                            VerticalAlignment="Center" Checked="LogFilterChanged" Unchecked="LogFilterChanged" />
+                  <Grid>
+                    <TextBox x:Name="LogSearch" MaxLength="200" TextChanged="LogFilterChanged"
+                             AutomationProperties.Name="Поиск по журналу" ToolTip="Ctrl+F — найти, Esc — очистить" />
+                    <TextBlock Text="Поиск по журналу   ·   Ctrl+F" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,0"
+                               Foreground="{DynamicResource MutedBrush}" FontSize="13">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Setter Property="Visibility" Value="Collapsed" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Text, ElementName=LogSearch}" Value="">
+                              <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                  </Grid>
+                </DockPanel>
+                <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="392"
+                         VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                         BorderThickness="0" Padding="16,14" AutomationProperties.Name="События журнала" />
+                <DockPanel Margin="0,12,0,0">
+                  <Button DockPanel.Dock="Right" x:Name="SaveFilteredLog" Style="{StaticResource Chip}" Content="Сохранить показанное"
+                          Click="ExportLog_Click" IsEnabled="False" />
+                  <TextBlock x:Name="LogCount" Style="{StaticResource Muted}" VerticalAlignment="Center" FontSize="12" />
+                </DockPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
         </Grid>
       </ScrollViewer></Border>
       <Border Grid.Row="3" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,12,0,0"><StackPanel><Grid><TextBlock x:Name="StatusText" Text="Подготовка приложения…" FontSize="12" Style="{StaticResource Muted}" LineHeight="18" Margin="0,0,90,0" /><TextBlock x:Name="ProgressCounter" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource AccentBrush}" FontSize="12" /></Grid><ProgressBar x:Name="OperationProgress" Margin="0,10,0,0" Height="3" Visibility="Collapsed" /></StackPanel></Border>

@@ -39,7 +39,7 @@ public partial class MainWindow
             catch (Exception error) when (error is COMException or InvalidOperationException or RuntimeBinderException)
             {
                 TelegramProxyStatus.Text = "Не удалось запустить прокси. Нажмите «Открыть папку прокси» и запустите TgWsProxy_windows.exe.";
-                Log("TG WS Proxy — " + error.Message);
+                LogError("TG WS Proxy — " + error.Message);
             }
         }
         catch (OperationCanceledException)
@@ -49,14 +49,14 @@ public partial class MainWindow
         catch (HttpRequestException error)
         {
             TelegramProxyStatus.Text = "Не удалось скачать TG WS Proxy. Проверьте доступ к GitHub и повторите попытку.";
-            Log("TG WS Proxy — " + error.Message);
+            LogError("TG WS Proxy — " + error.Message);
         }
         catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or TimeoutException)
         {
             TelegramProxyStatus.Text = error is UnauthorizedAccessException
                 ? "Не удалось открыть папку прокси. Проверьте права доступа к папке данных x2zapret."
                 : error.Message;
-            Log("TG WS Proxy — " + error.Message);
+            LogError("TG WS Proxy — " + error.Message);
         }
         finally
         {

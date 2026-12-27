@@ -15,7 +15,8 @@ public static class Motion
 {
     internal static bool? EnabledOverride { get; set; }
     internal static bool Enabled => EnabledOverride ?? SystemParameters.ClientAreaAnimation;
-    private static readonly ConditionalWeakTable<DependencyObject, Dictionary<DependencyProperty, AnimationClock>> Clocks = new();
+    private sealed record Transition(AnimationClock Clock, object Destination, Action? Completed);
+    private static readonly ConditionalWeakTable<DependencyObject, Dictionary<DependencyProperty, Transition>> Clocks = new();
     private static readonly ConditionalWeakTable<FrameworkElement, Feedback> Feedbacks = new();
     public static readonly DependencyProperty AllowSweepProperty = DependencyProperty.RegisterAttached("AllowSweep", typeof(bool), typeof(Motion), new PropertyMetadata(true));
     public static bool GetAllowSweep(DependencyObject target) => (bool)target.GetValue(AllowSweepProperty);
@@ -30,6 +31,7 @@ public static class Motion
     internal static void To(DependencyObject target, DependencyProperty property, double value,
         int milliseconds = 160, double? from = null, Action? completed = null)
     {
+        if (from == null && completed == null && milliseconds > 0 && Enabled && HeadingTo(target, property, value)) return;
         double start = from ?? (double)target.GetValue(property);
         if (start == value || !Enabled || milliseconds <= 0)
         {
@@ -48,6 +50,7 @@ public static class Motion
 
     private static void ColorTo(SolidColorBrush brush, Color value, int milliseconds)
     {
+        if (milliseconds > 0 && Enabled && HeadingTo(brush, SolidColorBrush.ColorProperty, value)) return;
         if (brush.Color == value || !Enabled || milliseconds <= 0)
         {
             Stop(brush, SolidColorBrush.ColorProperty);
@@ -58,21 +61,37 @@ public static class Motion
         { EasingFunction = Ease });
     }
 
+    // Hover, focus and selection can change within one frame. Keep unrelated transitions on their original timeline.
+    private static bool HeadingTo(DependencyObject target, DependencyProperty property, object value) =>
+        Clocks.TryGetValue(target, out var clocks) && clocks.TryGetValue(property, out var active) &&
+        Equals(active.Destination, value);
+
     private static void Run(DependencyObject target, DependencyProperty property, object value, AnimationTimeline animation, Action? completed = null)
     {
-        Stop(target, property);
         var clock = animation.CreateClock();
         var clocks = Clocks.GetOrCreateValue(target);
-        clocks[property] = clock;
-        clock.Completed += (_, _) =>
-        {
-            if (!clocks.TryGetValue(property, out var active) || active != clock) return;
-            clocks.Remove(property);
-            target.SetValue(property, value);
-            ((IAnimatable)target).ApplyAnimationClock(property, null);
-            completed?.Invoke();
-        };
+        var transition = new Transition(clock, value, completed);
+        clocks[property] = transition;
+        clock.Completed += (_, _) => Complete(target, property, transition);
+        // The new animation already starts at the sampled value. Removing the old clock first
+        // would briefly expose the base value and queue an extra scroll command.
         ((IAnimatable)target).ApplyAnimationClock(property, clock, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    private static void Complete(DependencyObject target, DependencyProperty property, Transition transition)
+    {
+        if (!Clocks.TryGetValue(target, out var clocks) || !clocks.TryGetValue(property, out var active) ||
+            active.Clock != transition.Clock) return;
+        clocks.Remove(property);
+        target.SetValue(property, transition.Destination);
+        ((IAnimatable)target).ApplyAnimationClock(property, null);
+        transition.Completed?.Invoke();
+    }
+
+    private static void Finish(DependencyObject target)
+    {
+        if (!Clocks.TryGetValue(target, out var clocks) || clocks.Count == 0) return;
+        foreach (var (property, transition) in clocks.ToArray()) Complete(target, property, transition);
     }
 
     internal static void Stop(DependencyObject target, DependencyProperty property)
@@ -102,8 +121,17 @@ public static class Motion
 
     internal static void Refresh(DependencyObject root)
     {
+        bool reduced = !Enabled;
         foreach (var element in Descendants(root))
+        {
+            if (reduced)
+            {
+                if (element is ScrollViewer viewer && SmoothScroll.GetEnabled(viewer)) SmoothScroll.Stop(viewer);
+                Finish(element);
+                if (element.RenderTransform is TranslateTransform translation) Finish(translation);
+            }
             if (Feedbacks.TryGetValue(element, out var feedback)) { feedback.Retheme(); feedback.Update(true); }
+        }
     }
 
     private static Color ResourceColor(FrameworkElement element, string key, Color fallback) =>
@@ -184,10 +212,15 @@ public static class Motion
             object? Part(string name) => control.Template.FindName(name, control);
             if (element is Button button)
             {
-                foreach (var (name, value) in new[] { ("HoverSurface", button.IsEnabled && button.IsMouseOver ? 1.0 : 0),
-                    ("PressSurface", button.IsPressed ? 1.0 : 0), ("FocusSurface", button.IsKeyboardFocused ? 1.0 : 0),
-                    ("SelectionSurface", GetSelected(button) ? 1.0 : 0) })
-                    if (Part(name) is UIElement part) To(part, UIElement.OpacityProperty, value, duration);
+                void Surface(string name, bool visible, int milliseconds)
+                {
+                    if (Part(name) is UIElement part)
+                        To(part, UIElement.OpacityProperty, visible ? 1 : 0, immediate ? 0 : milliseconds);
+                }
+                Surface("HoverSurface", button.IsEnabled && button.IsMouseOver, 125);
+                Surface("PressSurface", button.IsPressed, button.IsPressed ? 60 : 115);
+                Surface("FocusSurface", button.IsKeyboardFocused, 90);
+                Surface("SelectionSurface", GetSelected(button), 150);
                 if (Part("Chrome") is FrameworkElement chrome)
                 {
                     To(chrome, UIElement.OpacityProperty, button.IsEnabled ? 1 : .4, duration);

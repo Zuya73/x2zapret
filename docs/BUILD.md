@@ -11,6 +11,8 @@
 ```powershell
 python tools/import_flowseal_strategies.py --check
 dotnet run --project tests/Zapret.Tests -c Release -- .
+python tools/verify_repository.py
+python -m unittest discover -s tools
 ```
 
 Первая команда проверяет, что каталог профилей соответствует генератору и исходным BAT-файлам. Вторая запускает тесты настроек, подбора профилей, отчётов, восстановления и других частей логики.
@@ -138,7 +140,7 @@ GitHub Actions проверяет его с `--check`.
 | Отдельный процесс | Вызовы библиотеки датчиков выполняются отдельно от окна. Job Object Windows связывает время жизни дочернего процесса с приложением; действуют отмена и ограничение времени ожидания |
 | Лицензии | `tools/package_hardware_licenses.py` копирует тексты и сведения о фактически использованных пакетах в комплект. В корневом EXE лицензии встроены |
 | Проверка диска | Модели и разбор XML — `Zapret.Core/DiskBenchmark.cs`; временная папка, файл и запуск — `Runtime/DiskBench`. Microsoft DiskSpd из `vendor/diskspd` встроен в EXE |
-| Дополнительные инструменты | `MainWindow.ExtendedTools.xaml.cs`, `Runtime/NetworkTools.cs`; модели истории, сети и анализа места — в `Zapret.Core` |
+| Дополнительные инструменты | `Features/Tools/`, `Runtime/NetworkTools.cs`; модели истории, сети и анализа места — в `Zapret.Core` |
 
 Проверки `--pc-check`, `--hardware-check`, `--disk-check`, `--disk-native-check` и `--extended-tools-check` создают отчёты о результате. Демонстрационные снимки содержат явную подпись примера; показатели на них не выдаются за измерение компьютера пользователя.
 

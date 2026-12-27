@@ -29,7 +29,7 @@ public partial class MainWindow
                 ShowRepairStatus(step.Description + "…");
                 var result = await ProcessRunner.RunAsync(ProcessRunner.SystemTool(step.Tool), step.Arguments, TimeSpan.FromSeconds(30), token);
                 if (result.ExitCode == 0) Log("Сеть · " + step.Description + " — выполнено.");
-                else { failed.Add(step.Description); Log($"Сеть · {step.Description} — код {result.ExitCode}. {result.Output} {result.Error}".Trim()); }
+                else { failed.Add(step.Description); LogError($"Сеть · {step.Description} — код {result.ExitCode}. {result.Output} {result.Error}".Trim()); }
             }
             if (failed.Count == steps.Count) throw new InvalidOperationException("Windows не выполнила починку сети. Подробности — в разделе «Журнал».");
             string text = full ? "Сетевые настройки сброшены. Перезагрузите компьютер, чтобы изменения вступили в силу." :
@@ -83,7 +83,7 @@ public partial class MainWindow
                     var result = await ProcessRunner.RunAsync(ProcessRunner.SystemTool(command.Tool), command.Arguments, TimeSpan.FromSeconds(20), token);
                     if (result.ExitCode != 0)
                     {
-                        Log($"DNS: {command.Description} для «{adapter.Name}» — код {result.ExitCode}. {result.Output} {result.Error}".Trim());
+                        LogError($"DNS: {command.Description} для «{adapter.Name}» — код {result.ExitCode}. {result.Output} {result.Error}".Trim());
                         throw new InvalidOperationException($"Windows не изменила DNS для подключения «{adapter.Name}». Подробности — в разделе «Журнал».");
                     }
                 }
