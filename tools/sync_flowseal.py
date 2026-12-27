@@ -153,7 +153,7 @@ def release_files(tag):
     notes = (
         f'# X2AIR {new} · Windows x64\n\n'
         f'Обновлены компоненты Flowseal до версии {tag}, включая профили и стандартные списки.\n\n'
-        'Распакуйте ZIP целиком в отдельную папку и запустите `x2zapret-rust.exe`.\n\n'
+        'Запустите установщик X2AIR или распакуйте ZIP целиком в отдельную папку и откройте `x2zapret-rust.exe`.\n\n'
         f'[Изменения Flowseal {tag}](https://github.com/{REPOSITORY}/releases/tag/{tag})\n')
     return {
         manifest: replace_in_section(source, '[package]'),

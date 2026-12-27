@@ -102,7 +102,7 @@ pub const ALL: &[Entry] = &[
         title: "Центр обновлений",
         category: "Клиент",
         host: Host::Maintenance,
-        terms: "откат версия бета обновить обновления клиента update релиз апдейт",
+        terms: "откат версия бета обновить обновления клиента update релиз апдейт скачать установщик setup installer zip",
     },
     Entry {
         id: "backups",
@@ -489,6 +489,8 @@ mod tests {
             ("whea", "timeline"),
             ("износ ssd история", "health"),
             ("техподдержка", "bench"),
+            ("скачать установщик", "updates"),
+            ("setup", "updates"),
         ] {
             assert_eq!(search(q, "", &[])[0].id, id)
         }

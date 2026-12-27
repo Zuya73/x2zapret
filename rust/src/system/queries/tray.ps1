@@ -19,7 +19,7 @@ if ($env:X2_ACTION -eq 'tray-off') {
             $key.DeleteValue($name)
         } finally { $key.Close() }
     }
-    'Автозапуск этой установки x2zapret отключён.'
+    'off'
     return
 }
 if (!$exists -and $env:X2_ACTION -eq 'tray-on') {
@@ -30,15 +30,15 @@ if (!$exists -and $env:X2_ACTION -eq 'tray-on') {
     } finally { $key.Close() }
     $exists=$true
 }
-if (!$exists){'Автозапуск x2zapret не настроен.';return}
+if (!$exists){'missing';return}
 $approved=$hkcu.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run')
 if($approved) {
     try {
         $state=$approved.GetValue($name)
         if($state -and ([int]$state[0] -band 1)){
-            'Запись существует, но запуск заблокирован в параметрах автозагрузки Windows. Включите «x2zapret Rust» в списке программ.'
+            'blocked'
             return
         }
     } finally { $approved.Close() }
 }
-'Автозапуск включён для текущего пользователя. При входе x2zapret откроется в трее без подключения.'
+'on'

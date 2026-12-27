@@ -59,6 +59,9 @@ impl App {
                 "mic" if id == "audio" => {
                     "Микрофон будет активен до 20 секунд. Сначала соблюдайте тишину 3 секунды, затем говорите. Аудио не сохраняется."
                 }
+                "installer" if id == "updates" => {
+                    "Программа скачает установщик X2AIR с GitHub, проверит SHA-256 и создаст резервную копию данных. Затем откроется папка загрузки. Установщик нужно запустить вручную."
+                }
                 "service-on" => {
                     "Windows будет запускать сетевой модуль при загрузке компьютера от имени системы. Он продолжит работу после выхода из приложения. Для отключения выберите «Удалить фоновую службу»."
                 }
@@ -92,7 +95,8 @@ impl App {
                 _ => &input,
             };
             let mut params = if !input.is_empty()
-                && matches!(id, "disk" | "gpu-test" | "loadtest" | "timeline")
+                && (matches!(id, "disk" | "gpu-test" | "loadtest" | "timeline")
+                    || (id == "updates" && key == "installer"))
             {
                 format!("\n\nПараметры · {input}")
             } else {
@@ -205,6 +209,13 @@ impl App {
                     format!("Ошибка · {e}")
                 }
             });
+            if job.id == "updates" && job.key == "installer" && !bad && !cancelled && !self.closing
+            {
+                let folder = maintenance::setup_downloads(&self.data);
+                if let Err(e) = unsafe { self.open(&folder.to_string_lossy()) } {
+                    self.say(true, e);
+                }
+            }
             if !msg.is_empty() {
                 self.notice(job.id, bad, &format!("{}  ·  {}", job.label, msg));
                 self.say(bad, format!("{}  ·  {}", job.label, msg));

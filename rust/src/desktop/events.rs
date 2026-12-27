@@ -154,7 +154,12 @@ impl App {
         };
         self.click(Cmd::Page(page));
         if result == 5 && self.page == "updates" && !self.busy() {
-            self.click(Cmd::Run("check"))
+            // The tray action always checks the latest version. Do not silently
+            // restrict it to a version left in the update page's input box.
+            let previous = get(self.field);
+            set(self.field, "");
+            self.click(Cmd::Run("check"));
+            set(self.field, &previous);
         }
     }
     pub(super) unsafe fn navigate_focus(&mut self, back: bool) {

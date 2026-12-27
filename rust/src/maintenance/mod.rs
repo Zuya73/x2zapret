@@ -12,6 +12,10 @@ mod updates;
 use crate::api::{Action, Context, Report};
 use std::sync::Mutex;
 
+pub fn setup_downloads(data: &std::path::Path) -> std::path::PathBuf {
+    data.join("updates").join("setup")
+}
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 type ResultOf<T> = Result<T, String>;
 static BUSY: Mutex<()> = Mutex::new(());
@@ -39,7 +43,8 @@ pub fn actions(id: &str) -> Vec<Action> {
         "updates" => vec![
             ("check", "Проверить сейчас", false),
             ("status", "Настройки обновлений", false),
-            ("download", "Скачать обновление", true),
+            ("download", "Скачать ZIP", true),
+            ("installer", "Скачать установщик", true),
             ("repair", "Восстановить версию", true),
             ("rollback", "Откатить версию", true),
             ("stable", "Стабильный канал", true),
@@ -63,7 +68,7 @@ pub fn actions(id: &str) -> Vec<Action> {
 pub fn hint(id: &str) -> &'static str {
     match id {
         "updates" => {
-            "Поле можно оставить пустым. При желании укажите версию, например 0.4.1. Обновление, откат и восстановление создают отдельную папку Rust и копию данных. Текущая программа остаётся на месте."
+            "Укажите версию или оставьте поле пустым. Установщик запускается вручную. ZIP, откат и восстановление создают отдельную папку. Перед обновлением сохраняется резервная копия."
         }
         "backups" => {
             "Для сравнения и восстановления введите имя копии из истории. Для импорта укажите полный путь к JSON, для экспорта — путь к новому JSON (последняя копия) или имя копии | путь. Перед восстановлением отключите обход. Копии не зашифрованы."

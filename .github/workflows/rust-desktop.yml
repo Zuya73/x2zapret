@@ -48,9 +48,9 @@ jobs:
       - run: python tools/import_flowseal_strategies.py --check
       - run: python tools/generate_engine_manifest.py --check
       - run: python tools/verify_diskspd.py
-      - run: cargo build --manifest-path rust/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
+      - run: cargo build --manifest-path rust/Cargo.toml --bin x2zapret-rust --locked --release --target x86_64-pc-windows-msvc
       - run: cargo test --manifest-path rust/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
-      - name: Test packaged executable and render both themes
+      - name: Test client, render previews and verify installation, rollback and removal
         run: ./rust/package.ps1
       - name: Publish new Rust preview after successful tests
         if: >-

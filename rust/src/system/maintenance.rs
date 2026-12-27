@@ -408,29 +408,60 @@ pub(super) fn tray(action: &str, ctx: &Context) -> Report {
         action != "tray-status",
         ctx,
     )?;
-    if action == "tray-status" {
-        let mode = crate::settings::load(&ctx.data)
-            .ok()
-            .is_some_and(|v| v["rustTrayConnect"] == true);
-        return Ok(format!(
-            "{output}\nПодключение при запуске в трее · {}",
-            if mode {
-                "включено"
-            } else {
-                "выключено"
-            }
-        ));
-    }
-    crate::settings::change(
-        &ctx.data,
-        "rustTrayConnect",
-        serde_json::json!(action == "tray-connect"),
-    )?;
-    if action == "tray-connect" {
-        Ok("Клиент запустится в трее и попробует подключить текущий профиль. Для работы драйвера требуются права администратора.".into())
+    let connect = if action == "tray-status" {
+        crate::settings::load(&ctx.data)?["rustTrayConnect"] == true
     } else {
-        Ok(output)
-    }
+        let connect = action == "tray-connect";
+        crate::settings::change(&ctx.data, "rustTrayConnect", serde_json::json!(connect))?;
+        connect
+    };
+    tray_report(&output, connect)
+}
+
+// The selected mode and Windows' permission to run at sign-in are independent.
+fn tray_report(state: &str, connect: bool) -> Report {
+    let output = match state {
+        "missing" => "Автозапуск x2zapret не настроен.",
+        "off" => "Автозапуск этой установки x2zapret отключён.",
+        "blocked" => {
+            "Запуск заблокирован в параметрах автозагрузки Windows. Включите «x2zapret Rust» в списке программ."
+        }
+        "on" if connect => {
+            "При входе в Windows клиент запустится в трее и попробует подключить текущий профиль. Для работы драйвера требуются права администратора."
+        }
+        "on" => {
+            "Автозапуск включён для текущего пользователя. При входе x2zapret откроется в трее без подключения."
+        }
+        _ => return Err("Не удалось определить состояние автозапуска Windows.".into()),
+    };
+    Ok(output.into())
+}
+
+#[cfg(test)]
+#[test]
+fn startup_reports_blocked_and_missing_states_before_connection_mode() {
+    assert_eq!(tray_report("blocked", true), tray_report("blocked", false));
+    assert!(
+        tray_report("blocked", true)
+            .unwrap()
+            .contains("заблокирован")
+    );
+    assert!(
+        tray_report("missing", true)
+            .unwrap()
+            .contains("не настроен")
+    );
+    assert!(
+        tray_report("on", true)
+            .unwrap()
+            .contains("попробует подключить")
+    );
+    assert!(
+        tray_report("on", false)
+            .unwrap()
+            .contains("без подключения")
+    );
+    assert!(tray_report("", true).is_err());
 }
 
 #[cfg(test)]
@@ -440,6 +471,13 @@ fn startup_is_bound_to_the_local_client_and_never_auto_connects() {
         tray_command(r"\\?\C:\Program Files\x2zapret-rust.exe").unwrap(),
         r#""C:\Program Files\x2zapret-rust.exe" --tray"#
     );
+    let unicode = r"D:\Мои программы\X2 [тест] & ПК\x2zapret-rust.exe";
+    assert_eq!(
+        tray_command(unicode).unwrap(),
+        format!(r#""{unicode}" --tray"#)
+    );
+    let long = format!(r"D:\{}\x2zapret-rust.exe", "😀".repeat(120));
+    assert!(tray_command(&long).is_err());
     for input in [
         r"\\server\app.exe",
         "fake.exe",

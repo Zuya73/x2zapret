@@ -5,6 +5,13 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+const SEED_LISTS: [&str; 5] = [
+    "ipset-all.txt.backup",
+    "ipset-exclude.txt",
+    "list-general.txt",
+    "list-exclude.txt",
+    "list-google.txt",
+];
 pub const LISTS: [&str; 4] = [
     "list-general-user.txt",
     "list-exclude-user.txt",
@@ -197,13 +204,7 @@ fn sync_lists(data: &Path, old: &Path, bundle: &Path, first: bool) -> Fallible<(
     };
     let legacy = seed_hashes(&bundle.join("resources/catalogs/legacy-seed-hashes.json"))?;
     let mut next = BTreeMap::new();
-    for name in [
-        "ipset-all.txt.backup",
-        "ipset-exclude.txt",
-        "list-general.txt",
-        "list-exclude.txt",
-        "list-google.txt",
-    ] {
+    for name in SEED_LISTS {
         let path = dir.join(name);
         let incoming = read(&bundle.join("resources/lists").join(name))?;
         let latest = content_hash(&incoming);
@@ -445,17 +446,27 @@ impl Layout {
 
 pub fn bundle_root(exe: &Path) -> Fallible<PathBuf> {
     let root = exe.parent().ok_or("Не определена папка программы")?;
-    if root.join("resources/catalogs/strategies.json").is_file() {
+    let resources = root.join("resources");
+    if resources.join("catalogs/strategies.json").is_file() {
+        // Check the whole seed set before initializing or migrating any lists.
+        for name in SEED_LISTS {
+            if !resources.join("lists").join(name).is_file() {
+                return Err(format!(
+                    "Отсутствует resources/lists/{name}. Повторите установку X2AIR или распакуйте весь ZIP в отдельную папку."
+                ));
+            }
+        }
         return Ok(root.to_owned());
     }
     #[cfg(debug_assertions)]
-    if let Some(repo) = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .filter(|r| r.join("resources").is_dir())
+    if !resources.exists()
+        && let Some(repo) = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .filter(|r| r.join("resources").is_dir())
     {
         return Ok(repo.into());
     }
-    Err("Распакуйте архив целиком. Рядом с программой нужны папки resources и vendor.".into())
+    Err("Не найден каталог профилей. Повторите установку X2AIR или распакуйте весь ZIP. Рядом с программой нужны папки resources и vendor.".into())
 }
 #[cfg(test)]
 mod tests {
@@ -470,6 +481,22 @@ mod tests {
         assert!(validate_list(0, "../../file").is_err());
         assert!(validate_list(3, "192.0.2.1/24\n2001:db8::1/128").is_ok());
         assert!(validate_list(2, "1.2.3.4/33").is_err());
+    }
+    #[test]
+    fn locate_installed_resources_from_executable_before_migration() {
+        let root = std::env::temp_dir().join(format!("X2 [ПК] & Тест {}", files::nonce()));
+        let exe = root.join("x2zapret-rust.exe");
+        let assets = root.join("resources");
+        fs::create_dir_all(assets.join("catalogs")).unwrap();
+        fs::create_dir_all(assets.join("lists")).unwrap();
+        assert!(bundle_root(&exe).is_err());
+        fs::write(assets.join("catalogs/strategies.json"), "[]").unwrap();
+        for name in SEED_LISTS {
+            assert!(bundle_root(&exe).unwrap_err().contains(name));
+            fs::write(assets.join("lists").join(name), "").unwrap();
+        }
+        assert_eq!(bundle_root(&exe).unwrap(), root);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn import_once() {

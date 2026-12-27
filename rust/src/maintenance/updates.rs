@@ -9,7 +9,7 @@ use std::{
 };
 
 const FEED: &str = "/repos/Zuya73/x2zapret/releases?per_page=100";
-const MAX_ZIP: u64 = 512 * 1024 * 1024;
+const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 const MAX_FEED: u64 = 16 * 1024 * 1024;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -65,7 +65,7 @@ impl Preferences {
             "Нет".into()
         };
         format!(
-            "x2zapret Rust {VERSION}\nКанал: {}\nАвтопроверка: {}\nОтсрочка: {pause}\n\nЗагружаются только переносимые ZIP Rust. Обновление не заменяет работающую программу.",
+            "x2zapret Rust {VERSION}\nКанал: {}\nАвтопроверка: {}\nОтсрочка: {pause}\n\nУстановщик скачивается без запуска. ZIP распаковывается в отдельную папку. Для предварительных выпусков выберите бета-канал.",
             if self.channel == 0 {
                 "стабильный"
             } else {
@@ -113,8 +113,31 @@ fn version(text: &str) -> Option<Version> {
     Some(Version(digits, rank, number(seq)?))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Zip,
+    Setup,
+}
+
+impl Format {
+    fn name(self, version: &str) -> String {
+        match self {
+            Self::Zip => format!("x2zapret-rust-{version}-win-x64.zip"),
+            Self::Setup => format!("x2zapret-Setup-{version}-x64.exe"),
+        }
+    }
+
+    fn header(self, bytes: &[u8; 4]) -> bool {
+        match self {
+            Self::Zip => bytes == b"PK\x03\x04",
+            Self::Setup => bytes.starts_with(b"MZ"),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Package {
+    format: Format,
     version: String,
     name: String,
     path: String,
@@ -161,6 +184,7 @@ fn select(
         let eligible = match action {
             "rollback" => candidate < installed && !preview,
             "repair" => text == current,
+            "installer" => candidate > installed || text == current,
             "check" | "scheduled" | "download" => candidate > installed,
             _ => false,
         };
@@ -171,29 +195,39 @@ fn select(
     let Some((_, release, text, preview)) = choices.into_iter().max_by_key(|x| x.0) else {
         return Ok(None);
     };
-    let name = format!("x2zapret-rust-{text}-win-x64.zip");
+    let format = if action == "installer" {
+        Format::Setup
+    } else {
+        Format::Zip
+    };
+    let name = format.name(text);
     let path = format!("/Zuya73/x2zapret/releases/download/rust-v{text}/{name}");
     let assets = release["assets"]
         .as_array()
         .ok_or("Нет списка файлов выпуска.")?;
     let mut matching = assets.iter().filter(|a| a["name"] == name);
-    let asset = matching
-        .next()
-        .ok_or_else(|| format!("В выпуске отсутствует {name}."))?;
+    let Some(asset) = matching.next() else {
+        if format == Format::Setup && assets.iter().any(|a| a["name"] == Format::Zip.name(text)) {
+            return Err(format!(
+                "Для версии {text} доступен только переносимый ZIP. Для новой версии нажмите «Скачать ZIP», для текущей — «Восстановить версию»."
+            ));
+        }
+        return Err(format!("В выпуске отсутствует {name}."));
+    };
     if matching.next().is_some()
         || asset["browser_download_url"] != format!("https://github.com{path}")
     {
-        return Err("Адрес или имя ZIP не соответствует выпуску Rust.".into());
+        return Err("Адрес или имя файла не соответствует выпуску Rust.".into());
     }
     let size = asset["size"]
         .as_u64()
-        .filter(|n| (4096..=MAX_ZIP).contains(n))
-        .ok_or("Размер ZIP не прошёл проверку.")?;
+        .filter(|n| (4096..=MAX_PACKAGE).contains(n))
+        .ok_or("Размер файла не прошёл проверку.")?;
     let digest = asset["digest"]
         .as_str()
         .and_then(|s| s.strip_prefix("sha256:"))
         .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-        .ok_or("GitHub не предоставил SHA-256 архива.")?;
+        .ok_or("GitHub не предоставил SHA-256 файла.")?;
     let notes = release["body"]
         .as_str()
         .unwrap_or("")
@@ -206,6 +240,7 @@ fn select(
         .take(4000)
         .collect();
     Ok(Some(Package {
+        format,
         version: text.into(),
         name,
         path,
@@ -227,7 +262,7 @@ fn verify(ctx: &Context, file: &Path, pkg: &Package) -> ResultOf<bool> {
     }
     let mut header = [0; 4];
     stream.read_exact(&mut header).map_err(files::error)?;
-    if &header != b"PK\x03\x04" {
+    if !pkg.format.header(&header) {
         return Ok(false);
     }
     let mut digest = Sha256::new();
@@ -273,9 +308,12 @@ pub(super) fn validate_extracted(target: &Path) -> ResultOf<()> {
 }
 
 fn download(ctx: &Context, pkg: &Package) -> Report {
-    let dir = ctx.data.join("updates/rust").join(&pkg.digest);
-    let archive = dir.join(&pkg.name);
-    if !verify(ctx, &archive, pkg)? {
+    let dir = match pkg.format {
+        Format::Zip => ctx.data.join("updates/rust").join(&pkg.digest),
+        Format::Setup => super::setup_downloads(&ctx.data),
+    };
+    let path = dir.join(&pkg.name);
+    if !verify(ctx, &path, pkg)? {
         let (mut output, tmp) = files::temporary(&dir)?;
         let mut received = 0u64;
         let began = std::time::Instant::now();
@@ -289,7 +327,7 @@ fn download(ctx: &Context, pkg: &Package) -> Report {
                 last = ms;
                 let mib = received as f64 / 1048576.0;
                 super::stage(format!(
-                    "Загрузка ZIP · {}% · {mib:.1} из {:.1} МиБ · {:.1} МиБ/с",
+                    "Загрузка · {}% · {mib:.1} из {:.1} МиБ · {:.1} МиБ/с",
                     received * 100 / pkg.size,
                     pkg.size as f64 / 1048576.0,
                     mib * 1000.0 / ms.max(1) as f64
@@ -299,20 +337,27 @@ fn download(ctx: &Context, pkg: &Package) -> Report {
         })?;
         output.sync_all().map_err(files::error)?;
         drop(output);
-        super::stage("Проверяем SHA-256 архива…");
+        super::stage("Проверяем SHA-256 файла…");
         if !verify(ctx, &tmp.0, pkg)? {
-            return Err("Проверка ZIP не пройдена. Повторите загрузку.".into());
+            return Err("Проверка файла не пройдена. Повторите загрузку.".into());
         }
-        files::check(&archive)?;
-        fs::rename(&tmp.0, &archive).map_err(files::error)?;
+        files::check(&path)?;
+        fs::rename(&tmp.0, &path).map_err(files::error)?;
     }
     cancelled(ctx)?;
     super::stage("Сохраняем резервную копию…");
     let copy = backup::before_update(ctx)?;
+    if pkg.format == Format::Setup {
+        return Ok(format!(
+            "Установщик X2AIR {} · SHA-256 проверен\n{}\nРезервная копия: {copy}\n\nЗавершите работу X2AIR через меню значка рядом с часами и откройте скачанный EXE вручную.",
+            pkg.version,
+            path.display()
+        ));
+    }
     let mut result = format!(
         "Rust {} · ZIP и SHA-256 проверены\n{}\nРезервная копия: {copy}",
         pkg.version,
-        archive.display()
+        path.display()
     );
     #[cfg(windows)]
     {
@@ -320,7 +365,7 @@ fn download(ctx: &Context, pkg: &Package) -> Report {
         let temp = dir.join(format!(".stage-{}", files::nonce()));
         fs::create_dir(&temp).map_err(files::error)?;
         let prepared = dir.join(format!("portable-{}", files::nonce()));
-        let extracted = super::unpack::extract(ctx, &archive, &pkg.digest, &temp)
+        let extracted = super::unpack::extract(ctx, &path, &pkg.digest, &temp)
             .and_then(|_| cancelled(ctx))
             .and_then(|_| fs::rename(&temp, &prepared).map_err(files::error));
         if let Err(error) = extracted {
@@ -380,7 +425,7 @@ pub fn run(action: &str, input: &str, ctx: &Context) -> Report {
     }
     let requested = input.strip_prefix("rust-v").unwrap_or(input);
     if !input.is_empty() && version(requested).is_none() {
-        return Err("Введите версию Rust, например 0.4.1, или очистите поле.".into());
+        return Err("Введите версию Rust в формате X.Y.Z или очистите поле.".into());
     }
     super::stage("Проверяем выпуски Rust…");
     let mut feed = vec![];
@@ -392,13 +437,15 @@ pub fn run(action: &str, input: &str, ctx: &Context) -> Report {
         return Ok(match action {
             "scheduled" => String::new(),
             "rollback" => "Нет подходящей предыдущей стабильной версии Rust.".into(),
+            "installer" => return Err("Установщик текущей или более новой версии не найден. Для предварительных выпусков выберите бета-канал.".into()),
             "repair" => "Выпуск установленной версии Rust не найден в выбранном канале.".into(),
+            _ if prefs.channel == 0 => "Подходящего стабильного обновления нет. Для предварительных выпусков выберите бета-канал.".into(),
             _ => "Среди последних 100 выпусков подходящего обновления Rust нет.".into(),
         });
     };
     if matches!(action, "check" | "scheduled") {
         return Ok(format!(
-            "Доступна версия Rust {}{} · {:.1} МиБ\n\n{}\n\nSHA-256: {}",
+            "Доступна версия Rust {}{} · ZIP {:.1} МиБ\n\n{}\n\nSHA-256 ZIP: {}",
             pkg.version,
             if pkg.preview {
                 " (тестовая)"
@@ -428,6 +475,92 @@ mod tests {
             "browser_download_url":format!("https://github.com/Zuya73/x2zapret/releases/download/{tag}/{name}"),
             "digest":format!("sha256:{}","a".repeat(64)),"size":8192}]})
     }
+    fn with_setup(ver: &str) -> Value {
+        let mut r = release(ver);
+        let name = format!("x2zapret-Setup-{ver}-x64.exe");
+        r["assets"].as_array_mut().unwrap().push(json!({
+            "name": name,
+            "browser_download_url": format!("https://github.com/Zuya73/x2zapret/releases/download/rust-v{ver}/{name}"),
+            "digest":format!("sha256:{}", "b".repeat(64)),
+            "size": 8192
+        }));
+        r
+    }
+
+    #[test]
+    fn installer_requires_exact_rust_asset_and_respects_channel_and_requested_version() {
+        let mut old = with_setup("99.0.0");
+        old["tag_name"] = json!("desktop-v99.0.0");
+        let mut preview = with_setup("1.2.4");
+        preview["prerelease"] = json!(true);
+        let feed =
+            serde_json::to_vec(&[old, with_setup("1.2.2"), with_setup("1.2.3"), preview]).unwrap();
+        let package =
+            |beta, requested| select(&feed, "1.2.3", "installer", requested, beta).unwrap();
+        assert_eq!(package(false, "").unwrap().version, "1.2.3");
+        assert_eq!(package(true, "").unwrap().version, "1.2.4");
+        assert_eq!(
+            package(true, "1.2.3").unwrap().name,
+            "x2zapret-Setup-1.2.3-x64.exe"
+        );
+        assert!(package(true, "1.2.2").is_none());
+        assert_eq!(
+            select(&feed, "1.2.3", "download", "", true)
+                .unwrap()
+                .unwrap()
+                .format,
+            Format::Zip
+        );
+
+        let zip_only = serde_json::to_vec(&[release("2.0.0")]).unwrap();
+        assert!(
+            select(&zip_only, "1.2.3", "installer", "", true)
+                .unwrap_err()
+                .contains("ZIP")
+        );
+        for (key, value) in [
+            ("name", json!("x2zapret-Setup-2.0.1-x64.exe")),
+            ("size", json!(4095)),
+            ("digest", json!("sha256:broken")),
+            (
+                "browser_download_url",
+                json!(
+                    "https://github.com/Zuya73/x2zapret/releases/download/desktop-v2.0.0/x2zapret-Setup-2.0.0-x64.exe"
+                ),
+            ),
+        ] {
+            let mut r = with_setup("2.0.0");
+            r["assets"][1][key] = value;
+            let bad = serde_json::to_vec(&[r]).unwrap();
+            assert!(select(&bad, "1.2.3", "installer", "", true).is_err());
+        }
+    }
+
+    #[test]
+    fn cached_setup_is_verified_and_backed_up_without_execution_or_extraction() {
+        let ctx = super::super::tests::temp();
+        let feed = serde_json::to_vec(&[with_setup("2.0.0")]).unwrap();
+        let mut pkg = select(&feed, "1.2.3", "installer", "", true)
+            .unwrap()
+            .unwrap();
+        let dir = super::super::setup_downloads(&ctx.data);
+        let file = dir.join(&pkg.name);
+        let mut bytes = vec![0; 8192];
+        bytes[..4].copy_from_slice(b"PK\x03\x04");
+        files::write(&file, &bytes, false).unwrap();
+        pkg.digest = format!("{:X}", Sha256::digest(&bytes));
+        assert!(!verify(&ctx, &file, &pkg).unwrap());
+        bytes[..2].copy_from_slice(b"MZ");
+        files::write(&file, &bytes, true).unwrap();
+        assert!(!verify(&ctx, &file, &pkg).unwrap());
+        pkg.digest = format!("{:X}", Sha256::digest(&bytes));
+        let report = download(&ctx, &pkg).unwrap();
+        assert!(report.contains(&pkg.name));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(ctx.data.join("backups")).unwrap().count(), 1);
+        fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn release_channels() {
         let mut old = release("99.0.0");
@@ -573,6 +706,7 @@ fn cache_is_checked_before_use() {
     data[..4].copy_from_slice(b"PK\x03\x04");
     fs::write(&file, &data).unwrap();
     let mut pkg = Package {
+        format: Format::Zip,
         name: "test.zip".into(),
         path: String::new(),
         version: "2.0.0".into(),

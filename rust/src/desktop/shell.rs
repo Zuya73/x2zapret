@@ -439,6 +439,7 @@ pub fn start() -> Fallible<()> {
     unsafe {
         let args: Vec<_> = std::env::args_os().collect();
         let testing = args.get(1).is_some_and(|s| s == "--smoke");
+        let tray_requested = args.iter().skip(1).any(|a| a == "--tray");
         let bundle = settings::bundle_root(&std::env::current_exe().map_err(err)?)?;
         let class = wide("X2AIR.Rust.Desktop");
         let _mutex = if testing {
@@ -452,10 +453,18 @@ pub fn start() -> Fallible<()> {
             }
             let owned = OwnedHandle::from_raw_handle(handle);
             if already {
-                let first = FindWindowW(class.as_ptr(), null());
-                if !first.is_null() {
-                    ShowWindow(first, SW_RESTORE);
-                    SetForegroundWindow(first);
+                // A manual shortcut may race the first launch while settings are
+                // still loading. A second startup entry must not steal focus.
+                if !tray_requested {
+                    for _ in 0..40 {
+                        let first = FindWindowW(class.as_ptr(), null());
+                        if !first.is_null() {
+                            ShowWindowAsync(first, SW_RESTORE);
+                            SetForegroundWindow(first);
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
                 }
                 return Ok(());
             }
@@ -647,12 +656,15 @@ pub fn start() -> Fallible<()> {
             return result;
         }
         app.tray = app.tray(NIM_ADD);
-        let hidden = app.tray && args.iter().any(|a| a == "--tray");
+        let mut hidden = app.tray && tray_requested;
         let interrupted = app.data.join("restore-profile.txt").exists();
         if interrupted {
             app.say(true,"Предыдущая проверка была прервана. Нажмите «Включить обход», чтобы вернуть выбранный профиль.".into());
-        } else if hidden && !app.background && app.opts["rustTrayConnect"] == true {
+        } else if tray_requested && !app.background && app.opts["rustTrayConnect"] == true {
+            // Explorer may not be ready to accept the icon during sign-in.
+            // Honour the selected connection mode even when the window stays visible.
             if let Err(e) = app.launch("start", false) {
+                hidden = false;
                 app.say(true, e);
             }
         } else if !hidden && !app.layout.welcomed {

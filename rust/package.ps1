@@ -53,3 +53,37 @@ foreach ($image in Get-ChildItem "$check/*.bmp") {
     finally { $bmp.Dispose() }
 }
 Get-FileHash $zip
+
+# Embed only the validated contents of the portable package, without its test output.
+$env:X2_PAYLOAD_DIR = $dir
+try {
+    cargo build --manifest-path rust/Cargo.toml --locked --release --target x86_64-pc-windows-msvc --bin x2setup
+    if ($LASTEXITCODE -ne 0) { throw 'Setup build failed' }
+} finally {
+    Remove-Item Env:X2_PAYLOAD_DIR -ErrorAction SilentlyContinue
+}
+$setup = Join-Path $out "x2zapret-Setup-$v-x64.exe"
+Copy-Item rust/target/x86_64-pc-windows-msvc/release/x2setup.exe $setup
+$setupDeps = & $dumpbin /nologo /dependents $setup
+if ($LASTEXITCODE -ne 0 -or $setupDeps -match '^\s*(vcruntime.*|msvcp[0-9].*|mscoree|hostfxr|coreclr)\.dll\s*$') {
+    throw 'Unexpected setup dependencies'
+}
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    $smoke = Join-Path (Get-Location) 'artifacts/setup-check'
+    $p = Start-Process -FilePath $setup -ArgumentList '--self-test' -WorkingDirectory (Get-Location).Path -Wait -PassThru -RedirectStandardError 'artifacts/setup-errors.txt'
+    if ($p.ExitCode -ne 0 -or !(Test-Path "$smoke/ok.txt")) {
+        Get-Content 'artifacts/setup-errors.txt'
+        if (Test-Path "$smoke/error.txt") { Get-Content "$smoke/error.txt" }
+        throw "Setup self-test failed ($($p.ExitCode))"
+    }
+    Get-Content "$smoke/ok.txt"
+    foreach ($name in 'Setup','Setup-done','Setup-remove') {
+        $bmp = [System.Drawing.Bitmap]::new("$smoke/$name.bmp")
+        try { $bmp.Save("$out/$name.png", [System.Drawing.Imaging.ImageFormat]::Png) }
+        finally { $bmp.Dispose() }
+    }
+}
+Get-FileHash $setup
+Get-FileHash $setup,$zip | ForEach-Object {
+    "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"
+} | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"

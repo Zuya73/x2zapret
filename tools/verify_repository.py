@@ -19,7 +19,9 @@ def verify():
         raise ValueError(f'Unexpected desktop project files: {unsupported}')
     for name in [
         'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/build.rs', 'rust/app.rc',
-        'rust/src/main.rs', 'rust/src/lib.rs', 'rust/tests/catalog_parity.rs',
+        'rust/setup/main.rs', 'rust/setup/engine.rs', 'rust/setup/integration.rs',
+        'rust/setup/wizard/mod.rs', 'rust/setup/wizard/paint.rs', 'rust/setup/lifecycle.rs',
+        'rust/setup/pack.rs', 'rust/src/main.rs', 'rust/src/lib.rs', 'rust/tests/catalog_parity.rs',
         'rust/package.ps1', 'rust/RELEASE.md', 'rust/README.md',
         'resources/branding/app.ico', 'resources/branding/x2air.png',
         'resources/branding/x2air-ink.png', 'resources/catalogs/strategies.json',
