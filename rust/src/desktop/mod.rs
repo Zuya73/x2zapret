@@ -40,6 +40,10 @@ enum Cmd {
     Run(&'static str),
     Preset(presets::Control),
     Category(&'static str),
+    Search,
+    SelectTool(usize),
+    Adjacent(isize),
+    History(i32),
     Star(&'static str),
     Profile(usize),
     Next(i32),
@@ -88,6 +92,7 @@ pub fn fatal(e: &str) {
 }
 mod events;
 mod jobs;
+mod navigation;
 mod pages;
 mod presets;
 mod shell;
@@ -130,7 +135,9 @@ struct App {
     offset: usize,
     list: usize,
     query: String,
-    tools_return: Option<(String, &'static str, usize)>,
+    tools_return: Option<navigation::Selection>,
+    cursor: usize,
+    nav: navigation::Navigation,
     logs: Vec<(bool, String)>,
     only_errors: bool,
     results: BTreeMap<&'static str, String>,
@@ -261,6 +268,10 @@ impl App {
                     | Cmd::Favorites
                     | Cmd::Page(_)
                     | Cmd::Next(_)
+                    | Cmd::Search
+                    | Cmd::SelectTool(_)
+                    | Cmd::Adjacent(_)
+                    | Cmd::History(_)
                     | Cmd::Category(_)
                     | Cmd::Filter
                     | Cmd::ClearNotices
@@ -276,12 +287,12 @@ impl App {
         }
         self.focus = None;
         match cmd {
-            Cmd::Page(id) => self.goto(id),
-            Cmd::Favorites => {
-                self.tools_return = None;
-                self.goto("Tools");
-                self.category = "Избранное";
-            }
+            Cmd::Page(id) => self.open_page(id),
+            Cmd::Search => self.open_catalog(""),
+            Cmd::SelectTool(index) => self.choose_tool(index),
+            Cmd::History(dir) => self.move_history(dir),
+            Cmd::Adjacent(step) => self.adjacent(step),
+            Cmd::Favorites => self.open_catalog("Избранное"),
             Cmd::ClearNotices => {
                 self.notices.clear();
                 self.unread = 0;
@@ -307,13 +318,16 @@ impl App {
             Cmd::Run(key) => self.launch(key, false)?,
             Cmd::Preset(control) => self.select_preset(control)?,
             Cmd::Star(id) => {
+                let previous = (self.page == "Tools").then(|| self.selection());
                 toggle(&mut self.layout.favorites, id);
                 self.layout.save(&self.data)?;
-                self.offset = 0
+                if let Some(selected) = previous {
+                    self.restore_selection(selected);
+                }
             }
             Cmd::Category(name) => {
                 self.category = name;
-                self.offset = 0
+                self.choose_tool(0);
             }
             Cmd::Profile(i) => {
                 if self.active.is_some() || self.background {
@@ -325,7 +339,11 @@ impl App {
             Cmd::Next(direction) => {
                 let n = self.count();
                 let step = self.rows();
-                self.offset = interaction::offset(self.offset, direction, step, n);
+                let offset = interaction::offset(self.offset, direction, step, n);
+                if self.page == "Tools" && self.offset != offset {
+                    self.cursor = offset;
+                }
+                self.offset = offset;
             }
             Cmd::List(i) => {
                 self.list = i;
@@ -352,8 +370,12 @@ impl App {
                 self.layout.narrow ^= true;
                 self.layout.save(&self.data)?
             }
-            Cmd::Compact => self.goto(if self.page == "compact" {
-                "Home"
+            Cmd::Compact => self.open_page(if self.page == "compact" {
+                if self.tools_return.is_some() {
+                    "Tools"
+                } else {
+                    "Home"
+                }
             } else {
                 "compact"
             }),
@@ -525,9 +547,22 @@ impl App {
         }
     }
     fn click(&mut self, cmd: Cmd) {
+        if let Cmd::History(dir) = cmd
+            && !self.history_available(dir)
+        {
+            return;
+        }
+        let search = matches!(cmd, Cmd::Search);
         if matches!(
             cmd,
-            Cmd::Favorites | Cmd::Page(_) | Cmd::Compact | Cmd::List(_) | Cmd::Exit
+            Cmd::Favorites
+                | Cmd::Page(_)
+                | Cmd::History(_)
+                | Cmd::Search
+                | Cmd::Adjacent(_)
+                | Cmd::Compact
+                | Cmd::List(_)
+                | Cmd::Exit
         ) && self.unsaved()
             && unsafe {
                 MessageBoxW(
@@ -551,7 +586,7 @@ impl App {
             && self.focus.is_none();
         self.arrange();
         self.dirty();
-        if place && unsafe { GetFocus() } == self.hwnd {
+        if (search && self.page == "Tools") || (place && unsafe { GetFocus() } == self.hwnd) {
             unsafe {
                 SetFocus(self.field);
             }

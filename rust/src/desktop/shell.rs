@@ -5,6 +5,38 @@ use windows_sys::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 const TRAY: u32 = WM_APP + 10;
 
+fn result_index(v: u16, current: usize, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let current = current.min(last);
+    match v {
+        VK_UP => Some(current.saturating_sub(1)),
+        VK_DOWN => Some(current.saturating_add(1).min(last)),
+        VK_HOME => Some(0),
+        VK_END => Some(last),
+        _ => None,
+    }
+}
+
+fn history_button(w: WPARAM) -> Option<i32> {
+    match (w >> 16) as u16 {
+        XBUTTON1 => Some(-1),
+        XBUTTON2 => Some(1),
+        _ => None,
+    }
+}
+
+fn history_key(key: u16, flags: LPARAM, ctrl: bool) -> Option<i32> {
+    // WM_SYSKEYDOWN bit 29 distinguishes Alt from system keys without Alt.
+    if ctrl || flags & (1 << 29) == 0 {
+        return None;
+    }
+    match key {
+        VK_LEFT => Some(-1),
+        VK_RIGHT => Some(1),
+        _ => None,
+    }
+}
+
 impl App {
     pub(super) unsafe fn open(&self, target: &str) -> Fallible<()> {
         let h = ShellExecuteW(
@@ -115,13 +147,43 @@ impl App {
     pub(super) unsafe fn keyboard(&mut self, v: u16) -> bool {
         let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
         if ctrl && (v == VK_K || v == VK_F) {
-            if v == VK_K {
-                self.tools_return = None;
-            }
-            self.click(Cmd::Page(if v == VK_K { "Tools" } else { "Logs" }));
-            if matches!(self.page, "Tools" | "Logs") {
+            let target = if v == VK_K { "Tools" } else { "Logs" };
+            self.click(if v == VK_K {
+                Cmd::Search
+            } else {
+                Cmd::Page("Logs")
+            });
+            if self.page == target {
+                self.focus = None;
                 SetFocus(self.field);
                 SendMessageW(self.field, EM_SETSEL, 0, -1);
+            }
+            return true;
+        }
+        let focused = GetFocus();
+        let in_search = focused == self.field;
+        let in_catalog = self.page == "Tools" && (in_search || focused == self.hwnd);
+        if in_catalog
+            && (matches!(v, VK_UP | VK_DOWN)
+                || (matches!(v, VK_HOME | VK_END)
+                    && (!in_search || ctrl)
+                    && GetKeyState(VK_SHIFT as i32) >= 0))
+        {
+            let tools = self.tool_items();
+            let current = self
+                .focus
+                .and_then(|i| self.hits.get(i))
+                .and_then(|(_, cmd)| {
+                    if let Cmd::Page(id) = cmd {
+                        tools.iter().position(|t| t.id == *id)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(self.cursor);
+            if let Some(index) = result_index(v, current, tools.len()) {
+                self.focus = None;
+                self.click(Cmd::SelectTool(index));
             }
             return true;
         }
@@ -135,6 +197,9 @@ impl App {
                 // Synchronous EN_CHANGE cannot re-borrow the application during this call.
                 self.query.clear();
                 self.offset = 0;
+                if self.page == "Tools" {
+                    self.cursor = 0;
+                }
                 if self.page != "Tools" {
                     self.output();
                 }
@@ -144,14 +209,15 @@ impl App {
             }
             VK_ESCAPE => self.back_page(),
             VK_TAB => self.navigate_focus(GetKeyState(VK_SHIFT as i32) < 0),
+            VK_NEXT | VK_PRIOR if ctrl && self.siblings().is_some() => {
+                self.click(Cmd::Adjacent(if v == VK_NEXT { 1 } else { -1 }))
+            }
             VK_NEXT | VK_PRIOR if matches!(self.page, "Tools" | "Strategies" | "Home") => {
                 self.click(Cmd::Next(if v == VK_NEXT { 1 } else { -1 }))
             }
             VK_S if ctrl && matches!(self.page, "ports" | "lists") => self.click(Cmd::Save),
-            VK_RETURN if GetFocus() == self.field && self.page == "Tools" => {
-                if let Some(e) = catalog::search(&self.query, self.category, &self.layout.favorites)
-                    .get(self.offset)
-                {
+            VK_RETURN if in_catalog && (in_search || self.focus.is_none()) => {
+                if let Some(e) = self.tool_items().get(self.cursor) {
                     self.click(Cmd::Page(e.id))
                 }
             }
@@ -213,8 +279,8 @@ impl App {
                     POINT { x: 930, y: 678 }
                 };
             }
-            WM_XBUTTONUP if (w >> 16) as u16 == XBUTTON1 => {
-                self.back_page();
+            WM_XBUTTONUP => {
+                self.click(Cmd::History(history_button(w)?));
                 return Some(1);
             }
             WM_MOUSEMOVE => self.point(p),
@@ -270,6 +336,9 @@ impl App {
                 if matches!(self.page, "Tools" | "Logs" | "notifications") {
                     self.query = get(self.field);
                     self.offset = 0;
+                    if self.page == "Tools" {
+                        self.cursor = 0;
+                    }
                     if self.page != "Tools" {
                         let had_report = self.has_report;
                         self.output();
@@ -450,6 +519,8 @@ pub fn start() -> Fallible<()> {
             page: "Home",
             category: "",
             tools_return: None,
+            cursor: 0,
+            nav: Default::default(),
             offset: 0,
             list: 0,
             query: String::new(),
@@ -559,6 +630,37 @@ pub fn start() -> Fallible<()> {
             if code <= 0 {
                 break;
             }
+            // Child EDIT controls have their own window procedures. Route history
+            // gestures here so Alt+arrows and mouse buttons work over them too.
+            if matches!(msg.message, WM_SYSKEYDOWN | WM_XBUTTONUP)
+                && APP.with(|cell| {
+                    let mut slot = cell.borrow_mut();
+                    let Some(app) = slot.as_mut() else {
+                        return false;
+                    };
+                    if ![app.hwnd, app.field, app.report].contains(&msg.hwnd) {
+                        return false;
+                    }
+                    let direction = if msg.message == WM_XBUTTONUP {
+                        history_button(msg.wParam)
+                    } else {
+                        history_key(
+                            msg.wParam as u16,
+                            msg.lParam,
+                            GetKeyState(VK_CONTROL as i32) < 0,
+                        )
+                    };
+                    let Some(direction) = direction else {
+                        return false;
+                    };
+                    if msg.message == WM_XBUTTONUP || msg.lParam & (1 << 30) == 0 {
+                        app.click(Cmd::History(direction));
+                    }
+                    true
+                })
+            {
+                continue;
+            }
             // Holding Esc after a fast cancellation must not also leave the tool.
             if msg.message == WM_KEYDOWN
                 && msg.wParam == VK_ESCAPE as usize
@@ -584,5 +686,37 @@ pub fn start() -> Fallible<()> {
             }
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn result_selection_clamps_shrinking_filters_and_both_ends() {
+        for key in [VK_UP, VK_DOWN, VK_HOME, VK_END] {
+            assert_eq!(result_index(key, 0, 0), None);
+        }
+        assert_eq!(result_index(VK_UP, 0, 9), Some(0));
+        assert_eq!(result_index(VK_DOWN, 7, 9), Some(8));
+        assert_eq!(result_index(VK_DOWN, usize::MAX, 9), Some(8));
+        assert_eq!(result_index(VK_END, 0, 50), Some(49));
+        assert_eq!(result_index(VK_HOME, 10, 50), Some(0));
+        assert_eq!(result_index(VK_LEFT, 4, 50), None);
+    }
+    #[test]
+    fn only_alt_arrows_navigate_history() {
+        let alt = 1 << 29;
+        assert_eq!(history_key(VK_LEFT, alt, false), Some(-1));
+        assert_eq!(history_key(VK_RIGHT, alt, false), Some(1));
+        assert_eq!(history_key(VK_LEFT, 0, false), None);
+        assert_eq!(history_key(VK_RIGHT, alt, true), None);
+        assert_eq!(history_key(VK_F4, alt, false), None);
+    }
+    #[test]
+    fn mouse_history_uses_high_word_only() {
+        assert_eq!(history_button(((XBUTTON1 as usize) << 16) | 4), Some(-1));
+        assert_eq!(history_button((XBUTTON2 as usize) << 16), Some(1));
+        assert_eq!(history_button(1), None);
     }
 }

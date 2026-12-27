@@ -68,16 +68,16 @@ impl App {
         };
     }
     pub(super) fn goto(&mut self, id: &'static str) {
-        let restore = if id == "Tools" && catalog::module(self.page).is_some() {
+        let restore = if id == "Tools" {
             self.tools_return.take()
         } else {
             None
         };
-        self.tools_return = if self.page == "Tools" && catalog::module(id).is_some() {
-            Some((self.query.clone(), self.category, self.offset))
-        } else {
-            None
-        };
+        if self.page == "Tools" && catalog::find(id).is_some() {
+            self.tools_return = Some(self.selection());
+        } else if catalog::module(id).is_none() {
+            self.tools_return = None;
+        }
         if catalog::module(self.page).is_some() {
             self.params.insert(self.page, get(self.field));
         }
@@ -95,13 +95,7 @@ impl App {
         self.query.clear();
         self.offset = 0;
         self.category = "";
-        if let Some((q, category, offset)) = restore {
-            self.query = q;
-            self.category = category;
-            let rows = self.rows().max(1);
-            let count = self.count();
-            self.offset = offset.min(count.saturating_sub(1)) / rows * rows;
-        }
+        self.cursor = 0;
         self.focus = None;
         set(
             self.field,
@@ -117,6 +111,9 @@ impl App {
             unsafe {
                 self.resize_compact();
             }
+        }
+        if let Some(selection) = restore {
+            self.restore_selection(selection);
         }
         self.output();
     }

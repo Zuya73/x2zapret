@@ -43,13 +43,33 @@ impl App {
             }
         }
         if self.page == "Tools" {
-            for entry in catalog::ALL {
+            for category in ["", "Избранное", "Недавние"]
+                .into_iter()
+                .chain(catalog::ALL.iter().map(|e| e.category))
+            {
                 if !self
                     .hits
                     .iter()
-                    .any(|(_, cmd)| matches!(cmd,Cmd::Category(name) if *name == entry.category))
+                    .any(|(_, cmd)| matches!(cmd,Cmd::Category(name) if *name == category))
                 {
-                    return Err(format!("Нет фильтра {}", entry.category));
+                    return Err(format!("{} · нет фильтра {category}", caption()));
+                }
+            }
+            // A navigation item in the sidebar can point to the same page. Require
+            // the visible result and its own favourite control on the same row.
+            let items = self.tool_items();
+            for entry in items.iter().skip(self.offset).take(self.rows()) {
+                let visible = self.hits.iter().any(|(star, cmd)| {
+                    matches!(cmd,Cmd::Star(id) if *id==entry.id)
+                        && self.hits.iter().any(|(area, cmd)| {
+                            matches!(cmd,Cmd::Page(id) if *id==entry.id)
+                                && area.1 <= star.1 + star.3 / 2
+                                && area.1 + area.3 > star.1 + star.3 / 2
+                                && area.0 + area.2 <= star.0
+                        })
+                });
+                if !visible {
+                    return Err(format!("{} · нет строки {}", caption(), entry.id));
                 }
             }
         }
@@ -88,7 +108,11 @@ impl App {
             for narrow in [false, true] {
                 self.layout.narrow = narrow;
                 for &page in pages {
-                    self.goto(page);
+                    if page == "Tools" {
+                        self.handle(Cmd::Search)?
+                    } else {
+                        self.goto(page)
+                    }
                     (self.w, self.h) = if page == "compact" {
                         (370, 176)
                     } else {
@@ -170,7 +194,11 @@ impl App {
                         let count = self.count();
                         let rows = self.rows();
                         for offset in (rows..count).step_by(rows) {
-                            self.handle(Cmd::Next(1))?;
+                            if page == "Tools" {
+                                self.handle(Cmd::SelectTool(offset))?;
+                            } else {
+                                self.handle(Cmd::Next(1))?;
+                            }
                             if self.offset != offset {
                                 return Err(format!("Ошибка прокрутки {page}"));
                             }

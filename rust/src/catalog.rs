@@ -31,354 +31,323 @@ pub const ALL: &[Entry] = &[
         title: "Обзор",
         category: "Клиент",
         host: Host::Page,
-        terms: "главная подключение",
+        terms: "главная подключение старт",
     },
     Entry {
         id: "Tests",
         title: "Автоподбор",
         category: "Клиент",
         host: Host::Page,
-        terms: "",
+        terms: "авто подбор автоматически подобрать тест профилей",
     },
     Entry {
         id: "Strategies",
         title: "Профили",
         category: "Клиент",
         host: Host::Page,
-        terms: "",
+        terms: "профиль выбор стратегии стратегия",
     },
     Entry {
         id: "Diagnostics",
         title: "Диагностика подключения",
         category: "Клиент",
         host: Host::Page,
-        terms: "",
+        terms: "соединение доступ проверка подключения",
     },
     Entry {
         id: "Settings",
         title: "Настройки",
         category: "Клиент",
         host: Host::Page,
-        terms: "тема оформление автозапуск светлая тёмная трей",
+        terms: "тема оформление автозапуск светлая тёмная трей параметры опции конфигурация интерфейс",
     },
     Entry {
         id: "Logs",
         title: "Журнал",
         category: "История",
         host: Host::Page,
-        terms: "лог ошибки",
+        terms: "лог ошибки логи журнал событий клиента",
     },
     Entry {
         id: "notifications",
         title: "Уведомления",
         category: "История",
         host: Host::Workspace,
-        terms: "события история",
+        terms: "события история оповещения сообщения уведомление",
     },
     Entry {
         id: "dashboard",
         title: "Настроить обзор",
         category: "Клиент",
         host: Host::Workspace,
-        terms: "виджеты карточки",
+        terms: "виджеты карточки виджет панель обзор экран",
     },
     Entry {
         id: "compact",
         title: "Мини-окно",
         category: "Клиент",
         host: Host::Workspace,
-        terms: "компактный режим поверх окон",
+        terms: "компактный режим поверх окон мини окно всех закрепить",
     },
     Entry {
         id: "welcome",
         title: "Быстрая настройка",
         category: "Клиент",
         host: Host::Workspace,
-        terms: "первый запуск",
+        terms: "первый запуск мастер старт настройка",
     },
     Entry {
         id: "updates",
         title: "Центр обновлений",
         category: "Клиент",
         host: Host::Maintenance,
-        terms: "откат версия бета",
+        terms: "откат версия бета обновить обновления клиента update релиз апдейт",
     },
     Entry {
         id: "backups",
         title: "Резервные копии",
         category: "Клиент",
         host: Host::Maintenance,
-        terms: "backup бэкап импорт экспорт списков восстановление",
+        terms: "backup бэкап импорт экспорт списков восстановление резервная копия бекап восстановить настройки",
     },
     Entry {
         id: "pc-health",
         title: "Диагностика ПК",
         category: "Диагностика",
         host: Host::System,
-        terms: "проверка компьютера батарея",
+        terms: "проверка компьютера батарея пк диагностика системы аккумулятор состояние",
     },
     Entry {
         id: "loadtest",
         title: "Нагрузочные тесты CPU и RAM",
         category: "Диагностика",
         host: Host::LoadTest,
-        terms: "процессор TM5 TestMem5 тестмем OCCT ошибки DDR3 DDR4 DDR5 оперативная память озу цп стресс тест стабильность ошибки нагрузка",
+        terms: "процессор TM5 TestMem5 тестмем OCCT ошибки DDR3 DDR4 DDR5 оперативная память озу цп стресс тест стабильность нагрузка процессора проц цпу cpu stress стресс-тест нагрузочный стрессовый оперативка оперативки оперативной памяти ram ддр ддр3 ддр4 ддр5 проверка проверить разгон матрицы кеш кэша потоки",
     },
     Entry {
         id: "gpu-test",
         title: "Проверка видеокарты GPU",
         category: "Диагностика",
         host: Host::Gpu,
-        terms: "FurMark фурмарк 3D FPS стресс блок питания CPU GPU VRAM видеопамять графика гпу видеочип стресс тест нагрузка стабильность вычисления direct3d",
+        terms: "FurMark фурмарк 3D FPS стресс блок питания CPU GPU VRAM видеопамять графика гпу видеочип тест нагрузка стабильность вычисления direct3d видеокарта видео карта видеокарте видюха видеопамяти видеоускоритель 3д стресс-тест бп питание бублик stress проверить",
     },
     Entry {
         id: "miner",
         title: "Поиск признаков майнинга",
         category: "Диагностика",
         host: Host::Miner,
-        terms: "майнеры скрытый майнер miner mining нагрузка подозрительные процессы defender защитник подписи фоновые программы история нагрузки",
+        terms: "майнеры скрытый майнер miner mining нагрузка подозрительные процессы defender защитник подписи фоновые программы история нагрузки майнинг майнера майнеров скрытые скрытого скрытых вирус антивирус проверка процессов",
     },
     Entry {
         id: "health",
         title: "Экспресс-диагностика ПК",
         category: "Диагностика",
         host: Host::Health,
-        terms: "загрузка Windows медленный старт SMART износ SSD история автозагрузка сценарии фоновые программы",
+        terms: "загрузка Windows медленный старт SMART износ SSD история автозагрузка сценарии фоновые программы быстрый анализ диагностика компьютера медленно загружается виндовс запуск винда ресурс диска",
     },
     Entry {
         id: "timeline",
         title: "Регистратор фризов и вылетов",
         category: "Игровые",
         host: Host::Timeline,
-        terms: "лагает фризы fps presentmon кадры игра вылеты сбои разгон стабильность недели WHEA задержки события история",
+        terms: "лагает фризы fps presentmon кадры игра вылеты сбои разгон стабильность недели WHEA задержки события история фриз лаг вылет вылетов игры регистратор сбой запись зависание",
     },
     Entry {
         id: "bench",
         title: "Сравнение тестов",
         category: "Диагностика",
         host: Host::Bench,
-        terms: "история измерения до после до и после отчёт техподдержка поддержка CPU RAM GPU VRAM",
+        terms: "история измерения до после и отчёт техподдержка поддержка CPU RAM GPU VRAM замеры результат результаты сравнить бенчмарк поддержки",
     },
     Entry {
         id: "lag",
         title: "Почему лагает",
         category: "Диагностика",
         host: Host::Live,
-        terms: "пинг лаги потери",
+        terms: "пинг лаги потери лагают тормозит задержки интернет пакетов",
     },
     Entry {
         id: "pc",
         title: "Сведения о ПК",
         category: "Оборудование",
         host: Host::Classic,
-        terms: "характеристики процессор память видеокарта плата spd bios",
+        terms: "характеристики процессор память видеокарта плата spd bios компьютер железо комплектация информация системе пк конфигурация материнская материнка видеокарты",
     },
     Entry {
         id: "sensors",
         title: "Датчики и графики",
         category: "Оборудование",
         host: Host::Classic,
-        terms: "температура перегрев вентиляторы частота мониторинг cpu gpu вольтаж",
+        terms: "температура перегрев вентиляторы частота мониторинг cpu gpu вольтаж датчик температур температуры процессора видеокарты нагрев градусов обороты кулер троттлинг temp temperature sensor",
     },
     Entry {
         id: "drivers",
         title: "Драйверы",
         category: "Оборудование",
         host: Host::System,
-        terms: "устройства",
+        terms: "устройства драйвера драйвер driver оборудование",
     },
     Entry {
         id: "network",
         title: "Диагностика сети и DNS",
         category: "Сеть",
         host: Host::Classic,
-        terms: "интернет маршрут сброс",
+        terms: "интернет маршрут сброс днс трассировка пинг ping ip сетевые настройки проверка сети",
     },
     Entry {
         id: "stability",
         title: "Стабильность и джиттер",
         category: "Сеть",
         host: Host::Live,
-        terms: "потери обрывы пинг задержка",
+        terms: "потери обрывы пинг задержка jitter ping обрыв соединения потеря пакетов",
     },
     Entry {
         id: "traffic",
         title: "Трафик адаптеров",
         category: "Сеть",
         host: Host::Live,
-        terms: "программы интернет байты",
+        terms: "программы интернет байты потребление интернета расход сети адаптер",
     },
     Entry {
         id: "wifi",
         title: "Состояние Wi-Fi",
         category: "Сеть",
         host: Host::Live,
-        terms: "вайфай wifi сигнал канал",
+        terms: "вайфай wifi сигнал канал вай фай беспроводная сеть wi fi wlan вайфая",
     },
     Entry {
         id: "speed",
         title: "Скорость интернета",
         category: "Сеть",
         host: Host::Live,
-        terms: "загрузка отдача speedtest спидтест",
+        terms: "загрузка отдача speedtest спидтест замер скорости сети тест интернета speed test скачивание",
     },
     Entry {
         id: "smart",
         title: "Состояние дисков SMART",
         category: "Накопители",
         host: Host::System,
-        terms: "ssd hdd износ здоровье",
+        terms: "ssd hdd износ здоровье диск диска диски смарт ресурс накопителя ссд хдд nvme состояние жесткий",
     },
     Entry {
         id: "disk",
         title: "Скорость диска",
         category: "Накопители",
         host: Host::Classic,
-        terms: "стресс нагрузка целостность чтение запись тест ssd hdd benchmark",
+        terms: "стресс нагрузка целостность чтение запись тест ssd hdd benchmark диск дисков накопитель накопителя nvme ссд хдд diskspd iops бенчмарк",
     },
     Entry {
         id: "space",
         title: "Занятое место",
         category: "Накопители",
         host: Host::Classic,
-        terms: "большие файлы папки размер очистка",
+        terms: "большие файлы папки размер очистка место диске диск объем поиск файлов папок",
     },
     Entry {
         id: "startup-basic",
         title: "Программы при запуске",
         category: "Система",
         host: Host::Classic,
-        terms: "автозагрузка",
+        terms: "автозагрузка автозапуск программы запуске старт windows",
     },
     Entry {
         id: "startup",
         title: "Проверка автозагрузки",
         category: "Система",
         host: Host::System,
-        terms: "задачи запуск",
+        terms: "задачи запуск автозагрузка автозагрузку планировщик задач",
     },
     Entry {
         id: "timer",
         title: "Таймер выключения",
         category: "Система",
         host: Host::Classic,
-        terms: "сон перезагрузка",
+        terms: "сон перезагрузка выключить компьютер спящий режим таймер отключения shutdown",
     },
     Entry {
         id: "recovery",
         title: "Восстановление Windows",
         category: "Система",
         host: Host::System,
-        terms: "ошибки dism sfc bsod синий экран",
+        terms: "ошибки dism sfc bsod синий экран винда виндовс восстановить система ремонт проверка файлов",
     },
     Entry {
         id: "software",
         title: "Программы и WinGet",
         category: "Программы",
         host: Host::System,
-        terms: "обновить удалить приложения",
+        terms: "обновить удалить приложения программы приложение установка обновление программ пакеты",
     },
     Entry {
         id: "cleanup",
         title: "Временные файлы",
         category: "Очистка",
         host: Host::System,
-        terms: "мусор кэш кеш",
+        terms: "мусор кэш кеш очистить очистка удаление временных файлов temp",
     },
     Entry {
         id: "duplicates",
         title: "Поиск дубликатов",
         category: "Очистка",
         host: Host::System,
-        terms: "одинаковые копии файлы",
+        terms: "одинаковые копии файлы дубли дубликаты копия повторяющиеся",
     },
     Entry {
         id: "session",
         title: "Игровая сессия",
         category: "Игровые",
         host: Host::Live,
-        terms: "кадры fps фпс presentmon",
+        terms: "кадры fps фпс presentmon игра игры частота кадров frametime csv",
     },
     Entry {
         id: "keyboard",
         title: "Тест клавиатуры",
         category: "Игровые",
         host: Host::Live,
-        terms: "клавиши задержка ввода",
+        terms: "клавиши задержка ввода клавиатура клава кнопки клавиш ввод",
     },
     Entry {
         id: "mouse",
         title: "Тест мыши",
         category: "Игровые",
         host: Host::Live,
-        terms: "клик частота задержка ввода",
+        terms: "клик частота задержка ввода мышь мышка мышки колесо кнопки отклик polling",
     },
     Entry {
         id: "screen",
         title: "Тест монитора",
         category: "Игровые",
         host: Host::Live,
-        terms: "битые пиксели экран градиент резкость контраст",
+        terms: "битые битых пиксели экран градиент резкость контраст монитор дисплей экрана пиксель пикселей матрица display",
     },
     Entry {
         id: "audio",
         title: "Тест звука",
         category: "Игровые",
         host: Host::Live,
-        terms: "микрофон наушники стерео",
+        terms: "микрофон наушники стерео звук микрофона микро динамики колонки гарнитура",
     },
     Entry {
         id: "gamepad",
         title: "Тест геймпада",
         category: "Игровые",
         host: Host::Live,
-        terms: "дрейф стики контроллер",
+        terms: "дрейф стики контроллер геймпад джойстик джойстика xbox xinput кнопки",
     },
     Entry {
         id: "support",
         title: "Обслуживание сети",
         category: "Сеть",
         host: Host::Support,
-        terms: "кэш Discord IPSet hosts Flowseal временные метки TCP",
+        terms: "кэш Discord IPSet hosts Flowseal временные метки TCP обслуживание сети очистка дискорд хостс",
     },
 ];
 
-fn fold(text: &str) -> String {
-    text.to_lowercase().replace('ё', "е").replace('-', "")
-}
+mod search;
+pub use search::search;
+
 pub fn find(id: &str) -> Option<&'static Entry> {
     ALL.iter().find(|e| e.id == id)
-}
-pub fn search(query: &str, category: &str, stars: &[String]) -> Vec<&'static Entry> {
-    static INDEX: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-    let index = INDEX.get_or_init(|| {
-        ALL.iter()
-            .map(|e| {
-                (
-                    fold(e.title),
-                    fold(&format!("{} {} {} {}", e.title, e.category, e.terms, e.id)),
-                )
-            })
-            .collect()
-    });
-    let q = fold(query.trim());
-    let mut groups: [Vec<&Entry>; 8] = Default::default();
-    for (e, (title, text)) in ALL.iter().zip(index) {
-        let favorite = stars.iter().any(|id| id == e.id);
-        if !category.is_empty() && category != e.category && !(category == "Избранное" && favorite)
-        {
-            continue;
-        }
-        if q.split_whitespace().all(|word| text.contains(word)) {
-            let indirect =
-                q.is_empty() && matches!(e.host, Host::Page | Host::Workspace | Host::Maintenance);
-            groups[4 * usize::from(!title.starts_with(&q))
-                + 2 * usize::from(!favorite)
-                + usize::from(indirect)]
-            .push(e);
-        }
-    }
-    groups.into_iter().flatten().collect()
 }
 
 #[derive(Clone, Copy)]

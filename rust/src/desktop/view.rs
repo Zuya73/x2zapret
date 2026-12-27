@@ -1,7 +1,7 @@
 use super::*;
 impl App {
     pub(super) fn return_link(&self) -> (&'static str, &'static str) {
-        if catalog::module(self.page).is_some() {
+        if self.tools_return.is_some() || catalog::module(self.page).is_some() {
             ("К инструментам", "Tools")
         } else if matches!(self.page, "ports" | "lists") {
             ("К настройкам", "Settings")
@@ -47,7 +47,7 @@ impl App {
         } else if self.page == "Strategies" {
             connection::profiles().len()
         } else {
-            catalog::search(&self.query, self.category, &self.layout.favorites).len()
+            self.tool_items().len()
         }
     }
     pub(super) fn rows(&self) -> usize {
@@ -99,7 +99,9 @@ impl App {
             self.w = rect.right;
             self.h = rect.bottom;
             // Keep the first visible result in view across resizes and sidebar toggles.
-            if self.offset != 0 && matches!(self.page, "Home" | "Tools" | "Strategies") {
+            if self.page == "Tools" {
+                self.choose_tool(self.cursor);
+            } else if self.offset != 0 && matches!(self.page, "Home" | "Strategies") {
                 let rows = self.rows();
                 self.offset = (self.offset.min(self.count().saturating_sub(1)) / rows) * rows;
             }
@@ -362,8 +364,18 @@ impl App {
             );
             c.text(Area(21, h - 53, s - 34, 24), "by Zuya", 13, ink, 1);
         }
-        c.text(Area(x, 23, width - 157, 46), self.title(), 30, ink, 17);
-        let (label, target) = if self.page == "Home" {
+        if self.page == "Tools" {
+            c.text(Area(x, 23, width - 294, 46), self.title(), 30, ink, 17);
+            c.button(
+                Area(w - 304, 29, 118, 34),
+                "Недавние",
+                Cmd::Category("Недавние"),
+                self.category == "Недавние",
+            );
+        } else {
+            c.text(Area(x, 23, width - 157, 46), self.title(), 30, ink, 17);
+        }
+        let (label, target) = if self.page == "Home" && self.tools_return.is_none() {
             ("Настроить обзор", "dashboard")
         } else {
             self.return_link()
@@ -583,11 +595,7 @@ impl App {
                         0,
                     );
                 }
-                let hits = if tools {
-                    catalog::search(&self.query, self.category, &self.layout.favorites)
-                } else {
-                    vec![]
-                };
+                let hits = if tools { self.tool_items() } else { vec![] };
                 let n = if tools {
                     hits.len()
                 } else {
@@ -596,7 +604,15 @@ impl App {
                 if n == 0 {
                     c.text(
                         Area(x, y, width, 70),
-                        "Совпадений нет. Измените запрос или категорию.",
+                        match (self.category, self.query.is_empty()) {
+                            ("Недавние", true) => {
+                                "Здесь появятся последние открытые инструменты этого сеанса."
+                            }
+                            ("Избранное", true) => {
+                                "Нажмите звезду рядом с инструментом, чтобы добавить его сюда."
+                            }
+                            _ => "Совпадений нет. Измените запрос или сбросьте фильтры.",
+                        },
                         15,
                         muted,
                         2,
@@ -626,7 +642,29 @@ impl App {
                         )
                     };
                     c.hit(Area(x, a.1, width - if tools { 54 } else { 0 }, 46), cmd);
-                    c.panel(a, 10, draw::blend(card, raised, c.heat), line);
+                    let selected = tools && self.cursor == k;
+                    let card_fill = draw::blend(
+                        card,
+                        raised,
+                        if selected {
+                            0.70 + c.heat * 0.30
+                        } else {
+                            c.heat
+                        },
+                    );
+                    c.panel(
+                        a,
+                        10,
+                        card_fill,
+                        if selected {
+                            draw::blend(line, ink, 0.44)
+                        } else {
+                            line
+                        },
+                    );
+                    if selected {
+                        c.panel(Area(a.0 + 3, a.1 + 12, 3, 22), 1, ink, ink);
+                    }
                     let indent = if tools {
                         c.text(
                             Area(x + 12, a.1, 30, 46),
@@ -644,7 +682,7 @@ impl App {
                         name,
                         15,
                         ink,
-                        1,
+                        17,
                     );
                     c.text(Area(x + width - 207, a.1, 150, 46), category, 13, muted, 0);
                     if tools {
@@ -667,20 +705,24 @@ impl App {
                         )
                     }
                 }
-                c.button(Area(x, h - 87, 114, 36), "Назад", Cmd::Next(-1), false);
-                c.text(
-                    Area(x + 122, h - 87, width - 244, 36),
-                    &format!(
-                        "{} – {}   из   {}",
-                        (self.offset + 1).min(n),
-                        (self.offset + self.rows()).min(n),
-                        n
-                    ),
-                    13,
-                    muted,
-                    2,
-                );
-                c.button(Area(w - 146, h - 87, 114, 36), "Далее", Cmd::Next(1), false);
+                if tools {
+                    self.catalog_pages(c, x, h - 87, width, n);
+                } else {
+                    c.button(Area(x, h - 87, 114, 36), "Назад", Cmd::Next(-1), false);
+                    c.text(
+                        Area(x + 122, h - 87, width - 244, 36),
+                        &format!(
+                            "{} – {}   из   {}",
+                            (self.offset + 1).min(n),
+                            (self.offset + self.rows()).min(n),
+                            n
+                        ),
+                        13,
+                        muted,
+                        2,
+                    );
+                    c.button(Area(w - 146, h - 87, 114, 36), "Далее", Cmd::Next(1), false);
+                }
             }
             "welcome" => {
                 c.text(Area(x,78,width,50),"Настройки и списки из прежней версии копируются отдельно. Их можно изменить в любой момент.",15,muted,4);
@@ -923,16 +965,34 @@ impl App {
             let reset = tools && (!self.query.is_empty() || !self.category.is_empty());
             let default = match self.page {
                 "Tools" if self.count() == 0 => "Сбросьте фильтры или измените запрос",
-                "Tools" => "Enter   ·   Открыть первый результат на странице",
+                "Tools" => "↑ ↓   Выбор     Enter   Открыть     PgUp / PgDn   Страницы",
                 "ports" | "lists" => "Ctrl + S   ·   Сохранить изменения",
                 "Logs" => "Показаны события текущего сеанса",
                 "Settings" => "Нажмите на параметр, чтобы изменить его значение",
-                page if catalog::module(page).is_some() => "Esc   ·   Вернуться к инструментам",
+                _ if self.siblings().is_some() => "Ctrl + PgUp / PgDn   Смена инструмента",
+                page if catalog::module(page).is_some() => {
+                    "Esc   К инструментам     Alt + ← / →   История"
+                }
                 _ => "Ctrl + F   ·   Открыть журнал",
             };
             let last = self.logs.last().and_then(|(_, m)| m.lines().next());
-            let message = self.sidebar_hint(c).or(last).unwrap_or(default);
-            c.text(Area(x, h - 40, width - 144, 32), message, 13, muted, 0);
+            let message = self
+                .sidebar_hint(c)
+                .or(if tools { None } else { last })
+                .unwrap_or(default);
+            let arrows = self.history_controls(c, x, h - 40);
+            let reserve = if tools && !reset {
+                0
+            } else {
+                144 + self.sibling_controls(c, w - 174, h - 40)
+            };
+            c.text(
+                Area(x + arrows, h - 40, width - reserve - arrows, 32),
+                message,
+                13,
+                muted,
+                0,
+            );
             if !tools || reset {
                 c.button(
                     Area(w - 164, h - 40, 132, 32),
@@ -941,7 +1001,7 @@ impl App {
                     } else {
                         "Поиск   Ctrl + K"
                     },
-                    Cmd::Page("Tools"),
+                    Cmd::Search,
                     false,
                 );
             }

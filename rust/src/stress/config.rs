@@ -18,11 +18,15 @@ impl Sequence {
         let cycles = if self.cycles == 0 {
             "до лимита времени".into()
         } else {
-            format!("до {} циклов", self.cycles)
+            format!("лимит циклов {}", self.cycles)
         };
         format!(
-            "CFG · {} · {} шагов · {cycles} · пропущено {}. Порядок перенесён на алгоритмы X2. Время, DLL и настройки памяти из файла не используются.",
-            self.label,
+            "CFG · {} · шагов в цикле {} · {cycles} · пропущено {}. Порядок перенесён на алгоритмы X2. Время, DLL и настройки памяти из файла не используются.",
+            if self.label.trim().is_empty() {
+                "Без названия"
+            } else {
+                self.label.as_str()
+            },
             self.patterns.len(),
             self.skipped
         )

@@ -1,5 +1,252 @@
 use super::*;
 impl App {
+    unsafe fn smoke_frame(&mut self, path: Option<PathBuf>) -> Fallible<()> {
+        let screen = GetDC(self.hwnd);
+        let dc = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, self.w, self.h);
+        ReleaseDC(self.hwnd, screen);
+        if dc.is_null() || bitmap.is_null() {
+            if !dc.is_null() {
+                DeleteDC(dc);
+            }
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            return Err("Нет буфера кадра".into());
+        }
+        let old = SelectObject(dc, bitmap);
+        self.paint(dc);
+        // The native edit control is a separate child, outside the canvas.
+        if self.page == "Tools" && !self.query.is_empty() {
+            let mut origin = POINT::default();
+            ClientToScreen(self.field, &mut origin);
+            ScreenToClient(self.hwnd, &mut origin);
+            let state = SaveDC(dc);
+            SetViewportOrgEx(dc, origin.x, origin.y, null_mut());
+            SendMessageW(self.field, WM_PRINTCLIENT, dc as usize, PRF_CLIENT as isize);
+            RestoreDC(dc, state);
+        }
+        SelectObject(dc, old);
+        let result = (|| -> Fallible<()> {
+            let id = self.page;
+            if self.hits.is_empty()
+                || self.hits.iter().any(|(Area(x, y, w, h), _)| {
+                    *x < 0 || *y < 0 || *w <= 0 || *h <= 0 || x + w > self.w || y + h > self.h
+                })
+            {
+                return Err(format!(
+                    "Области нажатия {id} {}×{} · {:?}",
+                    self.w, self.h, self.hits
+                ));
+            }
+            if let Some(path) = path {
+                let mut info = BITMAPINFO::default();
+                let size = (self.w * self.h * 4) as usize;
+                info.bmiHeader = BITMAPINFOHEADER {
+                    biSize: 40,
+                    biWidth: self.w,
+                    biHeight: self.h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biSizeImage: size as u32,
+                    ..Default::default()
+                };
+                let mut bytes = vec![0u8; size + 54];
+                bytes[0..2].copy_from_slice(b"BM");
+                bytes[2..6].copy_from_slice(&((size + 54) as u32).to_le_bytes());
+                bytes[10] = 54;
+                if GetDIBits(
+                    dc,
+                    bitmap,
+                    0,
+                    self.h as u32,
+                    bytes.as_mut_ptr().add(54) as _,
+                    &mut info,
+                    DIB_RGB_COLORS,
+                ) != self.h
+                {
+                    return Err("Не удалось снять кадр".into());
+                }
+                std::ptr::copy_nonoverlapping(
+                    &info.bmiHeader as *const _ as *const u8,
+                    bytes.as_mut_ptr().add(14),
+                    40,
+                );
+                fs::write(path, bytes).map_err(err)?;
+            }
+            Ok(())
+        })();
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        result
+    }
+
+    // Navigate only. No tool operation may be launched by a search, a history
+    // change, a row selection, or a return from one of the catalog destinations.
+    unsafe fn check_navigation(&mut self, root: &std::path::Path) -> Fallible<Value> {
+        self.handle(Cmd::Search)?;
+        self.arrange();
+        let tools = self.tool_items();
+        if self.page != "Tools"
+            || tools.len() != catalog::ALL.len()
+            || self.cursor != 0
+            || self.offset != 0
+            || !self.category.is_empty()
+            || !self.query.is_empty()
+        {
+            return Err("Поиск не восстановил полный каталог".into());
+        }
+        let mut returns = 0;
+        for (index, entry) in tools.iter().enumerate() {
+            self.handle(Cmd::SelectTool(index))?;
+            let position = (self.offset, self.cursor);
+            if self.page != "Tools"
+                || self.cursor != index
+                || !(self.offset..self.offset + self.rows()).contains(&index)
+            {
+                return Err(format!("Строка не видна · {}", entry.id));
+            }
+            self.handle(Cmd::Page(entry.id))?;
+            if self.page != entry.id || self.busy() {
+                return Err(format!("Не открыта страница {}", entry.id));
+            }
+            self.handle(Cmd::Page("Tools"))?;
+            if self.page != "Tools"
+                || (self.offset, self.cursor) != position
+                || self.tool_items().get(self.cursor).map(|e| e.id) != Some(entry.id)
+            {
+                return Err(format!(
+                    "Потеря позиции {} · {:?} → {:?}",
+                    entry.id,
+                    position,
+                    (self.offset, self.cursor)
+                ));
+            }
+        }
+        for entry in catalog::ALL {
+            self.handle(Cmd::Category(entry.category))?;
+            let index = self
+                .tool_items()
+                .iter()
+                .position(|e| e.id == entry.id)
+                .ok_or_else(|| format!("Нет {} в категории {}", entry.id, entry.category))?;
+            self.handle(Cmd::SelectTool(index))?;
+            let offset = self.offset;
+            self.handle(Cmd::Page(entry.id))?;
+            self.handle(Cmd::Page("Tools"))?;
+            if self.category != entry.category
+                || self.offset != offset
+                || self.cursor != index
+                || self.busy()
+            {
+                return Err(format!(
+                    "Сбой возврата из {} в {}",
+                    entry.id, entry.category
+                ));
+            }
+            returns += 1;
+        }
+        self.handle(Cmd::Page("bench"))?;
+        self.handle(Cmd::Page("disk"))?;
+        self.handle(Cmd::History(-1))?;
+        if self.page != "bench" {
+            return Err("История · назад".into());
+        }
+        self.handle(Cmd::History(1))?;
+        if self.page != "disk" {
+            return Err("История · вперёд".into());
+        }
+        self.handle(Cmd::Search)?;
+        self.handle(Cmd::Category("Недавние"))?;
+        let recent = self.tool_items();
+        for (index, key) in ["disk", "bench"].into_iter().enumerate() {
+            if recent.get(index).map(|e| e.id) != Some(key)
+                || recent.iter().filter(|e| e.id == key).count() != 1
+            {
+                return Err(format!("Недавние · {key}"));
+            }
+        }
+        self.handle(Cmd::Search)?;
+        if self.count() != tools.len() || !self.category.is_empty() {
+            return Err("Не сброшены недавние".into());
+        }
+        self.handle(Cmd::Next(-1))?;
+        if self.offset != 0 {
+            return Err("Переход до первой страницы".into());
+        }
+        self.handle(Cmd::SelectTool(tools.len() - 1))?;
+        let last = self.offset;
+        self.handle(Cmd::Next(1))?;
+        if self.offset != last {
+            return Err("Переход после последней страницы".into());
+        }
+        self.handle(Cmd::Search)?;
+        self.arrange();
+        // The smoke harness detaches App from its window during these tests.
+        // Set both the native control and the model as WM_COMMAND cannot re-enter.
+        self.query = "no-such-tool-834519".into();
+        set(self.field, &self.query);
+        SetFocus(self.field);
+        if self.count() != 0 || GetFocus() != self.field {
+            return Err("Пустая выдача поиска".into());
+        }
+        for key in [VK_UP, VK_DOWN, VK_RETURN] {
+            self.keyboard(key);
+            if self.page != "Tools" || self.cursor != 0 || self.offset != 0 || self.busy() {
+                return Err("Переход из пустой выдачи".into());
+            }
+        }
+        self.keyboard(VK_ESCAPE);
+        if !self.query.is_empty() || !get(self.field).is_empty() || self.page != "Tools" {
+            return Err("Esc не очистил поиск".into());
+        }
+        self.query = "RAM".into();
+        set(self.field, &self.query);
+        if self.count() < 2 {
+            return Err("Слишком мало совпадений RAM".into());
+        }
+        for (key, index) in [(VK_DOWN, 1), (VK_UP, 0), (VK_UP, 0), (VK_DOWN, 1)] {
+            if !self.keyboard(key) || self.cursor != index {
+                return Err(format!(
+                    "Стрелки из строки поиска · {key} · ожидался {index}, выбран {}",
+                    self.cursor
+                ));
+            }
+        }
+        let selected = self.tool_items()[self.cursor].id;
+        self.smoke_frame(Some(root.join("Tools-search.bmp")))?;
+        self.check_layout()?;
+        if !self.keyboard(VK_RETURN) || self.page != selected || self.busy() {
+            return Err("Enter не открыл выбранный инструмент".into());
+        }
+        self.handle(Cmd::Adjacent(-1))?;
+        if self.page == selected || self.busy() {
+            return Err("Переход к предыдущему результату".into());
+        }
+        self.arrange();
+        self.smoke_frame(Some(root.join("Tools-switch.bmp")))?;
+        self.check_layout()?;
+        self.handle(Cmd::Adjacent(1))?;
+        if self.page != selected || self.busy() {
+            return Err("Переход к следующему результату".into());
+        }
+        self.handle(Cmd::Page("Tools"))?;
+        if self.cursor != 1 || self.query != "RAM" || get(self.field) != "RAM" {
+            return Err("Не восстановлен выбранный результат поиска".into());
+        }
+        self.handle(Cmd::Search)?;
+        if self.cursor != 0
+            || self.offset != 0
+            || !self.query.is_empty()
+            || !get(self.field).is_empty()
+            || self.busy()
+        {
+            return Err("Не очищено поле поиска".into());
+        }
+        Ok(
+            json!({"tools":tools.len(),"adjacent":true,"categoryReturns":returns,"history":true,"recent":true,"keyboard":true,"emptySearch":true,"reset":true}),
+        )
+    }
     pub(super) unsafe fn smoke(&mut self, root: &std::path::Path) -> Fallible<()> {
         self.scheduled = Instant::now() + Duration::from_secs(3600);
         let verified = connection::verify(&self.bundle)?;
@@ -11,27 +258,7 @@ impl App {
             for id in &pages {
                 self.goto(id);
                 self.arrange();
-                let screen = GetDC(self.hwnd);
-                let dc = CreateCompatibleDC(screen);
-                let bitmap = CreateCompatibleBitmap(screen, self.w, self.h);
-                ReleaseDC(self.hwnd, screen);
-                if dc.is_null() || bitmap.is_null() {
-                    return Err("Нет буфера кадра".into());
-                }
-                let old = SelectObject(dc, bitmap);
-                self.paint(dc);
-                SelectObject(dc, old);
-                if self.hits.is_empty()
-                    || self.hits.iter().any(|(Area(x, y, w, h), _)| {
-                        *x < 0 || *y < 0 || *w <= 0 || *h <= 0 || x + w > self.w || y + h > self.h
-                    })
-                {
-                    return Err(format!(
-                        "Области нажатия {id} {}×{} · {:?}",
-                        self.w, self.h, self.hits
-                    ));
-                }
-                if matches!(
+                let capture = matches!(
                     *id,
                     "Home"
                         | "Tools"
@@ -45,47 +272,10 @@ impl App {
                         | "timeline"
                         | "health"
                         | "bench"
-                ) {
-                    let mut info = BITMAPINFO::default();
-                    let size = (self.w * self.h * 4) as usize;
-                    info.bmiHeader = BITMAPINFOHEADER {
-                        biSize: 40,
-                        biWidth: self.w,
-                        biHeight: self.h,
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biSizeImage: size as u32,
-                        ..Default::default()
-                    };
-                    let mut bytes = vec![0u8; size + 54];
-                    bytes[0..2].copy_from_slice(b"BM");
-                    bytes[2..6].copy_from_slice(&((size + 54) as u32).to_le_bytes());
-                    bytes[10] = 54;
-                    if GetDIBits(
-                        dc,
-                        bitmap,
-                        0,
-                        self.h as u32,
-                        bytes.as_mut_ptr().add(54) as _,
-                        &mut info,
-                        DIB_RGB_COLORS,
-                    ) != self.h
-                    {
-                        return Err("Не удалось снять кадр".into());
-                    }
-                    std::ptr::copy_nonoverlapping(
-                        &info.bmiHeader as *const _ as *const u8,
-                        bytes.as_mut_ptr().add(14),
-                        40,
-                    );
-                    fs::write(
-                        root.join(format!("{id}-{}.bmp", if light { "light" } else { "dark" })),
-                        bytes,
-                    )
-                    .map_err(err)?;
-                }
-                DeleteObject(bitmap);
-                DeleteDC(dc);
+                );
+                self.smoke_frame(capture.then(|| {
+                    root.join(format!("{id}-{}.bmp", if light { "light" } else { "dark" }))
+                }))?;
                 frames += 1;
             }
         }
@@ -111,7 +301,7 @@ impl App {
         if original != window_size()? {
             return Err("Не восстановлен размер окна".into());
         }
-        self.goto("Tools");
+        self.handle(Cmd::Search)?;
         self.handle(Cmd::Next(1))?;
         let offset = self.offset;
         self.handle(Cmd::Page("disk"))?;
@@ -121,6 +311,7 @@ impl App {
         }
         self.handle(Cmd::Category("Диагностика"))?;
         self.query = "майнер".into();
+        set(self.field, "майнер");
         self.handle(Cmd::Page("miner"))?;
         self.handle(Cmd::Page("Tools"))?;
         if self.category != "Диагностика" || get(self.field) != "майнер" || self.count() != 1
@@ -265,9 +456,10 @@ impl App {
             }
             read_only.push(key);
         }
+        let navigation = self.check_navigation(root)?;
         fs::write(
             root.join("smoke.json"),
-            json!({"diagnostics":hardware,"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"compactRestore":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
+            json!({"navigation":navigation,"diagnostics":hardware,"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"compactRestore":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
                 .to_string(),
         )
         .map_err(err)?;
