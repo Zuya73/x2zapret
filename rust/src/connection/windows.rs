@@ -1,4 +1,6 @@
+mod offline;
 use super::*;
+pub use offline::dry_run;
 use std::ptr::null;
 use std::{
     os::windows::{
@@ -248,7 +250,9 @@ pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
                 .unwrap_or_else(|| "Других запущенных модулей нет.".into())
         )),
         "apply" => tests_run::apply(engine, ctx, &opts),
-        "quick" | "selected" | "full" => tests_run::auto(engine, ctx, &opts, key),
+        "quick" | "selected" | "full" | "dpi" | "dpi-selected" => {
+            tests_run::auto(engine, ctx, &opts, key)
+        }
 
         "result" => fs::read_to_string(ctx.data.join("last-test.txt")).map_err(err),
         _ => Err("Неизвестное действие".into()),

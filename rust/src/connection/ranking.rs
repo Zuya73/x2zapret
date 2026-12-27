@@ -8,6 +8,8 @@ pub(super) struct Target {
     pub url: String,
     pub required: bool,
     pub ping_only: bool,
+    #[serde(skip)]
+    pub resolve: Option<String>,
     pub accepted_codes: Option<Vec<u16>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +51,7 @@ impl Score {
 }
 pub(super) fn plan(opts: &Value, key: &str) -> Vec<&'static Profile> {
     let first = selected(opts);
-    if key == "selected" {
+    if matches!(key, "selected" | "dpi-selected") {
         return vec![first];
     }
     if key != "quick" {
@@ -168,11 +170,13 @@ mod tests {
             assert_eq!(list.len(), 5);
             assert_eq!(list[0].id, p.id);
             assert_eq!(plan(&v, "selected").len(), 1);
+            assert_eq!(plan(&v, "dpi-selected").len(), 1);
             assert_eq!(plan(&v, "full").len(), 24);
         }
         let q = targets(true);
         assert_eq!(q.len(), 6);
         assert_eq!(targets(false).len(), 16);
+        assert!(targets(false).iter().all(|t| t.resolve.is_none()));
     }
     #[test]
     fn remote_response_rules() {

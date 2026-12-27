@@ -31,7 +31,7 @@ impl App {
             "Logs" => 192,
             "notifications" => 272,
             "lists" => 183,
-            "Tests" => 235,
+            "Tests" => 274,
             "Diagnostics" => 235,
             id if catalog::module(id).is_some() => {
                 200 + 42 * self.actions().len().div_ceil(3) as i32
@@ -423,7 +423,25 @@ impl App {
                     };
                     c.hit(Area(x, a.1, width - if tools { 54 } else { 0 }, 46), cmd);
                     c.panel(a, 10, draw::blend(card, raised, c.heat), line);
-                    c.text(Area(x + 18, a.1, width - 242, 46), name, 15, ink, 1);
+                    let indent = if tools {
+                        c.text(
+                            Area(x + 12, a.1, 30, 46),
+                            tool_icon(hits[k].id),
+                            16,
+                            muted,
+                            10,
+                        );
+                        50
+                    } else {
+                        18
+                    };
+                    c.text(
+                        Area(x + indent, a.1, width - indent - 212, 46),
+                        name,
+                        15,
+                        ink,
+                        1,
+                    );
                     c.text(Area(x + width - 207, a.1, 150, 46), category, 13, muted, 0);
                     if tools {
                         c.button(
@@ -449,7 +467,54 @@ impl App {
                 );
                 c.button(Area(w - 146, h - 87, 114, 36), "Далее", Cmd::Next(1), false);
             }
-            "Settings" | "welcome" => {
+            "welcome" => {
+                c.text(Area(x,78,width,50),"Настройки и списки из прежней версии копируются отдельно. Их можно изменить в любой момент.",15,muted,4);
+                for (i, (title, detail, cmd)) in [
+                    (
+                        "01    Оформление",
+                        match self.opts["theme"].as_str() {
+                            Some("Light") => "Светлая тема",
+                            Some("System") => "Как в Windows",
+                            _ => "Тёмная тема",
+                        },
+                        Cmd::Theme,
+                    ),
+                    (
+                        "02    Закрытие окна",
+                        if self.opts["minimizeToTray"] == true {
+                            "Свернуть в трей"
+                        } else {
+                            "Завершить работу"
+                        },
+                        Cmd::Option("minimizeToTray"),
+                    ),
+                    (
+                        "03    Проверка доступа",
+                        if self.opts["monitorConnection"] == true {
+                            "Раз в 45 секунд"
+                        } else {
+                            "Вручную"
+                        },
+                        Cmd::Option("monitorConnection"),
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = 148 + i as i32 * 88;
+                    c.panel(Area(x, y, width, 76), 14, card, line);
+                    c.text(Area(x + 23, y, width - 272, 76), title, 17, ink, 1);
+                    c.button(Area(x + width - 231, y + 17, 212, 42), detail, cmd, false);
+                }
+                c.text(Area(x,435,width,56),"Для подключения откройте клиент от имени администратора. Начать можно с проверки файлов или подбора профиля.",14,muted,4);
+                c.button(
+                    Area(x, 506, width, 50),
+                    "Перейти к обзору",
+                    Cmd::Option("welcome"),
+                    true,
+                );
+            }
+            "Settings" => {
                 let items = [
                     (
                         if self.opts["theme"] == "System" {
@@ -518,14 +583,6 @@ impl App {
                         name,
                         cmd,
                         false,
-                    )
-                }
-                if self.page == "welcome" {
-                    c.button(
-                        Area(x, 525, width, 40),
-                        "Готово",
-                        Cmd::Option("welcome"),
-                        true,
                     )
                 }
             }
@@ -664,5 +721,35 @@ impl App {
                 false,
             )
         }
+    }
+}
+
+fn tool_icon(id: &str) -> &'static str {
+    match id {
+        "pc-health" => "\u{e95e}",
+        "pc" => "\u{e7f8}",
+        "drivers" => "\u{e964}",
+        "sensors" => "\u{e9d2}",
+        "disk" | "smart" | "drives" => "\u{eda2}",
+        "network" | "support" => "\u{e774}",
+        "wifi" => "\u{e701}",
+        "keyboard" => "\u{e765}",
+        "mouse" => "\u{e962}",
+        "screen" => "\u{e7f4}",
+        "gamepad" | "session" => "\u{e7fc}",
+        "audio" => "\u{e767}",
+        "lag" | "speed" | "traffic" | "stability" => "\u{e9d9}",
+        "timer" => "\u{e916}",
+        "software" => "\u{e71d}",
+        "backups" => "\u{e896}",
+        "updates" => "\u{e895}",
+        "cleanup" => "\u{e74d}",
+        "space" => "\u{e8b7}",
+        "duplicates" => "\u{e8c8}",
+        "notifications" => "\u{e7e7}",
+        id => NAV
+            .iter()
+            .find(|row| row.0 == id)
+            .map_or("\u{e713}", |row| row.2),
     }
 }

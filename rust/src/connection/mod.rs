@@ -13,7 +13,7 @@ pub use service::background_running;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{Engine, check_running, progress, run};
+pub use windows::{Engine, check_running, dry_run, progress, run};
 
 #[derive(Deserialize, Debug)]
 pub struct Profile {
@@ -192,5 +192,7 @@ mod tests {
 }
 #[cfg(any(test, windows))]
 mod ranking;
+#[cfg(any(test, windows))]
+mod transfer;
 #[cfg(any(test, windows))]
 mod watch;

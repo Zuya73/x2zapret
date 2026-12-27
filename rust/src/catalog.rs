@@ -314,7 +314,7 @@ pub fn search(query: &str, category: &str, stars: &[String]) -> Vec<&'static Ent
             .collect()
     });
     let q = fold(query.trim());
-    let mut groups: [Vec<&Entry>; 4] = Default::default();
+    let mut groups: [Vec<&Entry>; 8] = Default::default();
     for (e, (title, text)) in ALL.iter().zip(index) {
         let favorite = stars.iter().any(|id| id == e.id);
         if !category.is_empty() && category != e.category && !(category == "Избранное" && favorite)
@@ -322,7 +322,12 @@ pub fn search(query: &str, category: &str, stars: &[String]) -> Vec<&'static Ent
             continue;
         }
         if q.split_whitespace().all(|word| text.contains(word)) {
-            groups[2 * usize::from(!title.starts_with(&q)) + usize::from(!favorite)].push(e);
+            let indirect =
+                q.is_empty() && matches!(e.host, Host::Page | Host::Workspace | Host::Maintenance);
+            groups[4 * usize::from(!title.starts_with(&q))
+                + 2 * usize::from(!favorite)
+                + usize::from(indirect)]
+            .push(e);
         }
     }
     groups.into_iter().flatten().collect()

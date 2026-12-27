@@ -310,20 +310,24 @@ impl Canvas<'_> {
     pub fn button(&mut self, a: Area, title: &str, cmd: Cmd, primary: bool) {
         self.hit(a, cmd);
         let c = &self.style;
-        self.panel(
-            a,
-            10,
-            if primary {
-                blend(c.ink, c.muted, self.heat * 0.22)
-            } else {
-                blend(c.card, c.raised, self.heat)
-            },
-            if primary {
-                c.muted
-            } else {
-                blend(c.line, c.muted, self.heat)
-            },
-        );
+        let fill = if primary {
+            blend(c.ink, c.muted, self.heat * 0.22)
+        } else {
+            blend(c.card, c.raised, self.heat)
+        };
+        let smooth = primary && self.res.token != 0 && unsafe { smooth_accent(self.dc, a, fill) };
+        if !smooth {
+            self.panel(
+                a,
+                10,
+                fill,
+                if primary {
+                    c.muted
+                } else {
+                    blend(c.line, c.muted, self.heat)
+                },
+            );
+        }
         self.text(
             Area(a.0 + 5, a.1, a.2 - 10, a.3),
             title,
@@ -382,4 +386,41 @@ impl Drop for Surface {
 }
 pub(super) fn blend(from: u32, to: u32, t: f32) -> u32 {
     gray((((from & 255) as f32) * (1. - t) + ((to & 255) as f32) * t).round() as u32)
+}
+
+/// Only the high contrast accent uses a curved antialiased path. The rest of the
+/// frame keeps the cheap stock GDI objects, including on machines without GDI+.
+unsafe fn smooth_accent(dc: HDC, a: Area, fill: u32) -> bool {
+    let mut graphics = null_mut();
+    if GdipCreateFromHDC(dc, &mut graphics) != 0 {
+        return false;
+    }
+    let mut path = null_mut();
+    let mut brush = null_mut();
+    let mut ok = false;
+    if GdipCreatePath(FillModeWinding, &mut path) == 0
+        && GdipCreateSolidFill(0xff000000 | fill, &mut brush) == 0
+    {
+        GdipSetSmoothingMode(graphics, SmoothingModeAntiAlias);
+        let d = 20;
+        let (x, y, right, bottom) = (a.0, a.1, a.0 + a.2 - d - 1, a.1 + a.3 - d - 1);
+        for (left, top, angle) in [
+            (x, y, 180.),
+            (right, y, 270.),
+            (right, bottom, 0.),
+            (x, bottom, 90.),
+        ] {
+            GdipAddPathArcI(path, left, top, d, d, angle, 90.);
+        }
+        GdipClosePathFigure(path);
+        ok = GdipFillPath(graphics, brush.cast(), path) == 0;
+    }
+    if !brush.is_null() {
+        GdipDeleteBrush(brush.cast());
+    }
+    if !path.is_null() {
+        GdipDeletePath(path);
+    }
+    GdipDeleteGraphics(graphics);
+    ok
 }

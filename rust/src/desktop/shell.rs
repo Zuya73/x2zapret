@@ -476,7 +476,7 @@ pub fn start() -> Fallible<()> {
             if let Err(e) = app.launch("start", false) {
                 app.say(true, e);
             }
-        } else if !hidden && !app.layout.welcomed && !app.data.join("workspace.json").exists() {
+        } else if !hidden && !app.layout.welcomed {
             app.goto("welcome");
             app.arrange();
         }

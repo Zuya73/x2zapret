@@ -1,6 +1,7 @@
 use super::*;
 impl App {
     pub(super) unsafe fn smoke(&mut self, root: &std::path::Path) -> Fallible<()> {
+        self.scheduled = Instant::now() + Duration::from_secs(3600);
         let verified = connection::verify(&self.bundle)?;
         let mut pages = vec!["Tools", "lists", "ports"];
         pages.extend(catalog::ALL.iter().map(|e| e.id));
@@ -30,7 +31,7 @@ impl App {
                         self.w, self.h, self.hits
                     ));
                 }
-                if *id == "Home" || *id == "Tools" {
+                if matches!(*id, "Home" | "Tools" | "welcome" | "Settings" | "Tests") {
                     let mut info = BITMAPINFO::default();
                     let size = (self.w * self.h * 4) as usize;
                     info.bmiHeader = BITMAPINFOHEADER {
@@ -91,6 +92,29 @@ impl App {
         if get(self.report) != "example.org" {
             return Err("Редактор".into());
         }
+        self.goto("ports");
+        set(self.field, "65536");
+        if !self.unsaved() || self.handle(Cmd::Save).is_ok() {
+            return Err("Проверка портов".into());
+        }
+        set(self.field, "443,1000-1100");
+        self.handle(Cmd::Save)?;
+        self.handle(Cmd::List(1))?;
+        self.handle(Cmd::List(0))?;
+        if self.unsaved() || get(self.field) != "443,1000-1100" {
+            return Err("Сохранение портов".into());
+        }
+        set(self.field, "1024-65535");
+        self.handle(Cmd::Save)?;
+        self.goto("dashboard");
+        let before = self.layout.visible_cards.clone();
+        self.handle(Cmd::MoveCard(0, 1))?;
+        let mut expected = before.clone();
+        expected.swap(0, 1);
+        if Layout::load(&self.data).visible_cards != expected {
+            return Err("Порядок карточек".into());
+        }
+        self.handle(Cmd::MoveCard(0, 1))?;
         self.goto("Strategies");
         self.handle(Cmd::Profile(2))?;
         if self.opts["strategyId"] != connection::profiles()[2].id {
@@ -98,10 +122,16 @@ impl App {
         }
         self.goto("Diagnostics");
         self.launch("verify", false)?;
+        self.handle(Cmd::Page("lists"))?;
+        set(self.report, "draft.example.org");
         while self.busy() {
             thread::sleep(Duration::from_millis(20));
             self.poll()
         }
+        if !self.unsaved() || get(self.report) != "draft.example.org" {
+            return Err("Фоновая задача заменила черновик".into());
+        }
+        self.goto("Diagnostics");
         if !get(self.report).contains("Проверено файлов") {
             return Err("Фоновая диагностика".into());
         }
@@ -112,6 +142,7 @@ impl App {
             confirmed: false,
             cancel: Default::default(),
         };
+        let offline_profiles = connection::dry_run(&ctx)?;
         let guards = catalog::verify_contract(&ctx)?;
         let mut engine = Engine::default();
         for key in [
@@ -120,6 +151,8 @@ impl App {
             "start",
             "stop",
             "apply",
+            "dpi",
+            "dpi-selected",
             "quick",
             "selected",
             "full",
@@ -148,7 +181,7 @@ impl App {
         }
         fs::write(
             root.join("smoke.json"),
-            json!({"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
+            json!({"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
                 .to_string(),
         )
         .map_err(err)?;

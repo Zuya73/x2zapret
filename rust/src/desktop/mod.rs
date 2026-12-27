@@ -184,7 +184,7 @@ impl App {
             .map(|e| e.title)
             .unwrap_or(match self.page {
                 "lists" => "Пользовательские списки",
-                "ports" => "Порты для игр",
+                "ports" => "Порты и пакеты",
                 _ => "X2 Tools",
             })
     }
@@ -197,6 +197,8 @@ impl App {
                 ("quick", "Быстрый · 5 профилей", true),
                 ("full", "Полный · 24 профиля", true),
                 ("selected", "Текущий профиль", true),
+                ("dpi-selected", "DPI · текущий", true),
+                ("dpi", "DPI · все профили", true),
                 ("apply", "Применить рекомендацию", true),
                 ("result", "Последний результат", false),
             ],
@@ -273,6 +275,9 @@ impl App {
                 }
                 "tray-connect" => {
                     "При каждом входе в Windows приложение будет запускаться в трее и пытаться включать выбранный профиль."
+                }
+                "dpi" | "dpi-selected" => {
+                    "Проверка передачи данных обращается к серверам из списка Hyperion. Отправляются только случайные тестовые данные, по 64 КиБ на запрос. Полный цикл может занять много времени и использовать значительный объём трафика. Учитывайте тариф."
                 }
                 "merge" => {
                     "Windows будет использовать просмотренные адреса для сайтов. Существующие записи вне блока x2zapret сохранятся."
@@ -469,6 +474,10 @@ impl App {
             self.params.insert(self.page, get(self.field));
         }
         let compact = self.page == "compact";
+        if self.page == "welcome" && id != "welcome" && !self.layout.welcomed {
+            self.layout.welcomed = true;
+            let _ = self.layout.save(&self.data);
+        }
         self.page = id;
         if id == "notifications" {
             self.unread = 0;
@@ -743,19 +752,35 @@ impl App {
         }
         Ok(())
     }
+    fn unsaved(&self) -> bool {
+        match self.page {
+            "ports" => {
+                self.opts[if self.list == 0 {
+                    "tcpPorts"
+                } else {
+                    "udpPorts"
+                }]
+                .as_str()
+                .unwrap_or("")
+                    != get(self.field)
+            }
+            "lists" => self
+                .edited_list
+                .as_ref()
+                .is_some_and(|s| *s != get(self.report)),
+            _ => false,
+        }
+    }
     fn click(&mut self, cmd: Cmd) {
         if matches!(
             cmd,
             Cmd::Favorites | Cmd::Page(_) | Cmd::Compact | Cmd::List(_) | Cmd::Exit
-        ) && self
-            .edited_list
-            .as_ref()
-            .is_some_and(|s| *s != get(self.report))
+        ) && self.unsaved()
             && unsafe {
                 MessageBoxW(
                     self.hwnd,
-                    wide("Закрыть список без сохранения изменений?").as_ptr(),
-                    wide("Изменения списка").as_ptr(),
+                    wide("Перейти дальше без сохранения изменений?").as_ptr(),
+                    wide("Несохранённые изменения").as_ptr(),
                     MB_YESNO | MB_DEFBUTTON2,
                 )
             } != IDYES

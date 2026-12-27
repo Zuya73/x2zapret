@@ -1,5 +1,6 @@
-use super::super::ranking::*;
+use super::super::{ranking::*, transfer};
 use super::*;
+use std::io::Write;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -18,7 +19,12 @@ fn stage(s: Option<String>) {
         *p = s
     }
 }
-fn measure<'a>(ctx: &Context, target: &'a Target, protocol: &'static str) -> Measurement<'a> {
+fn measure<'a>(
+    ctx: &Context,
+    target: &'a Target,
+    protocol: &'static str,
+    transfer_check: bool,
+) -> Measurement<'a> {
     let start = Instant::now();
     let mut cmd = if target.ping_only {
         let mut p = tool("ping.exe");
@@ -42,15 +48,20 @@ fn measure<'a>(ctx: &Context, target: &'a Target, protocol: &'static str) -> Mea
             "--range",
             "0-65535",
             "--write-out",
-            "%{http_code}",
+            "%{http_code}\t%{size_download}\t%{size_upload}\t%{time_total}",
             "--proto",
             "=https",
             "--proto-redir",
             "=https",
-            "--location",
-            "--max-redirs",
-            "3",
         ]);
+        if transfer_check {
+            if let Some(pin) = &target.resolve {
+                c.args(["--resolve", pin, "--request", "POST", "--data-binary", "@-"]);
+            }
+        } else {
+            c.args(["--location", "--max-redirs", "3"]);
+        }
+
         match protocol {
             "TLS 1.2" => c.args(["--tlsv1.2", "--tls-max", "1.2"]),
             "TLS 1.3" => c.args(["--tlsv1.3", "--tls-max", "1.3"]),
@@ -59,13 +70,42 @@ fn measure<'a>(ctx: &Context, target: &'a Target, protocol: &'static str) -> Mea
         c.arg(&target.url);
         c
     };
+    let mut measured = None;
     let mut run = || -> Fallible<(ResultKind, String)> {
+        if transfer_check && target.resolve.is_none() {
+            return Err("Нет публичного IPv4 для проверки".into());
+        }
+        let mut payload = vec![];
+        if transfer_check {
+            use windows_sys::Win32::Security::Cryptography::{
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+            };
+            payload.resize(65536, 0u8);
+            if unsafe {
+                BCryptGenRandom(
+                    std::ptr::null_mut(),
+                    payload.as_mut_ptr(),
+                    65536,
+                    BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+                )
+            } != 0
+            {
+                return Err("Не удалось подготовить тестовые данные".into());
+            }
+        }
         let mut child = cmd
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .stdin(Stdio::null())
+            .stdin(if transfer_check {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .spawn()
             .map_err(err)?;
+        if let Some(mut input) = child.stdin.take() {
+            let _ = input.write_all(&payload);
+        }
         loop {
             if ctx.cancelled() || start.elapsed() > Duration::from_secs(9) {
                 let _ = child.kill();
@@ -91,11 +131,29 @@ fn measure<'a>(ctx: &Context, target: &'a Target, protocol: &'static str) -> Mea
                 (ResultKind::Unconfirmed, "нет ответа".into())
             });
         }
-        Ok(classify(
-            target,
-            o.status.code().unwrap_or(-1),
-            raw.trim().parse().unwrap_or_default(),
-        ))
+        let mut values = raw.trim().split_whitespace();
+        let http = values
+            .next()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_default();
+        let down = values
+            .next()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_default();
+        let up = values
+            .next()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_default();
+        measured = values
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|t| (t * 1000.).round() as u64);
+        let exit = o.status.code().unwrap_or(-1);
+        Ok(if transfer_check {
+            transfer::classify_transfer(exit, http, down, up)
+        } else {
+            classify(target, exit, http)
+        })
     };
     let (result, detail) = run().unwrap_or_else(|e| (ResultKind::Fail, e));
     Measurement {
@@ -103,10 +161,16 @@ fn measure<'a>(ctx: &Context, target: &'a Target, protocol: &'static str) -> Mea
         protocol,
         result,
         detail,
-        ms: start.elapsed().as_millis() as u64,
+        ms: measured.unwrap_or_else(|| start.elapsed().as_millis() as u64),
     }
 }
-fn batch(ctx: &Context, all: &[Target], quick: bool, text: &mut Vec<String>) -> Fallible<Score> {
+fn batch(
+    ctx: &Context,
+    all: &[Target],
+    quick: bool,
+    transfer_check: bool,
+    text: &mut Vec<String>,
+) -> Fallible<Score> {
     let mut work = vec![];
     for target in all {
         if target.ping_only {
@@ -120,14 +184,14 @@ fn batch(ctx: &Context, all: &[Target], quick: bool, text: &mut Vec<String>) -> 
         }
     }
     let mut rows = vec![];
-    for part in work.chunks(8) {
+    for part in work.chunks(if transfer_check { 3 } else { 8 }) {
         if ctx.cancelled() {
             return Err("Подбор отменён".into());
         }
         thread::scope(|s| {
             let jobs: Vec<_> = part
                 .iter()
-                .map(|&(t, proto)| s.spawn(move || measure(ctx, t, proto)))
+                .map(|&(t, proto)| s.spawn(move || measure(ctx, t, proto, transfer_check)))
                 .collect();
             for j in jobs {
                 rows.push(j.join().map_err(|_| "Ошибка сетевой проверки")?)
@@ -160,13 +224,13 @@ fn batch(ctx: &Context, all: &[Target], quick: bool, text: &mut Vec<String>) -> 
     }
     Ok(result)
 }
-fn compare(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str) -> Report {
+fn compare(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str, all: &[Target]) -> Report {
     let quick = key == "quick";
-    let all = targets(quick);
+    let transfer_check = key.starts_with("dpi");
     let choices = plan(opts, key);
     let mut report = vec!["Без модуля".into()];
     stage(Some("Проверка без модуля".into()));
-    batch(ctx, &all, quick, &mut report)?;
+    batch(ctx, all, quick, transfer_check, &mut report)?;
     let mut ranked = vec![];
     let mut test = |profile: &'static Profile, title: String| -> Fallible<Option<Score>> {
         if ctx.cancelled() {
@@ -178,7 +242,7 @@ fn compare(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str) -> Repor
             report.push(e);
             return Ok(None);
         }
-        let score = batch(ctx, &all, quick, &mut report);
+        let score = batch(ctx, all, quick, transfer_check, &mut report);
         let alive = engine.active().is_some();
         engine.stop();
         if !alive {
@@ -225,6 +289,12 @@ fn compare(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str) -> Repor
 }
 pub(super) fn auto(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str) -> Report {
     let _cleanup = Clear;
+    let transfer_check = key.starts_with("dpi");
+    let all = if transfer_check {
+        load_suite(ctx)?
+    } else {
+        targets(key == "quick")
+    };
     let path = ctx.data.join("recommendation.txt");
     if path.exists() {
         fs::remove_file(&path).map_err(err)?;
@@ -239,7 +309,11 @@ pub(super) fn auto(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str) 
         confirmed: true,
         cancel: ctx.cancel.clone(),
     };
-    super::super::prepare_into(ctx, opts, &test.data)?;
+    let mut test_opts = opts.clone();
+    if transfer_check {
+        test_opts["ipSet"] = "Any".into();
+    }
+    super::super::prepare_into(ctx, &test_opts, &test.data)?;
     if ctx.cancelled() {
         return Err("Подбор отменён".into());
     }
@@ -256,7 +330,7 @@ pub(super) fn auto(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str) 
         save(&recovery, p.id.as_bytes())?;
         engine.stop()
     }
-    let mut result = compare(&mut runner, &test, opts, key);
+    let mut result = compare(&mut runner, &test, &test_opts, key, &all);
     runner.stop();
     if let Some(p) = chosen {
         stage(Some("Восстановление исходного подключения".into()));
@@ -335,4 +409,66 @@ pub(super) fn apply(engine: &mut Engine, ctx: &Context, opts: &Value) -> Report 
     }
     let _ = fs::remove_file(ctx.data.join("restore-profile.txt"));
     Ok(format!("Включён рекомендуемый профиль «{}».", next.name))
+}
+fn load_suite(ctx: &Context) -> Fallible<Vec<Target>> {
+    stage(Some("Получение списка для проверки передачи".into()));
+    let url = "https://hyperion-cs.github.io/dpi-checkers/ru/tcp-16-20/suite.v2.json";
+    let path = ctx.data.join("dpi-suite.json");
+    let mut cmd = tool("curl.exe");
+    let res = cmd
+        .args([
+            "-q",
+            "--silent",
+            "--fail",
+            "--proto",
+            "=https",
+            "--max-filesize",
+            "256000",
+            "--max-time",
+            "15",
+            url,
+        ])
+        .output()
+        .map_err(err)?;
+    if ctx.cancelled() {
+        return Err("Отменено".into());
+    }
+    let mut targets = if res.status.success() {
+        let targets = transfer::suite(&res.stdout)?;
+        save(&path, &res.stdout)?;
+        targets
+    } else {
+        let bytes = crate::maintenance::files::read(&path)?
+            .ok_or("Недоступен список целей DPI. Используйте быстрый режим.")?;
+        transfer::suite(&bytes)?
+    };
+    // The suite consists of DNS names only. Pin a public address for each hostname before running a test.
+    use std::net::{IpAddr, ToSocketAddrs};
+    for t in &mut targets {
+        if ctx.cancelled() {
+            return Err("Отменено".into());
+        }
+        let host = t.url.trim_start_matches("https://");
+        let ip = (host, 443).to_socket_addrs().ok().and_then(|mut ips| {
+            ips.find_map(|a| {
+                if let IpAddr::V4(v) = a.ip() {
+                    let [first, second, ..] = v.octets();
+                    if first > 0
+                        && first < 224
+                        && !v.is_private()
+                        && !v.is_loopback()
+                        && !v.is_link_local()
+                        && !v.is_documentation()
+                        && !(first == 100 && (64..128).contains(&second))
+                        && !(first == 198 && (18..20).contains(&second))
+                    {
+                        return Some(v);
+                    }
+                }
+                None
+            })
+        });
+        t.resolve = ip.map(|ip| format!("{host}:443:{ip}"));
+    }
+    Ok(targets)
 }
