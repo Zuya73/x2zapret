@@ -1,0 +1,115 @@
+use super::*;
+impl App {
+    pub(super) unsafe fn smoke(&mut self, root: &std::path::Path) -> Fallible<()> {
+        let verified = connection::verify(&self.bundle)?;
+        let mut pages = vec!["Tools", "lists", "ports"];
+        pages.extend(catalog::ALL.iter().map(|e| e.id));
+        let mut frames = 0;
+        for light in [false, true] {
+            self.opts["theme"] = json!(if light { "Light" } else { "Dark" });
+            for id in &pages {
+                self.goto(id);
+                self.arrange();
+                let screen = GetDC(self.hwnd);
+                let dc = CreateCompatibleDC(screen);
+                let bitmap = CreateCompatibleBitmap(screen, self.w, self.h);
+                ReleaseDC(self.hwnd, screen);
+                if dc.is_null() || bitmap.is_null() {
+                    return Err("Нет буфера кадра".into());
+                }
+                let old = SelectObject(dc, bitmap);
+                self.paint(dc);
+                SelectObject(dc, old);
+                if self.hits.is_empty()
+                    || self.hits.iter().any(|(Area(x, y, w, h), _)| {
+                        *x < 0 || *y < 0 || *w <= 0 || *h <= 0 || x + w > self.w || y + h > self.h
+                    })
+                {
+                    return Err(format!(
+                        "Области нажатия {id} {}×{} · {:?}",
+                        self.w, self.h, self.hits
+                    ));
+                }
+                if *id == "Home" || *id == "Tools" {
+                    let mut info = BITMAPINFO::default();
+                    let size = (self.w * self.h * 4) as usize;
+                    info.bmiHeader = BITMAPINFOHEADER {
+                        biSize: 40,
+                        biWidth: self.w,
+                        biHeight: self.h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biSizeImage: size as u32,
+                        ..Default::default()
+                    };
+                    let mut bytes = vec![0u8; size + 54];
+                    bytes[0..2].copy_from_slice(b"BM");
+                    bytes[2..6].copy_from_slice(&((size + 54) as u32).to_le_bytes());
+                    bytes[10] = 54;
+                    if GetDIBits(
+                        dc,
+                        bitmap,
+                        0,
+                        self.h as u32,
+                        bytes.as_mut_ptr().add(54) as _,
+                        &mut info,
+                        DIB_RGB_COLORS,
+                    ) != self.h
+                    {
+                        return Err("Не удалось снять кадр".into());
+                    }
+                    std::ptr::copy_nonoverlapping(
+                        &info.bmiHeader as *const _ as *const u8,
+                        bytes.as_mut_ptr().add(14),
+                        40,
+                    );
+                    fs::write(
+                        root.join(format!("{id}-{}.bmp", if light { "light" } else { "dark" })),
+                        bytes,
+                    )
+                    .map_err(err)?;
+                }
+                DeleteObject(bitmap);
+                DeleteDC(dc);
+                frames += 1;
+            }
+        }
+        self.goto("Tools");
+        self.handle(Cmd::Star("pc"))?;
+        if !Layout::load(&self.data)
+            .favorites
+            .contains(&"pc".to_string())
+        {
+            return Err("Избранное".into());
+        }
+        self.handle(Cmd::Star("pc"))?;
+        self.goto("lists");
+        set(self.report, "example.org");
+        self.handle(Cmd::Save)?;
+        self.goto("lists");
+        if get(self.report) != "example.org" {
+            return Err("Редактор".into());
+        }
+        self.goto("Strategies");
+        self.handle(Cmd::Profile(2))?;
+        if self.opts["strategyId"] != connection::profiles()[2].id {
+            return Err("Профиль".into());
+        }
+        self.goto("Diagnostics");
+        self.launch("verify", false)?;
+        while self.busy() {
+            thread::sleep(Duration::from_millis(20));
+            self.poll()
+        }
+        if !get(self.report).contains("Проверено файлов") {
+            return Err("Фоновая диагностика".into());
+        }
+        fs::write(
+            root.join("smoke.json"),
+            json!({"frames":frames,"pages":pages,"verified":verified,"version":VERSION})
+                .to_string(),
+        )
+        .map_err(err)?;
+        Ok(())
+    }
+}

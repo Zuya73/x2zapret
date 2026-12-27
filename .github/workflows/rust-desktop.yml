@@ -1,0 +1,43 @@
+name: Rust desktop
+on:
+  push:
+    branches: [main]
+    paths: ['rust/**', '.github/workflows/rust-desktop.yml', 'resources/**', 'vendor/**', 'src/Zapret.Desktop/Assets/**']
+  pull_request:
+    paths: ['rust/**', '.github/workflows/rust-desktop.yml', 'resources/**', 'vendor/**', 'src/Zapret.Desktop/Assets/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rust-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustc --version
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - run: python tools/generate_engine_manifest.py --check
+      - run: python tools/verify_diskspd.py
+      - run: cargo build --manifest-path rust/Cargo.toml --locked --release
+      - run: cargo test --manifest-path rust/Cargo.toml --locked --release
+      - name: Test packaged executable and render both themes
+        run: ./rust/package.ps1
+      - name: Publish new Rust preview after successful tests
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = Get-Content artifacts/version.txt -Raw
+          $tag = "rust-v$v"
+          $existing = gh release list --limit 100 --json tagName | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit 1 }
+          if ($existing.tagName -contains $tag) { Write-Host "Release already exists"; exit 0 }
+          $assets = (Get-ChildItem artifacts/publish -File).FullName
+          gh release create $tag @assets --target $env:GITHUB_SHA --prerelease --title "x2zapret Rust $v · Windows x64" --notes-file rust/RELEASE.md
