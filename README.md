@@ -6,16 +6,26 @@
 
 **x2zapret** — приложение на Rust для Windows 10 и 11 x64. Подбирает профиль подключения для Discord и YouTube, запускает локальный прокси для Telegram Desktop и помогает найти причины проблем с сетью и компьютером. В **X2 Tools** собраны 45 разделов в десяти категориях.
 
-**[Скачать ZIP для Windows x64 · 0.10.1](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/x2zapret-rust-0.10.1-win-x64.zip)** · [Что нового](https://github.com/Zuya73/x2zapret/releases/tag/rust-v0.10.1) · [Руководство](docs/USER-GUIDE.md) · [Сообщить об ошибке](https://github.com/Zuya73/x2zapret/issues/new?template=bug_report.yml)
+**[Установщик для Windows x64 · 0.11.0](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/x2zapret-Setup-0.11.0-x64.exe)** · [Переносимая версия ZIP](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/x2zapret-rust-0.11.0-win-x64.zip) · [SHA-256](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/SHA256SUMS.txt)
 
-Версия предварительная. Для обновлений в приложении выберите бета-канал в «Центре обновлений».
+[Что нового](https://github.com/Zuya73/x2zapret/releases/tag/rust-v0.11.0) · [Руководство](docs/USER-GUIDE.md) · [Сообщить об ошибке](https://github.com/Zuya73/x2zapret/issues/new?template=bug_report.yml)
+
+## Установка
+
+**Через мастер**. Запустите установщик, выберите папку и ярлыки. Все файлы уже внутри EXE. Для обновления закройте X2AIR через значок рядом с часами и запустите новую версию установщика. В «Центре обновлений» для предварительных выпусков выберите бета-канал.
+
+**Без установки**. Распакуйте весь ZIP в отдельную папку, оставьте рядом `resources` и `vendor` и запустите `x2zapret-rust.exe`. При переходе между установками сначала отключите автозапуск и фоновое подключение в предыдущей копии.
+
+<details>
+<summary>Как выглядит установщик</summary>
+
+![Мастер X2AIR](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Setup.png)
+
+</details>
 
 ## Первый запуск
 
-1. Распакуйте **весь ZIP** в отдельную папку. Оставьте `resources` и `vendor` рядом с программой.
-2. Если подключение работает в другой установке, отключите там фоновую службу и автозапуск, затем закройте программу через значок рядом с часами.
-3. Запустите **`x2zapret-rust.exe`**. Для подключения нужны права администратора.
-4. В «Автоподборе» запустите быструю проверку, подтвердите подходящий профиль и проверьте связь в самом сервисе. Для [Telegram Desktop](docs/USER-GUIDE.md#telegram-desktop) используйте TG WS Proxy.
+Для подключения нужны права администратора. В «Автоподборе» запустите быструю проверку, подтвердите подходящий профиль и проверьте связь в самом сервисе. Для [Telegram Desktop](docs/USER-GUIDE.md#telegram-desktop) используйте TG WS Proxy.
 
 Настройки, списки и отчёты хранятся в `%LocalAppData%\x2zapret\rust`. При первом запуске клиент копирует доступные настройки и списки из `%ProgramData%\Z-zapret`. Для постоянного подключения откройте «Диагностику» и включите службу Windows.
 
@@ -23,7 +33,7 @@
 
 **Ctrl + J** открывает все категории из любого раздела. **Ctrl + K** ищет по названию и ключевым словам, учитывает опечатки и раскладку. **Ctrl + D** меняет избранное, **Ctrl + 1 … 9** открывает закреплённые инструменты. В каталоге можно переключаться между списком и плитками. [Все сочетания клавиш](rust/README.md#навигация-в-x2-tools).
 
-![Каталог X2 Tools в режиме плиток](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Tools-grid.png)
+![Каталог X2 Tools в режиме плиток](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Tools-grid.png)
 
 | Что хотите проверить | С чего начать |
 | --- | --- |
@@ -42,7 +52,7 @@
 <details>
 <summary>Снимки интерфейса и отчёт самопроверки</summary>
 
-[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Tools-light.png) · [Плитки](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Tools-grid.png) · [Поиск](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Tools-search.png) · [Переход между результатами](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Tools-switch.png) · [Автоподбор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Tests-light.png) · [Настройки](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Settings-dark.png) · [CPU и память](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/loadtest-light.png) · [GPU](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/gpu-test-dark.png) · [3D · Flux](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/Flux-3D.png) · [Нагрузка процессов](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/miner-dark.png) · [Регистратор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/timeline-dark.png) · [История](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/bench-light.png) · [Проверка ПК](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/health-dark.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.10.1/smoke.json)
+[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Tools-light.png) · [Плитки](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Tools-grid.png) · [Поиск](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Tools-search.png) · [Переход между результатами](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Tools-switch.png) · [Автоподбор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Tests-light.png) · [Настройки](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Settings-dark.png) · [CPU и память](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/loadtest-light.png) · [GPU](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/gpu-test-dark.png) · [3D · Flux](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/Flux-3D.png) · [Нагрузка процессов](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/miner-dark.png) · [Регистратор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/timeline-dark.png) · [История](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/bench-light.png) · [Проверка ПК](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/health-dark.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.11.0/smoke.json)
 
 </details>
 
@@ -52,6 +62,7 @@
 
 | Каталог | Назначение |
 | --- | --- |
+| `rust/setup` | Окно мастера, установка, проверка и откат файлов, ярлыки и удаление |
 | `rust/src/desktop` | Окно, отрисовка, навигация и проверка интерфейса |
 | `rust/src/connection` | Профили, автоподбор и служба подключения |
 | `rust/src/system`, `rust/src/live` | Windows, накопители, сеть и периферия |

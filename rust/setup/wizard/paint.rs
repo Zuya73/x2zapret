@@ -119,7 +119,7 @@ impl Surface {
             flags |= DT_CENTER
         }
         flags |= if style & 8 != 0 {
-            DT_PATH_ELLIPSIS
+            DT_PATH_ELLIPSIS | DT_END_ELLIPSIS
         } else {
             DT_END_ELLIPSIS
         };
@@ -285,12 +285,15 @@ impl Surface {
                 self.text((320, 128, 386, 23), "Папка установки", 14, 224, 1);
                 let highlight = s.hover == Some(Item::Browse) || s.focus == Some(Item::Browse);
                 self.box_at(Item::Browse.rect(), 9, 23, if highlight { 168 } else { 54 });
-                self.text((329, 157, 30, 48), "\u{e8b7}", 17, 199, 6);
+                // Keep the folder legible even when the Windows symbol font varies.
+                self.box_at((332, 174, 9, 6), 2, 199, 199);
+                self.box_at((332, 176, 18, 12), 2, 23, 199);
+                self.box_at((333, 179, 16, 1), 0, 199, 199);
                 let fixed = p.remove || p.update;
                 self.text(
-                    (366, 157, if fixed { 360 } else { 276 }, 48),
+                    (358, 157, if fixed { 368 } else { 285 }, 48),
                     &p.root.display().to_string(),
-                    14,
+                    13,
                     233,
                     8,
                 );
