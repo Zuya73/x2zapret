@@ -148,7 +148,7 @@ impl App {
             self.click(Cmd::Exit);
             return;
         }
-        ShowWindow(self.hwnd, SW_RESTORE);
+        self.reveal();
         SetForegroundWindow(self.hwnd);
         let page = match result {
             2 => {

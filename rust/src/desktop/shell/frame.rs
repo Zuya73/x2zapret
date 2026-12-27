@@ -94,9 +94,61 @@ pub(super) unsafe fn nonclient(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Op
     }
 }
 
+// An expanded mini-window must keep its caption buttons on the same display.
+// A screen can be smaller than the minimum tracking size, so anchor at its origin.
+fn fit(origin: i32, size: i32, low: i32, high: i32) -> i32 {
+    origin.clamp(low, (high - size).max(low))
+}
+
+pub(super) unsafe fn resize(hwnd: HWND, size: (i32, i32)) {
+    let mut rect = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let (x, y, flags) = if GetWindowRect(hwnd, &mut rect) != 0
+        && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) != 0
+    {
+        let work = info.rcWork;
+        (
+            fit(rect.left, size.0, work.left, work.right),
+            fit(rect.top, size.1, work.top, work.bottom),
+            0,
+        )
+    } else {
+        (0, 0, SWP_NOMOVE)
+    };
+    SetWindowPos(
+        hwnd,
+        null_mut(),
+        x,
+        y,
+        size.0,
+        size.1,
+        flags | SWP_NOZORDER | SWP_NOACTIVATE,
+    );
+}
+
+pub(super) unsafe fn show_mode(hwnd: HWND) -> SHOW_WINDOW_CMD {
+    if IsIconic(hwnd) != 0 {
+        SW_RESTORE
+    } else {
+        SW_SHOW
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanding_at_monitor_edges_preserves_visible_caption() {
+        assert_eq!(fit(1512, 1050, 0, 1920), 870);
+        assert_eq!(fit(815, 758, 0, 1040), 282);
+        assert_eq!(fit(-408, 1050, -1920, 0), -1050);
+        assert_eq!(fit(40, 1050, 0, 1920), 40);
+        assert_eq!(fit(-30, 1050, 0, 960), 0);
+    }
 
     #[test]
     fn resize_edges_take_priority_over_caption_and_buttons() {

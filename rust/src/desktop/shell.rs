@@ -74,6 +74,13 @@ impl App {
         };
         Shell_NotifyIconW(op, &data) != 0
     }
+    pub(super) unsafe fn reveal(&mut self) {
+        // SW_RESTORE would also unmaximize a hidden window. Synchronous WM_SIZE
+        // cannot reborrow APP inside the tray callback, so refresh layout here.
+        ShowWindow(self.hwnd, frame::show_mode(self.hwnd));
+        self.arrange();
+        self.dirty();
+    }
     pub(super) unsafe fn resize_compact(&mut self) {
         let small = self.page == "compact";
         if small {
@@ -88,15 +95,7 @@ impl App {
                 self.normal_size = (rect.right - rect.left, rect.bottom - rect.top);
             }
         }
-        SetWindowPos(
-            self.hwnd,
-            null_mut(),
-            0,
-            0,
-            if small { 408 } else { self.normal_size.0 },
-            if small { 225 } else { self.normal_size.1 },
-            SWP_NOMOVE | SWP_NOZORDER,
-        );
+        frame::resize(self.hwnd, if small { (408, 225) } else { self.normal_size });
         self.apply_window_effects();
         if !small && self.maximized {
             ShowWindow(self.hwnd, SW_MAXIMIZE);
@@ -424,12 +423,12 @@ impl App {
             id if id == self.taskbar_message && id != 0 => {
                 self.tray = self.tray(NIM_ADD);
                 if !self.tray {
-                    ShowWindow(self.hwnd, SW_RESTORE);
+                    self.reveal();
                 }
             }
             TRAY => match l as u32 {
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                    ShowWindow(self.hwnd, SW_RESTORE);
+                    self.reveal();
                     SetForegroundWindow(self.hwnd);
                 }
                 WM_RBUTTONUP => self.menu(),
@@ -489,7 +488,7 @@ pub fn start() -> Fallible<()> {
                     for _ in 0..40 {
                         let first = FindWindowW(class.as_ptr(), null());
                         if !first.is_null() {
-                            ShowWindowAsync(first, SW_RESTORE);
+                            ShowWindowAsync(first, frame::show_mode(first));
                             SetForegroundWindow(first);
                             break;
                         }

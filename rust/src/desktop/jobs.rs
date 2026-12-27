@@ -215,7 +215,7 @@ impl App {
             let bad = result.is_err() && !cancelled;
             if bad && job.id == "Home" && unsafe { IsWindowVisible(self.hwnd) == 0 } {
                 unsafe {
-                    ShowWindow(self.hwnd, SW_RESTORE);
+                    self.reveal();
                 }
             }
             let msg = result.unwrap_or_else(|e| {
