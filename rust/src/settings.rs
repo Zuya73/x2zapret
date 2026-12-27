@@ -78,10 +78,10 @@ pub(crate) fn canonical_fields(value: &mut Value) {
         ("gameFilter", &["Disabled", "TcpAndUdp", "Tcp", "Udp"][..]),
         ("startup", &["Disabled", "Tray", "TrayAndConnect"][..]),
     ] {
-        if let Some(raw) = fields.get_mut(key) {
-            if let Some(name) = enum_text(raw, names) {
-                *raw = json!(name);
-            }
+        if let Some(raw) = fields.get_mut(key)
+            && let Some(name) = enum_text(raw, names)
+        {
+            *raw = json!(name);
         }
     }
     if let Some(items) = fields.get_mut("sensorAlerts").and_then(Value::as_array_mut) {
@@ -99,10 +99,10 @@ pub(crate) fn canonical_fields(value: &mut Value) {
         }
     }
     for key in ["tcpPorts", "udpPorts"] {
-        if let Some(raw) = fields.get_mut(key) {
-            if let Some(s) = raw.as_str().filter(|s| valid_ports(s)) {
-                *raw = json!(s.split(',').map(str::trim).collect::<Vec<_>>().join(","));
-            }
+        if let Some(raw) = fields.get_mut(key)
+            && let Some(s) = raw.as_str().filter(|s| valid_ports(s))
+        {
+            *raw = json!(s.split(',').map(str::trim).collect::<Vec<_>>().join(","));
         }
     }
 }
@@ -236,10 +236,10 @@ fn sync_lists(data: &Path, old: &Path, bundle: &Path, first: bool) -> Fallible<(
             if from_old || current.as_ref() != Some(&latest) {
                 save(&path, &incoming)?;
             }
-            if let Some(bytes) = files::read(&candidate)? {
-                if known.get(name) == Some(&content_hash(&bytes)) {
-                    fs::remove_file(candidate).map_err(err)?;
-                }
+            if let Some(bytes) = files::read(&candidate)?
+                && known.get(name) == Some(&content_hash(&bytes))
+            {
+                fs::remove_file(candidate).map_err(err)?;
             }
         }
         next.insert(name.to_string(), latest);

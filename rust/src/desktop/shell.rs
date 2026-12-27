@@ -228,7 +228,11 @@ impl App {
                     self.query = get(self.field);
                     self.offset = 0;
                     if self.page != "Tools" {
-                        self.output()
+                        let had_report = self.has_report;
+                        self.output();
+                        if had_report != self.has_report {
+                            self.arrange();
+                        }
                     }
                     self.dirty()
                 }

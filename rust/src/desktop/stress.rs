@@ -71,6 +71,8 @@ impl App {
         ReleaseDC(self.hwnd, screen);
         let mut layouts = 0;
         let mut buttons = 0;
+        let mut with_reports = 0;
+        let mut more_pages = 0;
         for &(width, height) in &[(908, 620), (1028, 719), (1366, 800), (1600, 1000)] {
             for narrow in [false, true] {
                 self.layout.narrow = narrow;
@@ -85,6 +87,31 @@ impl App {
                     self.check_layout()?;
                     layouts += 1;
                     buttons += self.hits.len();
+                    if self.report_box().is_some() && page != "lists" {
+                        self.has_report = true;
+                        self.paint(surface.dc);
+                        self.check_layout()?;
+                        if !self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Export)) {
+                            return Err(format!("Нет экспорта отчёта {page}"));
+                        }
+                        self.has_report = false;
+                        with_reports += 1;
+                        buttons += self.hits.len();
+                    }
+                    if matches!(page, "Tools" | "Strategies" | "Home") {
+                        let count = self.count();
+                        let rows = self.rows();
+                        for offset in (rows..count).step_by(rows) {
+                            self.handle(Cmd::Next(1))?;
+                            if self.offset != offset {
+                                return Err(format!("Ошибка прокрутки {page}"));
+                            }
+                            self.paint(surface.dc);
+                            self.check_layout()?;
+                            more_pages += 1;
+                            buttons += self.hits.len();
+                        }
+                    }
                 }
             }
         }
@@ -129,7 +156,7 @@ impl App {
         self.goto("Home");
         self.arrange();
         Ok(
-            json!({"layouts":layouts,"hitRegions":buttons,"frames":times.len(),"gdiBefore":before,"gdiAfter":after,"offscreenUs":{"p50":times[200],"p95":times[380],"p99":times[396],"maximum":times[399]}}),
+            json!({"reportLayouts":with_reports,"morePages":more_pages,"layouts":layouts,"hitRegions":buttons,"frames":times.len(),"gdiBefore":before,"gdiAfter":after,"offscreenUs":{"p50":times[200],"p95":times[380],"p99":times[396],"maximum":times[399]}}),
         )
     }
 }

@@ -142,7 +142,8 @@ impl App {
             return Err("Профиль".into());
         }
         self.goto("Diagnostics");
-        if self.can_export() {
+        self.arrange();
+        if self.can_export() || IsWindowVisible(self.report) != 0 {
             return Err("Пустой отчёт доступен для экспорта".into());
         }
         self.launch("verify", false)?;
@@ -159,7 +160,11 @@ impl App {
             return Err("Фоновая задача заменила черновик".into());
         }
         self.goto("Diagnostics");
-        if !self.can_export() || !get(self.report).contains("Проверено файлов") {
+        self.arrange();
+        if !self.can_export()
+            || IsWindowVisible(self.report) == 0
+            || !get(self.report).contains("Проверено файлов")
+        {
             return Err("Фоновая диагностика".into());
         }
         let zip = PathBuf::from(std::env::args_os().nth(3).ok_or("Нет тестового ZIP")?);

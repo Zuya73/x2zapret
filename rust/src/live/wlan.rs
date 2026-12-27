@@ -39,7 +39,7 @@ macro_rules! wlan {
  };
 }
 wlan!(WlanCloseHandle(a: HANDLE, b: *const c_void) -> u32, 127);
-wlan!(WlanFreeMemory(a: *const c_void) -> (), ());
+wlan!(WlanFreeMemory(a: *const c_void) -> (), Default::default());
 wlan!(
     WlanOpenHandle(a: u32, b: *const c_void, c: *mut u32, d: *mut HANDLE) -> u32,
     127

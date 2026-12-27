@@ -63,7 +63,11 @@ impl App {
             }
             for (hwnd, area) in [
                 (self.field, self.input_box()),
-                (self.report, self.report_box()),
+                (
+                    self.report,
+                    self.report_box()
+                        .filter(|_| self.has_report || self.page == "lists"),
+                ),
             ] {
                 if let Some(Area(x, y, w, h)) = area {
                     if hwnd == self.report {
@@ -281,6 +285,23 @@ impl App {
         }
         if let Some(area) = self.report_box() {
             c.panel(area, 12, card, line);
+            if !self.has_report && self.page != "lists" {
+                let center = area.1 + area.3 / 2;
+                c.text(
+                    Area(x + 24, center - 43, width - 48, 34),
+                    "\u{e9d9}",
+                    24,
+                    muted,
+                    10,
+                );
+                c.text(
+                    Area(x + 24, center + 2, width - 48, 52),
+                    self.empty_report_hint(),
+                    14,
+                    muted,
+                    6,
+                );
+            }
             if self.can_export() {
                 c.button(
                     Area(x, h - 82, 152, 34),

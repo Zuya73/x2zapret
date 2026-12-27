@@ -2,6 +2,10 @@
 
 Эта инструкция для разработчика. Для запуска готовой программы сборка не нужна: скачайте установщик или архив со [страницы загрузки](https://github.com/Zuya73/x2zapret/releases/latest).
 
+Сборка и тестирование **Rust** описаны в [rust/README.md](../rust/README.md). Номер версии Rust задаётся в `rust/Cargo.toml` и фиксируется в `rust/Cargo.lock`. Выпуск проверяет [Rust desktop](../.github/workflows/rust-desktop.yml). Итоговые файлы публикуются под отдельным тегом `rust-v*`.
+
+## Стабильная версия WPF
+
 Версия задаётся в `Directory.Build.props`. Требуемая версия SDK — в `global.json`. Файл решения для IDE — `x2zapret.slnx` в корне репозитория.
 
 ## Проверка основной логики

@@ -131,7 +131,7 @@ fn measure<'a>(
                 (ResultKind::Unconfirmed, "нет ответа".into())
             });
         }
-        let mut values = raw.trim().split_whitespace();
+        let mut values = raw.split_whitespace();
         let http = values
             .next()
             .and_then(|s| s.parse().ok())
@@ -255,10 +255,9 @@ fn compare(engine: &mut Engine, ctx: &Context, opts: &Value, key: &str, all: &[T
         if let Some(s) = test(
             p,
             format!("{} из {} · {}", index + 1, choices.len(), p.name),
-        )? {
-            if s.eligible {
-                ranked.push((*p, s))
-            }
+        )? && s.eligible
+        {
+            ranked.push((*p, s))
         }
     }
     ranked.sort_by(|(p, a), (q, b)| a.compare(b).then_with(|| p.id.cmp(&q.id)));

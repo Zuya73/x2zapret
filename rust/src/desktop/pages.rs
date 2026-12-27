@@ -2,7 +2,24 @@
 use super::*;
 impl App {
     pub(super) fn can_export(&self) -> bool {
-        self.has_report && !self.job.as_ref().is_some_and(|job| job.id == self.page)
+        self.has_report && self.job.as_ref().is_none_or(|job| job.id != self.page)
+    }
+    pub(super) fn empty_report_hint(&self) -> &'static str {
+        match self.page {
+            "Tests" => {
+                "Начните с быстрой проверки. Здесь появятся результаты сравнения и рекомендация."
+            }
+            "Diagnostics" => "Выберите проверку. Результаты появятся здесь.",
+            "Logs" | "notifications" if !self.query.is_empty() || self.only_errors => {
+                "Записей по этому фильтру нет."
+            }
+            "Logs" => "События текущего сеанса появятся здесь.",
+            "notifications" => "Пока нет уведомлений.",
+            page if catalog::module(page).is_some() => {
+                "Выберите действие выше, чтобы получить отчёт."
+            }
+            _ => "",
+        }
     }
     pub(super) fn output(&mut self) {
         let text = match self.page {
@@ -43,26 +60,7 @@ impl App {
             _ => self.results.get(self.page).cloned().unwrap_or_default(),
         };
         self.has_report = !text.trim().is_empty() && self.page != "lists";
-        let message = if self.has_report || self.page == "lists" {
-            &text
-        } else {
-            match self.page {
-                "Tests" => {
-                    "Начните с быстрой проверки. Здесь появятся результаты сравнения и рекомендация."
-                }
-                "Diagnostics" => "Выберите проверку. Результаты появятся здесь.",
-                "Logs" | "notifications" if !self.query.is_empty() || self.only_errors => {
-                    "Записей по этому фильтру нет."
-                }
-                "Logs" => "События текущего сеанса появятся здесь.",
-                "notifications" => "Пока нет уведомлений.",
-                page if catalog::module(page).is_some() => {
-                    "Выберите действие выше, чтобы получить отчёт."
-                }
-                _ => "",
-            }
-        };
-        set(self.report, message);
+        set(self.report, &text);
         self.edited_list = if self.page == "lists" {
             Some(get(self.report))
         } else {

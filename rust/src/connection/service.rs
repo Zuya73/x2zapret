@@ -258,6 +258,19 @@ pub(super) fn run(ctx: &Context, key: &str, opts: &Value) -> Report {
     )
 }
 
+pub fn background_running() -> bool {
+    let Ok(scm) = manager(false) else {
+        return false;
+    };
+    let raw = unsafe { OpenServiceW(scm.0, NAME, SERVICE_QUERY_STATUS) };
+    if raw.is_null() {
+        return false;
+    }
+    let service = Handle(raw);
+    matches!(state(&service), Ok(SERVICE_RUNNING))
+        && directory().is_ok_and(|dir| owned(&dir).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,17 +285,4 @@ mod tests {
             assert_eq!(line.matches('"').count(), 2 + 2 * p.arguments.len());
         }
     }
-}
-
-pub fn background_running() -> bool {
-    let Ok(scm) = manager(false) else {
-        return false;
-    };
-    let raw = unsafe { OpenServiceW(scm.0, NAME, SERVICE_QUERY_STATUS) };
-    if raw.is_null() {
-        return false;
-    }
-    let service = Handle(raw);
-    matches!(state(&service), Ok(SERVICE_RUNNING))
-        && directory().is_ok_and(|dir| owned(&dir).is_ok())
 }
