@@ -38,13 +38,15 @@ public partial class MainWindow
         if (page == "Tools") _ = RefreshShutdownTimerAsync();
         pageTransitions.Select(route.Panel, route.Button, () =>
         {
+            LibraryButton.Visibility = page == "Tools" ? Visibility.Visible : Visibility.Collapsed;
+            HeaderStatus.Visibility = page == "Tools" ? Visibility.Collapsed : Visibility.Visible;
             (PageTitle.Text, PageSubtitle.Text) = page switch
             {
                 "Tests" => ("Автоподбор", "Проверьте, какие профили подходят для вашей сети."),
                 "Strategies" => ("Профили", "Выберите профиль для следующего запуска обхода."),
                 "Diagnostics" => ("Диагностика", "Проверьте файлы обхода, службы Windows и доступ к сервисам."),
                 "Settings" => ("Настройки", "Автозапуск, параметры обхода и обновления."),
-                "Tools" => ("X2 Tools", "Сведения о ПК, тесты диска и сети, таймер."),
+                "Tools" => ("X2 Tools", "Система, сеть и игры. Поиск по Ctrl+K."),
                 "Logs" => ("Журнал", "События и ошибки клиента."),
                 _ => ("Обзор", "Управляйте обходом и проверяйте доступ к сервисам.")
             };
@@ -89,6 +91,7 @@ public partial class MainWindow
     // Brushes copied out of the palette in code are reapplied after a theme switch; XAML follows it on its own.
     private void ThemeChanged()
     {
+        Motion.To(WindowFrame, OpacityProperty, 1, 170, .88);
         Motion.Refresh(this); pageTransitions.RefreshNavigation();
         if (engine == null) StateDot.Fill = (Brush)FindResource("SubtleBrush");
         SetHeaderStatus(headerStatus.Text, headerStatus.Active);

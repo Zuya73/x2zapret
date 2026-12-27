@@ -13,6 +13,27 @@ public sealed class SensorChart : FrameworkElement
     private static T Frozen<T>(T value) where T : Freezable { value.Freeze(); return value; }
     private Brush Theme(string key, Color fallback) => TryFindResource(key) as Brush ?? Frozen(new SolidColorBrush(fallback));
 
+    private double? hoverX;
+    private double previousX = double.NaN;
+
+    protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        double x = e.GetPosition(this).X;
+        if (Math.Abs(previousX - x) < 1) return;
+        previousX = x;
+        hoverX = x;
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseLeave(System.Windows.Input.MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        hoverX = null;
+        previousX = double.NaN;
+        InvalidateVisual();
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
@@ -72,7 +93,20 @@ public sealed class SensorChart : FrameworkElement
         dc.DrawEllipse(surface, new Pen(line, 2), At(valid[^1]), 4, 4);
         Text(start.ToLocalTime().ToString("HH:mm:ss"), 8, h + 14);
         Text(end.ToLocalTime().ToString("HH:mm:ss"), Math.Max(8, w - 42), h + 14);
-        ToolTip = $"{end.ToLocalTime():HH:mm:ss} · {SensorStatistics.Format(valid[^1].Value, Kind)}";
+        if (hoverX is double x)
+        {
+            var sample = valid.MinBy(p => Math.Abs(At(p).X - x))!;
+            var point = At(sample);
+            dc.DrawLine(thresholdPen, new(point.X, 8), new(point.X, 8 + h));
+            dc.DrawEllipse(surface, tracePen, point, 4, 4);
+            var legend = new FormattedText($"{sample.At.ToLocalTime():HH:mm:ss}   {SensorStatistics.Format(sample.Value, Kind)}",
+                CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, line,
+                VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            double left = Math.Clamp(point.X - legend.Width / 2, 14, Math.Max(14, w - legend.Width));
+            double top = point.Y > h / 2 ? 18 : h - 24;
+            dc.DrawRoundedRectangle(surface, gridPen, new Rect(left - 6, top - 4, legend.Width + 12, legend.Height + 8), 5, 5);
+            dc.DrawText(legend, new(left, top));
+        }
         void Text(string text, double x, double y) => dc.DrawText(new FormattedText(text, CultureInfo.CurrentCulture,
             FlowDirection.LeftToRight, new Typeface("Segoe UI"), 11, label, VisualTreeHelper.GetDpi(this).PixelsPerDip), new(x, y));
     }

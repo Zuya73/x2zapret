@@ -267,25 +267,69 @@ Function PrepareUpgrade
   ready:
 FunctionEnd
 
+; Only a same-directory upgrade of an installed x2zapret has an existing payload.
+; The temporary directory is owned by this invocation and cleaned up by NSIS.
+Var HasSnapshot
+Var RollbackErrors
+!macro X2Snapshot Relative Index
+  ${If} ${FileExists} "$INSTDIR\${Relative}"
+    System::Call 'kernel32::CopyFileW(w "$INSTDIR\${Relative}", w "$PLUGINSDIR\old-${Index}", i 1) i.r7'
+    StrCmp $7 0 snapshot_failed
+  ${EndIf}
+!macroend
+
+!macro X2Restore Relative Index
+  ${If} ${FileExists} "$PLUGINSDIR\old-${Index}"
+    System::Call 'kernel32::CopyFileW(w "$PLUGINSDIR\old-${Index}", w "$INSTDIR\${Relative}", i 0) i.r7'
+    StrCmp $7 0 0 +2
+    StrCpy $RollbackErrors 1
+  ${EndIf}
+!macroend
+
+Function SnapshotInstalled
+  ReadRegStr $0 HKLM "Software\Z-zapret" "InstallDir"
+  StrCmp $0 "$INSTDIR" 0 done
+  IfFileExists "$INSTDIR\x2zapret.exe" 0 done
+  InitPluginsDir
+  !include "..\artifacts\snapshot-files.nsh"
+  StrCpy $HasSnapshot prepared
+  Return
+  snapshot_failed:
+    MessageBox MB_OK|MB_ICONSTOP "Не удалось создать временную копию установленной версии. Проверьте свободное место и доступ к файлам." /SD IDOK
+    SetErrorLevel 7
+    Abort
+  done:
+FunctionEnd
+
+Function .onInstFailed
+  StrCmp $HasSnapshot 1 0 done
+  StrCpy $RollbackErrors 0
+  !include "..\artifacts\restore-files.nsh"
+  ${If} $RollbackErrors == 1
+    MessageBox MB_OK|MB_ICONSTOP "Часть файлов не удалось восстановить. Повторите установку после закрытия приложения." /SD IDOK
+  ${Else}
+    MessageBox MB_OK|MB_ICONINFORMATION "Прежние файлы приложения восстановлены. Проверьте автозапуск и фоновое подключение после запуска клиента." /SD IDOK
+  ${EndIf}
+  done:
+FunctionEnd
+
 Section "x2zapret" Main
   SetRegView 64
   SetShellVarContext all
   DetailPrint "$(X2Prepare)"
+  Call SnapshotInstalled
   Call PrepareUpgrade
+  ${If} $HasSnapshot == "prepared"
+    StrCpy $HasSnapshot 1
+  ${EndIf}
   DetailPrint "$(X2Copy)"
   SetDetailsPrint listonly
+  ClearErrors
   SetOutPath "$INSTDIR"
   File /r "${PUBLISH_DIR}\*"
-  !include "..\artifacts\upgrade-cleanup.nsh"
-  ; Known files and shortcuts from the former product name only.
-  Delete "$INSTDIR\Z-zapret.exe"
-  Delete "$INSTDIR\Z-zapret.dll"
-  Delete "$INSTDIR\Z-zapret.deps.json"
-  Delete "$INSTDIR\Z-zapret.runtimeconfig.json"
-  Delete "$DESKTOP\Z-zapret.lnk"
-  Delete "$SMPROGRAMS\Z-zapret\Z-zapret.lnk"
-  RMDir "$SMPROGRAMS\Z-zapret"
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  IfErrors 0 +3
+  SetErrorLevel 8
+  Abort
   SetDetailsPrint both
   DetailPrint "$(X2Startup)"
   ClearErrors
@@ -299,6 +343,17 @@ Section "x2zapret" Main
     SetErrorLevel 5
     Abort
   ${EndIf}
+  StrCpy $HasSnapshot 0
+  !include "..\artifacts\upgrade-cleanup.nsh"
+  ; Known files and shortcuts from the former product name only.
+  Delete "$INSTDIR\Z-zapret.exe"
+  Delete "$INSTDIR\Z-zapret.dll"
+  Delete "$INSTDIR\Z-zapret.deps.json"
+  Delete "$INSTDIR\Z-zapret.runtimeconfig.json"
+  Delete "$DESKTOP\Z-zapret.lnk"
+  Delete "$SMPROGRAMS\Z-zapret\Z-zapret.lnk"
+  RMDir "$SMPROGRAMS\Z-zapret"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
   DetailPrint "$(X2Shortcuts)"
   SetDetailsPrint listonly
   CreateDirectory "$SMPROGRAMS\x2zapret"

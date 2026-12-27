@@ -40,27 +40,31 @@ public partial class MainWindow
             StartupConnectSwitch.IsChecked == true ? StartupMode.TrayAndConnect : StartupMode.Tray;
         await Execute(async token =>
         {
-            var previous = settings;
-            var manager = new StartupTaskManager();
-            try
-            {
-                await manager.ApplyAsync(mode, token);
-                var updated = settings with { Startup = mode };
-                preferences.Commit(updated);
-            }
-            catch
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                await manager.ApplyAsync(previous.Startup, timeout.Token);
-                throw;
-            }
+            await CommitStartupAsync(settings with { Startup = mode }, token);
             Log(mode switch
             {
                 StartupMode.Tray => "При входе в Windows x2zapret будет запускаться рядом с часами.",
                 StartupMode.TrayAndConnect => "При входе в Windows x2zapret будет запускаться и включать обход.",
                 _ => "Автозапуск приложения отключён."
             });
-        }, "Сохранение автозапуска");
+        }, "Сохранение автозапуска", writesSettings: true);
+    }
+
+    private async Task CommitStartupAsync(AppSettings next, CancellationToken token)
+    {
+        var previous = settings;
+        var manager = new StartupTaskManager();
+        try
+        {
+            await manager.ApplyAsync(next.Startup, token);
+            preferences.Commit(next);
+        }
+        catch
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await manager.ApplyAsync(previous.Startup, timeout.Token);
+            throw;
+        }
     }
 
     private async void SaveSettings_Click(object sender, RoutedEventArgs e)

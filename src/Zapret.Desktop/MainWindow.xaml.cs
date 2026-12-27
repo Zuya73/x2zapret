@@ -29,7 +29,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<ProbeTarget> targets = [];
     private readonly SettingsSession preferences;
     private readonly RecoveryJournal journal;
-    private readonly UserListEditor lists;
+    private UserListEditor lists;
     private AppSettings settings => preferences.Current;
     private EngineController? engine;
     private EngineFileInUseException? pendingComponents;
@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         lists = new(this.paths.Lists);
         this.preview = preview;
         this.startupLaunch = startupLaunch;
+        workspace = new(preview || paths != null ? null : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "x2zapret", "workspace.json"));
         InitializeComponent();
         LogsPanel.IsVisibleChanged += (_, _) => { if (LogsPanel.IsVisible) RefreshLog(reset: true); };
         PreviewKeyDown += (sender, e) => { if (LogsPanel.IsVisible) LogShortcut(sender, e); };
@@ -78,6 +79,7 @@ public partial class MainWindow : Window
         StatePulse.IsVisibleChanged += (_, _) => UpdateStatePulse();
         SystemParameters.StaticPropertyChanged += MotionPreferencesChanged;
         ThemeManager.Changed += ThemeChanged;
+        InitializeWorkspace();
         SelectPage("Home");
         AppVersionText.Text = "Версия " + UpdateManifest.CurrentVersion.ToString(3);
         if (startupLaunch) ShowInTaskbar = false;
@@ -131,6 +133,7 @@ public partial class MainWindow : Window
             LoadSettings();
             CreateTray();
             ready = true;
+            RefreshMaintenanceControls();
             connectionWanted = engine.IsRunning;
             if (connectionWanted) activeStrategy = (await engine.CaptureAsync(lifetime.Token)).StrategyId;
             LoadUserList();

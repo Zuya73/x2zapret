@@ -53,6 +53,7 @@ public partial class MainWindow
         UpdateDiskControls();
         UpdateExtendedControls();
         UpdateDiagnosticControls();
+        RefreshMaintenanceControls();
         SaveConnectionMonitorButton.IsEnabled = MonitorConnectionSwitch.IsEnabled = AutoReconnectSwitch.IsEnabled = !value;
     }
     private void ShowError(string text)

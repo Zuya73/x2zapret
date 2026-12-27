@@ -19,6 +19,7 @@ public partial class MainWindow
     private void RecordEvent(string message, bool error)
     {
         sessionLog.Append(message, error);
+        CaptureNotice(message, error);
         // Coalesce bursts from worker threads. A hidden log does not need text layout.
         if (Dispatcher.HasShutdownStarted || Interlocked.Exchange(ref logRefreshQueued, 1) != 0) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>

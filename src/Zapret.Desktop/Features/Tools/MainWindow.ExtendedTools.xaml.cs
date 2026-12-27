@@ -34,6 +34,7 @@ public partial class MainWindow
     // Four groups at the top level; "Компьютер" and "Диски" show their own sub-tools in the same row.
     private void HighlightTool(Button active)
     {
+        ShowToolsView(StandardTools);
         bool computer = active == PcToolButton || active == SensorToolButton || active == StartupToolButton, disks = active == DiskToolButton || active == SpaceToolButton;
         if (computer) lastComputerTool = active;
         if (disks) lastDiskTool = active;

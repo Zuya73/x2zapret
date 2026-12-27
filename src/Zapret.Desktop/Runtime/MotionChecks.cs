@@ -138,6 +138,7 @@ internal static class MotionChecks
             window.StartupSwitch.IsChecked = false; window.StartupSwitch.IsChecked = true;
             Require(move.X == 24 && !move.HasAnimatedProperties, "Reduced motion switches controls immediately");
             window.SelectPage("Home");
+            await WorkspaceChecks.RunAsync(window, folder, Require);
             AtomicFile.WriteJson(destination, new { passed = checks.Count, checks });
         }
         finally { Motion.EnabledOverride = preference; window.ApplyMotionPreferences(); }

@@ -10,7 +10,11 @@ public sealed class UpdateClient(HttpClient client)
 
     public static UpdateClient Shared { get; } = new(new HttpClient { Timeout = Timeout.InfiniteTimeSpan });
 
-    public async Task<AppUpdate?> CheckAsync(Version current, CancellationToken cancellationToken)
+    public Task<AppUpdate?> CheckAsync(Version current, CancellationToken cancellationToken) =>
+        FindAsync(current, UpdateChannel.Stable, UpdateTarget.Upgrade, cancellationToken);
+
+    public async Task<AppUpdate?> FindAsync(Version current, UpdateChannel channel, UpdateTarget target,
+        CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(CheckTimeout);
@@ -25,7 +29,7 @@ public sealed class UpdateClient(HttpClient client)
             await response.Content.LoadIntoBufferAsync(MaximumManifestSize, timeout.Token).ConfigureAwait(false);
             string json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
             timeout.Token.ThrowIfCancellationRequested();
-            return UpdateManifest.Parse(json, current);
+            return UpdateManifest.Parse(json, current, channel, target);
         }
         catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
         {

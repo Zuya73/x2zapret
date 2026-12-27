@@ -38,3 +38,12 @@ cleanup += [f'Delete "$INSTDIR\\{safe_relative(path)}"' for path in sorted(obsol
 cleanup += ['RMDir "$INSTDIR\\utils"', 'RMDir "$INSTDIR\\.service"']
 (root / 'artifacts/upgrade-cleanup.nsh').write_text('\n'.join(cleanup) + '\n', encoding='utf-8')
 print(f'Installer tracks {sum(p.is_file() for p in published.rglob("*"))} owned files and {len(obsolete)} obsolete files.')
+
+# Use a private, per-installation scratch directory. Only replace files we successfully
+# backed up. New/foreign files are never deleted during a failed installation.
+owned = sorted(safe_relative(p.relative_to(published)) for p in published.rglob('*') if p.is_file())
+if any("'" in path or len(path) > 400 for path in owned):
+    raise SystemExit('Unsafe restore path.')
+for phase in ('Snapshot', 'Restore'):
+    entries = [f'!insertmacro X2{phase} "{path}" "{i}"' for i, path in enumerate(owned)]
+    (root / f'artifacts/{phase.lower()}-files.nsh').write_text('\n'.join(entries) + '\n', encoding='utf-8')

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Zapret.Core;
+using Zapret.Client.Backups;
 using Zapret.Desktop.Runtime;
 
 namespace Zapret.Desktop;
@@ -27,7 +28,7 @@ public partial class MainWindow
 
     private async Task CheckAutomaticUpdatesAsync()
     {
-        if (!ready || busy || !settings.AutoUpdate || lifetime.IsCancellationRequested) return;
+        if (!ready || busy || !settings.AutoUpdate || lifetime.IsCancellationRequested || UpdateOptions.IsDeferred(DateTimeOffset.UtcNow)) return;
         try { await CheckUpdatesCoreAsync(lifetime.Token, automatic: true); }
         catch (OperationCanceledException) { }
         catch (Exception error) { LogError("Не удалось автоматически проверить обновления: " + error.Message); }
@@ -37,18 +38,19 @@ public partial class MainWindow
     {
         if (checkingUpdate) return;
         checkingUpdate = true;
+        RefreshMaintenanceControls();
         if (!automatic) UpdateStatusText.Text = "Проверяем обновления на GitHub…";
         try
         {
-            var update = await updates.CheckAsync(token);
+            var update = await UpdateClient.Shared.FindAsync(UpdateManifest.CurrentVersion, UpdateOptions.Channel, UpdateTarget.Upgrade, token);
             if (!CanShowResult()) return;
-            bool newVersionFound = update != null && update.Version != availableUpdate?.Version;
+            bool newVersionFound = update != null && update.Tag != availableUpdate?.Tag;
             availableUpdate = update;
             UpdateStatusText.Text = update == null ? "У вас последняя доступная версия: " + UpdateManifest.CurrentVersion.ToString(3) + "." :
-                $"Доступна версия {update.Version.ToString(3)} · {update.Size / 1048576.0:F1} МиБ.";
+                $"Доступна версия {update.Version.ToString(3)}{(update.IsPrerelease ? " (бета)" : "")} · {update.Size / 1048576.0:F1} МиБ.";
             InstallUpdateButton.IsEnabled = !busy && update != null;
             Log(UpdateStatusText.Text);
-            if (automatic && newVersionFound && update != null)
+            if (automatic && newVersionFound && update != null && !Options.Muted.Contains("Обновления"))
                 tray?.ShowBalloonTip(7000, "Обновление x2zapret", "Доступна версия " + update.Version.ToString(3) + ". Откройте настройки, чтобы установить её.", Forms.ToolTipIcon.Info);
         }
         catch (Exception error) when (error is not OperationCanceledException && CanShowResult())
@@ -58,7 +60,7 @@ public partial class MainWindow
                 : "Не удалось проверить обновления на GitHub. Попробуйте ещё раз.";
             throw;
         }
-        finally { checkingUpdate = false; }
+        finally { checkingUpdate = false; RefreshMaintenanceControls(); }
 
         bool CanShowResult() => !lifetime.IsCancellationRequested && !downloadingUpdate && (!automatic || settings.AutoUpdate);
     }
@@ -72,6 +74,7 @@ public partial class MainWindow
             preferences.Commit(updated);
             if (settings.AutoUpdate) { updateTimer.Start(); _ = CheckAutomaticUpdatesAsync(); }
             else updateTimer.Stop();
+            RefreshMaintenanceControls();
             StatusText.Text = settings.AutoUpdate ? "Автоматическая проверка обновлений включена." : "Автоматическая проверка обновлений отключена.";
         }
         catch (Exception error) { ShowError(UserMessages.Error(error)); }
@@ -97,8 +100,22 @@ public partial class MainWindow
     private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
     {
         if (!ready || busy || availableUpdate is not { } update) return;
-        if (MessageBox.Show(this, $"Скачать и установить x2zapret {update.Version.ToString(3)}? Во время установки x2zapret закроется, а обход временно остановится. Настройки и списки сохранятся.",
-            "Обновление x2zapret", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await InstallVersionAsync(update, UpdateTarget.Upgrade);
+    }
+
+    private async Task InstallVersionAsync(AppUpdate update, UpdateTarget target)
+    {
+        if (!ready || busy || checkingUpdate || preview) return;
+        string action = target switch
+        {
+            UpdateTarget.PreviousStable => "Вернуться к версии",
+            UpdateTarget.ReinstallStable => "Переустановить версию",
+            _ => update.IsPrerelease ? "Установить тестовую версию" : "Установить версию"
+        };
+        if (MessageBox.Show(this, $"{action} {update.Version.ToString(3)} ({update.Size / 1048576d:F1} МиБ)?\n\n" +
+            "Перед запуском мастера будет создана копия сохранённых настроек и списков. Несохранённые правки будут потеряны. " +
+            "Программа закроется, обход временно остановится. Для замены версии выберите ту же папку.",
+            "Обновление x2zapret", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         downloadingUpdate = true;
         try
         {
@@ -131,6 +148,14 @@ public partial class MainWindow
                     ticker.Stop();
                     RenderUpdateProgress(new(update.Size, update.Size), rate.Sample(update.Size, transfer.Elapsed));
                     CancelUpdateButton.IsEnabled = false;
+                    UpdateStatusText.Text = "Сохраняем настройки и списки…";
+                    var store = new BackupStore(paths.Root);
+                    var current = settings;
+                    string copy = await Task.Run(() => store.Save(store.Capture(current), BackupReason.BeforeUpdate), timeout.Token);
+                    Log($"Создана резервная копия перед установкой версии {update.Version.ToString(3)}.");
+                    RefreshBackupHistory(copy);
+                    using var verified = await UpdateDownloader.OpenVerifiedAsync(installer, update, timeout.Token);
+                    timeout.Token.ThrowIfCancellationRequested();
                     UpdateStatusText.Text = "Установщик проверен. Открываем мастер установки…";
                     // The installer waits for this process and records the service state before stopping it.
                     var launch = new ProcessStartInfo(installer) { UseShellExecute = true };
@@ -158,7 +183,7 @@ public partial class MainWindow
                     ticker.Stop();
                     if (!exitRequested || token.IsCancellationRequested) UpdateDownloadPanel.Visibility = Visibility.Collapsed;
                 }
-            }, "Загрузка обновления");
+            }, "Загрузка обновления", writesSettings: true);
         }
         finally { downloadingUpdate = false; CancelUpdateButton.IsEnabled = false; }
     }

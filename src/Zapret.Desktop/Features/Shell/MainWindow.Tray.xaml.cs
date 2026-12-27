@@ -42,7 +42,7 @@ public partial class MainWindow
         { SelectPage("Settings"); ShowFromTray(); });
     }
 
-    private void ShowFromTray() { ShowInTaskbar = true; WindowState = WindowState.Normal; Show(); Activate(); }
+    private void ShowFromTray() { if (miniWindow != null) { miniWindow.Close(); return; } ShowInTaskbar = true; WindowState = WindowState.Normal; Show(); Activate(); }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {

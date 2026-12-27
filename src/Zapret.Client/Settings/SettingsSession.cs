@@ -5,6 +5,7 @@ namespace Zapret.Client.Settings;
 /// <summary>Single owner of the current settings on the client thread. Publish changes only after the atomic write.</summary>
 public sealed class SettingsSession(string path)
 {
+    public bool Exists => File.Exists(path);
     public AppSettings Current { get; private set; } = new();
 
     public void Load(IReadOnlyList<Strategy> strategies, IReadOnlyList<string> fakes, Action<string> log)

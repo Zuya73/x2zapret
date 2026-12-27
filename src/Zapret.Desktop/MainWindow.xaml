@@ -10,16 +10,20 @@
         <TextBlock Text="x2zapret" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button x:Name="SidebarAction" Content="&#xE700;" Style="{StaticResource WindowButton}" AutomationProperties.Name="Свернуть или раскрыть меню" ToolTip="Свернуть или раскрыть меню" Click="Sidebar_Click" />
+        <Button x:Name="SearchAction" Content="&#xE721;" Style="{StaticResource WindowButton}" AutomationProperties.Name="Поиск по приложению (Ctrl+K)" ToolTip="Поиск по приложению (Ctrl+K)" Click="Search_Click" />
+        <Button x:Name="NoticesAction" Content="&#xEA8F;" Style="{StaticResource WindowButton}" AutomationProperties.Name="Уведомления" ToolTip="Уведомления" Click="Notices_Click" />
+        <Button x:Name="CompactAction" Content="&#xE8A7;" Style="{StaticResource WindowButton}" AutomationProperties.Name="Мини-окно" ToolTip="Мини-окно" Click="Compact_Click" />
         <Button Content="&#xE921;" Style="{StaticResource WindowButton}" AutomationProperties.Name="Свернуть" ToolTip="Свернуть" Click="Minimize_Click" />
         <Button x:Name="MaximizeButton" Content="&#xE922;" Style="{StaticResource WindowButton}" AutomationProperties.Name="Развернуть или восстановить" ToolTip="Развернуть" Click="Maximize_Click" />
         <Button Content="&#xE8BB;" Style="{StaticResource WindowCloseButton}" AutomationProperties.Name="Закрыть" ToolTip="Закрыть" Click="Close_Click" />
       </StackPanel>
     </Grid>
   <Grid Grid.Row="1" Background="{DynamicResource BackgroundBrush}">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="248" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="MenuWidth" Width="248" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
     <Border Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
       <DockPanel Margin="16,18,16,18">
-        <StackPanel DockPanel.Dock="Top" Margin="8,0,8,26">
+        <StackPanel x:Name="BrandHeader" DockPanel.Dock="Top" Margin="8,0,8,26">
           <StackPanel Orientation="Horizontal">
             <Image Source="{DynamicResource BrandMark}" Height="30" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
             <Border Width="1" Height="26" Background="{DynamicResource LineStrongBrush}" Margin="12,0" VerticalAlignment="Center" />
@@ -59,6 +63,7 @@
       <Grid x:Name="PageHeading" Margin="0,0,0,24">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
         <StackPanel><TextBlock x:Name="PageTitle" Text="Обзор" FontFamily="{StaticResource DisplayFont}" FontSize="32" FontWeight="SemiBold" /><TextBlock x:Name="PageSubtitle" Text="Управляйте обходом и проверяйте доступ к сервисам." Style="{StaticResource Muted}" Margin="0,4,0,0" /></StackPanel>
+        <Button x:Name="LibraryButton" Grid.Column="1" Visibility="Collapsed" Content="Каталог инструментов" VerticalAlignment="Top" Margin="12,4,0,0" Click="Library_Click" />
         <Border x:Name="HeaderStatus" Grid.Column="1" VerticalAlignment="Top" Margin="16,6,0,0" BorderBrush="{DynamicResource LineStrongBrush}" BorderThickness="1" CornerRadius="16" Padding="12,7,14,7" Background="{DynamicResource PanelBrush}">
           <StackPanel Orientation="Horizontal"><Ellipse x:Name="HeaderStatusDot" Width="7" Height="7" Fill="{DynamicResource SubtleBrush}" VerticalAlignment="Center" Margin="0,0,9,0" /><TextBlock x:Name="HeaderStatusText" Text="ПОДГОТОВКА" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" /></StackPanel>
         </Border>
@@ -73,6 +78,10 @@
       <Border Grid.Row="2" ClipToBounds="True"><ScrollViewer x:Name="PageScroll" ui:SmoothScroll.Enabled="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0">
         <Grid>
           <StackPanel x:Name="HomePanel">
+            <Border x:Name="WelcomeHint" Style="{StaticResource Card}" Visibility="Collapsed" Padding="16">
+              <WrapPanel><Button Content="Настроить x2zapret" Tag="welcome" Click="Widget_Click" Style="{StaticResource ChipActive}" />
+                <Button Content="Пропустить" Click="SkipWelcome_Click" Style="{StaticResource Chip}" /></WrapPanel>
+            </Border>
             <Border x:Name="HeroCard" Background="{DynamicResource HeroBrush}" CornerRadius="20" BorderBrush="{DynamicResource LineStrongBrush}" BorderThickness="1" Margin="0,0,0,16" ui:Motion.Kind="Card">
               <Grid MinHeight="250">
                 <Rectangle Fill="{DynamicResource GrainBrush}" Opacity="0.7" RadiusX="20" RadiusY="20" IsHitTestVisible="False" />
@@ -112,6 +121,22 @@
                 </Grid>
               </Grid>
             </Border>
+            <StackPanel x:Name="WidgetStack">
+            <Border x:Name="MonitorWidget" Style="{StaticResource Card}" Visibility="Collapsed">
+              <StackPanel><TextBlock Text="Мониторинг" Style="{StaticResource Heading}" />
+                <TextBlock x:Name="LiveSummary" Style="{StaticResource Muted}" />
+                <Button Content="Открыть датчики" Click="Widget_Click" Tag="sensors" HorizontalAlignment="Left" Margin="0,14,0,0" />
+              </StackPanel>
+            </Border>
+            <Border x:Name="DrivesWidget" Style="{StaticResource Card}" Visibility="Collapsed">
+              <StackPanel><TextBlock Text="Свободное место" Style="{StaticResource Heading}" />
+                <TextBlock x:Name="DriveSummary" Style="{StaticResource Muted}" />
+                <Button Content="Анализ места" Click="Widget_Click" Tag="space" HorizontalAlignment="Left" Margin="0,14,0,0" />
+              </StackPanel>
+            </Border>
+            <Border x:Name="FavoritesWidget" Style="{StaticResource Card}" Visibility="Collapsed">
+              <StackPanel><TextBlock Text="Избранное" Style="{StaticResource Heading}" /><WrapPanel x:Name="FavoriteActions" /></StackPanel>
+            </Border>
             <Grid x:Name="QuickCards">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -128,8 +153,8 @@
                 <TextBlock x:Name="ServiceText" Text="Служба Windows поддерживает обход после выхода из x2zapret." Style="{StaticResource Muted}" Margin="0,8,0,20" />
               </DockPanel></Border>
             </Grid>
-            <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Профиль подключения" Style="{StaticResource Heading}" /><ComboBox x:Name="HomeStrategyPicker" SelectionChanged="HomeStrategy_Changed" AutomationProperties.Name="Профиль подключения" /><TextBlock x:Name="StrategyDescription" Style="{StaticResource Muted}" Margin="0,12,0,0" /><Border Style="{StaticResource Divider}" Margin="0,18,0,14" /><TextBlock Text="Проверка доступности показывает ответы серверов. Видео и голосовой чат проверяйте в самих сервисах." Style="{StaticResource Muted}" Foreground="{DynamicResource SubtleBrush}" FontSize="12" LineHeight="19" /></StackPanel></Border>
-            <Border Style="{StaticResource Card}">
+            <Border x:Name="ProfileWidget" Style="{StaticResource Card}"><StackPanel><TextBlock Text="Профиль подключения" Style="{StaticResource Heading}" /><ComboBox x:Name="HomeStrategyPicker" SelectionChanged="HomeStrategy_Changed" AutomationProperties.Name="Профиль подключения" /><TextBlock x:Name="StrategyDescription" Style="{StaticResource Muted}" Margin="0,12,0,0" /><Border Style="{StaticResource Divider}" Margin="0,18,0,14" /><TextBlock Text="Проверка доступности показывает ответы серверов. Видео и голосовой чат проверяйте в самих сервисах." Style="{StaticResource Muted}" Foreground="{DynamicResource SubtleBrush}" FontSize="12" LineHeight="19" /></StackPanel></Border>
+            <Border x:Name="TelegramWidget" Style="{StaticResource Card}">
               <StackPanel>
                 <TextBlock Text="Telegram Desktop" Style="{StaticResource Heading}" />
                 <TextBlock x:Name="TelegramProxyStatus" Text="Для Telegram Desktop используется прокси от Flowseal. При первом запуске потребуется скачать около 21 МиБ." Style="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite" />
@@ -140,6 +165,9 @@
                 </WrapPanel>
               </StackPanel>
             </Border>
+            </StackPanel>
+            <WrapPanel><Button Content="Настроить обзор" Click="Widget_Click" Tag="dashboard" Style="{StaticResource Chip}" />
+              <Button Content="Каталог X2 Tools" Click="Library_Click" Style="{StaticResource Chip}" /></WrapPanel>
           </StackPanel>
           <StackPanel x:Name="TestsPanel" Visibility="Collapsed">
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Подбор профиля подключения" Style="{StaticResource Heading}" /><TextBlock Text="Сначала проверим соединение без обхода, затем сравним профили и перепроверим лучшие." Style="{StaticResource Muted}" /><Grid Margin="0,20,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="12" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><ComboBox x:Name="TestModePicker" ToolTip="Быстрый режим проверяет до пяти профилей, полный — все. Режим DPI проверяет передачу тестовых данных." SelectedIndex="0"><ComboBoxItem Content="Быстрый · 5 профилей" /><ComboBoxItem x:Name="FullTestModeItem" Content="Полный · все профили" /><ComboBoxItem Content="Передача данных · DPI" /></ComboBox><Button x:Name="StartTestsButton" Grid.Column="2" Content="Начать проверку" Style="{StaticResource Primary}" Click="StartTests_Click" /><Button x:Name="CancelTestsButton" Grid.Column="4" Content="Отменить" IsEnabled="False" Click="CancelTests_Click" /></Grid><CheckBox x:Name="OnlySelectedCheck" Content="Проверить только выбранный профиль" /><TextBlock Text="Во время подбора соединение может ненадолго прерваться. Результаты относятся к текущей сети." Style="{StaticResource Muted}" FontSize="12" Margin="0,8,0,0" /></StackPanel></Border>
@@ -244,6 +272,11 @@
             </Border>
           </StackPanel>
           <StackPanel x:Name="SettingsPanel" Visibility="Collapsed">
+            <WrapPanel Margin="0,0,0,8">
+              <Button Content="Центр обновлений" Tag="updates" Click="Widget_Click" Style="{StaticResource Chip}" />
+              <Button Content="Резервные копии" Tag="backups" Click="Widget_Click" Style="{StaticResource Chip}" />
+              <Button Content="Быстрая настройка" Tag="welcome" Click="Widget_Click" Style="{StaticResource Chip}" />
+            </WrapPanel>
             <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="240" /></Grid.ColumnDefinitions>
               <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="Оформление" Style="{StaticResource Heading}" Margin="0,0,0,6" /><TextBlock Text="Режим «Как в Windows» использует системную тему." Style="{StaticResource Muted}" FontSize="12" LineHeight="19" /></StackPanel>
               <ComboBox x:Name="ThemePicker" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="ThemePicker_Changed" AutomationProperties.Name="Оформление программы"><ComboBoxItem Content="Тёмная" Tag="Dark" /><ComboBoxItem Content="Светлая" Tag="Light" /><ComboBoxItem Content="Как в Windows" Tag="System" /></ComboBox>
@@ -312,6 +345,25 @@
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Обновления и обслуживание" Style="{StaticResource Heading}" /><WrapPanel><Button x:Name="UpdateIpSetButton" Content="Обновить список IP-адресов" Click="UpdateIpSet_Click" Margin="0,0,10,10" /><Button x:Name="UpdateHostsButton" Content="Обновить адреса в hosts" Click="UpdateHosts_Click" Margin="0,0,10,10" /><Button x:Name="RemoveHostsButton" Content="Удалить записи x2zapret из hosts" Click="RemoveHosts_Click" Margin="0,0,10,10" /><Button Content="Открыть страницу загрузки" Click="Releases_Click" Margin="0,0,10,10" /></WrapPanel><TextBlock Text="Основные файлы обхода обновляются вместе с программой. Ваши списки сайтов хранятся отдельно и сохраняются при обновлении." Style="{StaticResource Muted}" FontSize="12" /></StackPanel></Border>
           </StackPanel>
           <StackPanel x:Name="ToolsPanel" Visibility="Collapsed">
+            <StackPanel x:Name="CatalogView" Visibility="Collapsed">
+              <Border Style="{StaticResource Card}" Padding="18">
+                <StackPanel>
+                  <TextBlock Text="Поиск по приложению" Style="{StaticResource Heading}" />
+                  <TextBox x:Name="CatalogSearch" AutomationProperties.Name="Поиск по приложению" TextChanged="CatalogSearch_Changed" PreviewKeyDown="CatalogSearch_KeyDown" />
+                  <WrapPanel x:Name="CatalogCategories" Margin="0,14,0,0" />
+                  <TextBlock x:Name="CatalogCount" Style="{StaticResource Muted}" Margin="0,8,0,0" />
+                </StackPanel>
+              </Border>
+              <StackPanel x:Name="CatalogResults" />
+            </StackPanel>
+            <StackPanel x:Name="ModuleView" Visibility="Collapsed">
+              <DockPanel Margin="0,0,0,16">
+                <Button x:Name="ModuleStar" DockPanel.Dock="Right" Click="ModuleStar_Click" Style="{StaticResource Chip}" />
+                <TextBlock x:Name="ModuleHeading" Style="{StaticResource Heading}" VerticalAlignment="Center" />
+              </DockPanel>
+              <ContentControl x:Name="ToolSurface" HorizontalContentAlignment="Stretch" />
+            </StackPanel>
+            <StackPanel x:Name="StandardTools">
             <DockPanel Margin="0,0,0,16">
               <Button x:Name="AdvancedToolsButton" DockPanel.Dock="Right" Style="{StaticResource Chip}" Margin="8,0,0,8" Padding="11,8" Click="AdvancedTools_Click" ToolTip="Показать дополнительные настройки и инструменты" AutomationProperties.Name="Показать возможности для опытных пользователей"><TextBlock Text="&#xE713;" Style="{StaticResource Icon}" FontSize="13" /></Button>
               <WrapPanel>
@@ -435,7 +487,10 @@
               <Border Style="{StaticResource Card}" Padding="22"><StackPanel>
                 <TextBlock Text="Графики датчиков" Style="{StaticResource Heading}" />
                 <ComboBox x:Name="SensorPicker" SelectionChanged="Sensor_Changed" AutomationProperties.Name="Датчик на графике" Margin="0,0,0,12" />
-                <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock x:Name="SensorValueText" Text="—" FontSize="30" FontFamily="{StaticResource MonoFont}" /><TextBlock x:Name="SensorRangeText" Grid.Column="1" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" FontSize="11" /></Grid>
+                <WrapPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="SensorValueText" Text="—" FontSize="30" FontFamily="{StaticResource MonoFont}" Margin="0,0,14,0" />
+                  <TextBlock x:Name="SensorRangeText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="11" />
+                </WrapPanel>
                 <ui:SensorChart x:Name="SensorPlot" Height="200" Margin="0,0,0,12" />
                 <CheckBox x:Name="SensorRecordCheck" ToolTip="Сбор продолжится в других вкладках и при сворачивании к значку рядом с часами. При полном выходе история исчезнет — сохраните таблицу CSV, если она нужна." Content="Продолжать сбор при переключении вкладок и сворачивании" Checked="RecordSensors_Changed" Unchecked="RecordSensors_Changed" Margin="0,0,0,10" />
                 <WrapPanel Margin="0,0,0,10"><Button x:Name="SensorCsvButton" Content="Сохранить таблицу CSV" Click="ExportSensors_Click" Margin="0,0,8,6" Visibility="Collapsed" /><Button Content="Очистить историю" Click="ClearSensors_Click" Margin="0,0,0,6" /></WrapPanel>
@@ -500,6 +555,11 @@
                 <TextBlock Text="DNS-сервер" Style="{StaticResource Heading}" />
                 <TextBlock Text="DNS помогает найти IP-адрес сайта. Если текущий DNS не отвечает, попробуйте другой сервер." Style="{StaticResource Muted}" FontSize="12" LineHeight="19" Margin="0,0,0,14" />
                 <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="0,0,0,14"><StackPanel><TextBlock Text="СЕЙЧАС ИСПОЛЬЗУЕТСЯ" Style="{StaticResource Caption}" Margin="0,0,0,6" /><TextBlock x:Name="DnsCurrentText" Text="Определяем…" TextWrapping="Wrap" FontSize="13" LineHeight="20" /></StackPanel></Border>
+                <WrapPanel>
+                  <TextBox x:Name="DnsLookupHost" Text="example.org" MaxLength="253" Width="232" Margin="0,0,8,8" AutomationProperties.Name="Домен для проверки DNS" />
+                  <Button x:Name="DnsLookupButton" Content="Проверить ответ DNS" Click="DnsLookup_Click" Margin="0,0,8,8" />
+                </WrapPanel>
+                <TextBlock x:Name="DnsLookupResult" Text="Проверка использует системную службу DNS и её кэш." Style="{StaticResource Muted}" Margin="0,0,0,12" />
                 <WrapPanel><Button x:Name="DnsCloudflareButton" Content="Cloudflare · 1.1.1.1" Tag="cloudflare" Click="SetDns_Click" Margin="0,0,8,8" /><Button x:Name="DnsGoogleButton" Content="Google · 8.8.8.8" Tag="google" Click="SetDns_Click" Margin="0,0,8,8" /><Button x:Name="DnsAutoButton" Content="Получать DNS автоматически" Tag="auto" Click="SetDns_Click" Margin="0,0,8,8" /><Button x:Name="DnsRefreshButton" Content="&#xE72C;" FontFamily="{StaticResource IconFont}" FontWeight="Normal" Padding="13,11" ToolTip="Обновить" AutomationProperties.Name="Обновить сведения о DNS" Click="RefreshDns_Click" Margin="0,0,0,8" /></WrapPanel>
                 <TextBlock Text="Настройка применяется к активным подключениям. VPN может использовать собственный DNS." Style="{StaticResource Muted}" Foreground="{DynamicResource SubtleBrush}" FontSize="11" LineHeight="17" Margin="0,4,0,0" />
               </StackPanel></Border>
@@ -562,6 +622,7 @@
               <TextBlock Text="Как работает таймер" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
               <TextBlock Text="• От 1 минуты до 7 дней. Отменить можно до начала выключения.&#x0a;• Windows не будет принудительно закрывать программы. Несохранённые документы могут задержать выключение.&#x0a;• Сон срабатывает, только если он разрешён в настройках электропитания Windows.&#x0a;• Компьютер должен быть включён, пользователь — оставаться в системе. Таймер не будит ПК и не срабатывает позже пропущенного времени после сна или перезагрузки." Style="{StaticResource TimerMuted}" FontSize="12" />
             </StackPanel></Border>
+            </StackPanel>
             </StackPanel>
           </StackPanel>
           <StackPanel x:Name="LogsPanel" Visibility="Collapsed">

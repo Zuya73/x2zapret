@@ -25,12 +25,15 @@ public static class UpdateManifest
         uri.UserInfo.Length == 0 && (uri.AbsolutePath.StartsWith(DownloadPrefix, StringComparison.Ordinal) ||
             uri.AbsolutePath.StartsWith(LegacyDownloadPrefix, StringComparison.Ordinal));
 
-    public static AppUpdate? Parse(string json, Version current)
+    public static AppUpdate? Parse(string json, Version current) =>
+        Parse(json, current, UpdateChannel.Stable, UpdateTarget.Upgrade);
+
+    public static AppUpdate? Parse(string json, Version current, UpdateChannel channel, UpdateTarget target)
     {
         try
         {
             using var document = JsonDocument.Parse(json);
-            return ParseReleases(document.RootElement, current);
+            return ParseReleases(document.RootElement, current, channel, target);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         {
@@ -38,32 +41,53 @@ public static class UpdateManifest
         }
     }
 
-    private static AppUpdate? ParseReleases(JsonElement releases, Version current)
+    private static AppUpdate? ParseReleases(JsonElement releases, Version current, UpdateChannel channel, UpdateTarget target)
     {
-        var candidates = new List<(Version Version, string Tag, JsonElement Release)>();
+        var candidates = new List<(Version Version, string Tag, bool Preview, int Sequence, JsonElement Release)>();
         foreach (var release in releases.EnumerateArray())
         {
-            if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean()) continue;
+            if (release.GetProperty("draft").GetBoolean()) continue;
             string tag = release.GetProperty("tag_name").GetString() ?? "";
-            var match = Regex.Match(tag, @"^desktop-v([0-9]+\.[0-9]+\.[0-9]+)\z", RegexOptions.CultureInvariant);
-            if (match.Success && Version.TryParse(match.Groups[1].Value, out var version) && version > current)
-                candidates.Add((version, tag, release));
+            var match = Regex.Match(tag, @"^desktop-v([0-9]+\.[0-9]+\.[0-9]+)(?:-(beta|preview|rc)(?:\.([0-9]+))?)?\z",
+                RegexOptions.CultureInvariant);
+            if (!match.Success || !Version.TryParse(match.Groups[1].Value, out var version)) continue;
+            bool preview = release.GetProperty("prerelease").GetBoolean() || match.Groups[2].Success;
+            if (preview && (channel != UpdateChannel.Beta || target != UpdateTarget.Upgrade)) continue;
+            bool eligible = target switch
+            {
+                UpdateTarget.Upgrade => version > current,
+                UpdateTarget.PreviousStable => version < current,
+                UpdateTarget.ReinstallStable => version == current,
+                _ => false
+            };
+            if (!eligible) continue;
+            int.TryParse(match.Groups[3].Value, out int sequence);
+            candidates.Add((version, tag, preview, sequence, release));
         }
         if (candidates.Count == 0) return null;
-        var latest = candidates.OrderByDescending(x => x.Version).First();
+        var latest = candidates.OrderByDescending(x => x.Version).ThenBy(x => x.Preview)
+            .ThenByDescending(x => x.Sequence).First();
         string filename = $"x2zapret-Setup-{latest.Version.ToString(3)}-x64.exe";
-        string assetPath = $"{latest.Tag}/{filename}";
+        string taggedName = $"x2zapret-Setup-{latest.Tag["desktop-v".Length..]}-x64.exe";
         foreach (var asset in latest.Release.GetProperty("assets").EnumerateArray())
         {
-            if (asset.GetProperty("name").GetString() != filename) continue;
+            string? name = asset.GetProperty("name").GetString();
+            if (name != filename && name != taggedName) continue;
+            string assetPath = $"{latest.Tag}/{name}";
             if (!Uri.TryCreate(asset.GetProperty("browser_download_url").GetString(), UriKind.Absolute, out var uri) ||
                 !TrustedDownload(uri) || (uri.AbsolutePath != DownloadPrefix + assetPath && uri.AbsolutePath != LegacyDownloadPrefix + assetPath))
                 throw new InvalidDataException("Адрес установщика не соответствует выпуску x2zapret. Скачивание остановлено.");
             long size = asset.GetProperty("size").GetInt64();
             string digest = asset.TryGetProperty("digest", out var value) ? value.GetString() ?? "" : "";
             if (size is < 4096 or > MaximumInstallerSize || !Regex.IsMatch(digest, @"^sha256:[0-9a-fA-F]{64}\z"))
-                throw new InvalidDataException("Не хватает данных для проверки установщика. Обновление пока недоступно; повторите проверку позже.");
-            return new(latest.Version, latest.Tag, uri, size, digest[7..].ToLowerInvariant());
+                throw new InvalidDataException("Не хватает данных для проверки установщика. Обновление пока недоступно. Повторите проверку позже.");
+            string notes = latest.Release.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String
+                ? body.GetString()!.Trim() : "";
+            return new(latest.Version, latest.Tag, uri, size, digest[7..].ToLowerInvariant())
+            {
+                IsPrerelease = latest.Preview,
+                Notes = notes.Length > 4000 ? notes[..4000] + "…" : notes
+            };
         }
         throw new InvalidDataException($"В релизе {latest.Tag} отсутствует установщик {filename}.");
     }

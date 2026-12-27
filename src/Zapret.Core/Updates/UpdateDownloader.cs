@@ -16,6 +16,7 @@ public static class UpdateDownloader
         string filename = $"x2zapret-Setup-{update.Version.ToString(3)}-x64.exe";
         string folder = Path.Combine(cacheDirectory, update.Sha256.ToLowerInvariant());
         string destination = Path.Combine(folder, filename);
+        RejectLinkedPath(destination);
         byte[] expectedHash = Convert.FromHexString(update.Sha256);
         if (await IsVerifiedAsync(destination, update.Size, expectedHash, cancellationToken))
         {
@@ -60,6 +61,7 @@ public static class UpdateDownloader
                 if (header.ReadByte() != 'M' || header.ReadByte() != 'Z') throw new InvalidDataException("Вместо установщика получен другой файл. Установка отменена; попробуйте загрузить обновление позже.");
             cancellationToken.ThrowIfCancellationRequested();
             Directory.CreateDirectory(folder);
+            RejectLinkedPath(destination);
             File.Move(partial, destination, overwrite: true);
             RemoveLegacyCopies(cacheDirectory, filename);
             return destination;
@@ -70,15 +72,45 @@ public static class UpdateDownloader
         }
     }
 
+    // Keep this read handle open through Process.Start so the installer cannot be replaced after verification on Windows.
+    public static async Task<FileStream> OpenVerifiedAsync(string path, AppUpdate update, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        RejectLinkedPath(path);
+        if (Path.GetFileName(path) != $"x2zapret-Setup-{update.Version.ToString(3)}-x64.exe" ||
+            !UpdateManifest.TrustedDownload(update.DownloadUrl) || update.Size is < 4096 or > UpdateManifest.MaximumInstallerSize)
+            throw new InvalidDataException("Не удалось подтвердить путь установщика.");
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+        try
+        {
+            if (!await VerifyAsync(stream, update.Size, Convert.FromHexString(update.Sha256), token).ConfigureAwait(false))
+                throw new InvalidDataException("Файл установщика изменился. Запуск отменён.");
+            return stream;
+        }
+        catch { stream.Dispose(); throw; }
+    }
+
+    private static void RejectLinkedPath(string path)
+    {
+        for (FileSystemInfo? item = new FileInfo(path); item != null; item = Directory.GetParent(item.FullName))
+            if (item.Exists && item.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("В каталоге обновлений обнаружена ссылка. Установка остановлена.");
+    }
+
+    private static async Task<bool> VerifyAsync(FileStream stream, long size, byte[] hash, CancellationToken token)
+    {
+        if (stream.Length != size || stream.ReadByte() != 'M' || stream.ReadByte() != 'Z') return false;
+        stream.Position = 0;
+        return CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false), hash);
+    }
+
     private static async Task<bool> IsVerifiedAsync(string path, long size, byte[] hash, CancellationToken token)
     {
         try
         {
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.Read | FileShare.Delete, 65536, useAsync: true);
-            if (stream.Length != size || stream.ReadByte() != 'M' || stream.ReadByte() != 'Z') return false;
-            stream.Position = 0;
-            return CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(stream, token), hash);
+            return await VerifyAsync(stream, size, hash, token);
         }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }

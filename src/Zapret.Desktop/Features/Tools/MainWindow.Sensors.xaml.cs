@@ -24,12 +24,12 @@ public partial class MainWindow
     private void RefreshGraphClock()
     {
         if (!extendedInitialized || preview) return;
-        if (graphRecording || SensorToolPanel.IsVisible) { graphClock.Start(); _ = SampleGraphAsync(); }
+        if (graphRecording || SensorToolPanel.IsVisible || DashboardVisible) { graphClock.Start(); _ = SampleGraphAsync(); }
         else { graphClock.Stop(); graphCancellation?.Cancel(); graphHardware.Stop(); }
     }
     private async Task SampleGraphAsync()
     {
-        if (graphSampling || busy || pcExporting || lifetime.IsCancellationRequested || !graphRecording && !SensorToolPanel.IsVisible) return;
+        if (graphSampling || busy || pcExporting || lifetime.IsCancellationRequested || !graphRecording && !SensorToolPanel.IsVisible && !DashboardVisible) return;
         graphSampling = true;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); graphCancellation = cancellation;
         try
@@ -55,10 +55,11 @@ public partial class MainWindow
                 {
                     string message = reading.Device + " · " + reading.Name + ": " + SensorStatistics.Format(value, reading.Kind);
                     Log("Датчики: превышен порог. " + message);
-                    tray?.ShowBalloonTip(6000, "x2zapret · датчики", message, System.Windows.Forms.ToolTipIcon.Warning);
+                    if (!Options.Muted.Contains("Датчики")) tray?.ShowBalloonTip(6000, "x2zapret · датчики", message, System.Windows.Forms.ToolTipIcon.Warning);
                 }
             }
             if (settings.OverheatAlert) CheckOverheat(readings);
+            RefreshDashboard(live);
             RenderSensorHistory();
         }
         catch (OperationCanceledException) { }
@@ -83,7 +84,7 @@ public partial class MainWindow
         }
         if ((SensorPicker.SelectedItem as SensorSeries)?.Id != id) Sensor_Changed(this, new SelectionChangedEventArgs(Selector.SelectionChangedEvent, Array.Empty<object>(), Array.Empty<object>()));
         RenderSensorChart(); RenderSensorTiles(series);
-        SensorStatusText.Text = $"Датчиков: {series.Count} · обновление раз в 2 с · история за час" + (graphRecording ? " · сбор продолжается при сворачивании" : " · сбор только в этом разделе") + graphDriverNote;
+        SensorStatusText.Text = $"Датчиков: {series.Count} · обновление раз в 2 с · история за час" + (graphRecording ? " · сбор продолжается при сворачивании" : " · сбор при открытом мониторинге") + graphDriverNote;
     }
     private void RenderSensorChart()
     {
@@ -99,7 +100,7 @@ public partial class MainWindow
         SensorPlot.InvalidateVisual();
         SensorValueText.Text = sensorHistory.CurrentValue(sensor.Id, DateTimeOffset.UtcNow) is double value
             ? SensorStatistics.Format(value, sensor.Kind) : "—";
-        SensorRangeText.Text = points.Count == 0 ? "" : $"Мин. {SensorStatistics.Format(points.Min(p => p.Value), sensor.Kind)} · Макс. {SensorStatistics.Format(points.Max(p => p.Value), sensor.Kind)}";
+        SensorRangeText.Text = points.Count == 0 ? "" : $"Мин. {SensorStatistics.Format(points.Min(p => p.Value), sensor.Kind)} · Сред. {SensorStatistics.Format(points.Average(p => p.Value), sensor.Kind)} · Макс. {SensorStatistics.Format(points.Max(p => p.Value), sensor.Kind)}";
     }
     private void RenderSensorTiles(IReadOnlyList<SensorSeries> series)
     {
@@ -138,7 +139,7 @@ public partial class MainWindow
                 !sensorAlerts.Observe("x2.overheat." + series.Id, celsius, SensorTiles.OverheatCelsius, DateTimeOffset.UtcNow)) continue;
             string message = $"{device} нагрелся до {celsius:0} °C. Проверьте охлаждение и закройте тяжёлые программы.";
             Log("Датчики: перегрев. " + message);
-            tray?.ShowBalloonTip(7000, "x2zapret · перегрев", message, System.Windows.Forms.ToolTipIcon.Warning);
+            if (!Options.Muted.Contains("Датчики")) tray?.ShowBalloonTip(7000, "x2zapret · перегрев", message, System.Windows.Forms.ToolTipIcon.Warning);
         }
     }
     private void OverheatAlert_Changed(object sender, RoutedEventArgs e)

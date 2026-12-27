@@ -63,6 +63,32 @@ public partial class MainWindow
         catch (NetworkInformationException error) { DnsCurrentText.Text = "Не удалось получить сведения о DNS: " + error.Message; }
     }
 
+    private async void DnsLookup_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy || preview || !ready) return;
+        string host = DnsLookupHost.Text.Trim();
+        if (Uri.CheckHostName(host) != UriHostNameType.Dns || !host.Contains('.'))
+        {
+            DnsLookupResult.Text = "Введите полное доменное имя без протокола и порта.";
+            return;
+        }
+        DnsLookupButton.IsEnabled = false;
+        DnsLookupResult.Text = "Ожидаем ответ…";
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var ips = await System.Net.Dns.GetHostAddressesAsync(host, limit.Token);
+            DnsLookupResult.Text = $"{host} · {clock.Elapsed.TotalMilliseconds:0.0} мс · {DateTime.Now:HH:mm:ss}\n" +
+                (ips.Length == 0 ? "Адреса не получены." : string.Join(", ", ips.Select(ip => ip.ToString()))) +
+                "\nУчитывается кэш Windows. Ответ DNS не подтверждает доступность сайта.";
+        }
+        catch (OperationCanceledException) { DnsLookupResult.Text = "Ответ не получен за 8 секунд."; }
+        catch (Exception ex) when (ex is SocketException or ArgumentException) { DnsLookupResult.Text = UserMessages.Error(ex); }
+        finally { DnsLookupButton.IsEnabled = true; }
+    }
+
     private async void SetDns_Click(object sender, RoutedEventArgs e)
     {
         if (!ready || busy || preview || sender is not Button { Tag: string id }) return;
