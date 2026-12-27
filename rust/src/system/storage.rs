@@ -129,7 +129,7 @@ fn verified_binary(ctx: &Context) -> Result<(File, PathBuf), String> {
     Ok((binary, path))
 }
 #[cfg(windows)]
-fn free_space(path: &Path) -> Result<u64, String> {
+pub(super) fn free_space(path: &Path) -> Result<u64, String> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -157,7 +157,7 @@ fn free_space(path: &Path) -> Result<u64, String> {
     Ok(available)
 }
 #[cfg(not(windows))]
-fn free_space(_: &Path) -> Result<u64, String> {
+pub(super) fn free_space(_: &Path) -> Result<u64, String> {
     Err("DiskSpd поддерживается только в Windows.".into())
 }
 
@@ -360,6 +360,26 @@ pub(super) fn benchmark(action: &str, input: &str, ctx: &Context) -> Report {
     result
 }
 
+#[cfg(windows)]
+pub(super) fn smoke(ctx: &Context) -> Report {
+    let (_lock, binary) = verified_binary(ctx)?;
+    let path = ctx.data.join("read only test.tmp");
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)
+        .map_err(io)?;
+    file.write_all(&vec![0; 4 * 1024 * 1024]).map_err(io)?;
+    file.sync_all().map_err(io)?;
+    drop(file);
+    let mut cmd = Command::new(binary);
+    cmd.current_dir(command::system_dir()?).args([
+        "-b4096", "-o1", "-d1", "-t1", "-W0", "-C0", "-Su", "-L", "-Rxml", "-n", "-w0",
+    ]);
+    let xml = command::execute(cmd.arg(&path), ctx, 15, false)?;
+    measurement(&xml, &path.to_string_lossy(), 4096, false)?;
+    Ok("DiskSpd 2.3 · чтение 4 КиБ, 1 с, результат XML проверен.".into())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,7 +1,7 @@
 use super::*;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows_sys::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 const TRAY: u32 = WM_APP + 10;
 
@@ -104,29 +104,53 @@ impl App {
     pub(super) fn at(&self, p: (i32, i32)) -> Option<usize> {
         self.hits.iter().position(|(a, _)| a.contains(p.0, p.1))
     }
+    fn back_page(&mut self) {
+        if self.page == "compact" {
+            self.click(Cmd::Compact)
+        } else {
+            let (_, page) = self.return_link();
+            self.click(Cmd::Page(page))
+        }
+    }
     unsafe fn keyboard(&mut self, v: u16) -> bool {
         let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
         if ctrl && (v == VK_K || v == VK_F) {
+            if v == VK_K {
+                self.tools_return = None;
+            }
             self.click(Cmd::Page(if v == VK_K { "Tools" } else { "Logs" }));
             if matches!(self.page, "Tools" | "Logs") {
                 SetFocus(self.field);
+                SendMessageW(self.field, EM_SETSEL, 0, -1);
             }
             return true;
         }
         match v {
-            VK_ESCAPE => self.click(if self.busy() {
-                Cmd::Cancel
-            } else {
-                Cmd::Page("Home")
-            }),
+            VK_ESCAPE if self.busy() => self.click(Cmd::Cancel),
+            VK_ESCAPE
+                if matches!(self.page, "Tools" | "Logs" | "notifications")
+                    && !self.query.is_empty() =>
+            {
+                set(self.field, "");
+                // Synchronous EN_CHANGE cannot re-borrow the application during this call.
+                self.query.clear();
+                self.offset = 0;
+                if self.page != "Tools" {
+                    self.output();
+                }
+                self.arrange();
+                self.dirty();
+                SetFocus(self.field);
+            }
+            VK_ESCAPE => self.back_page(),
             VK_TAB => self.navigate_focus(GetKeyState(VK_SHIFT as i32) < 0),
             VK_NEXT | VK_PRIOR if matches!(self.page, "Tools" | "Strategies" | "Home") => {
                 self.click(Cmd::Next(if v == VK_NEXT { 1 } else { -1 }))
             }
             VK_S if ctrl && matches!(self.page, "ports" | "lists") => self.click(Cmd::Save),
             VK_RETURN if GetFocus() == self.field && self.page == "Tools" => {
-                if let Some(e) =
-                    catalog::search(&self.query, self.category, &self.layout.favorites).first()
+                if let Some(e) = catalog::search(&self.query, self.category, &self.layout.favorites)
+                    .get(self.offset)
                 {
                     self.click(Cmd::Page(e.id))
                 }
@@ -189,19 +213,26 @@ impl App {
                     POINT { x: 930, y: 678 }
                 };
             }
+            WM_XBUTTONUP if (w >> 16) as u16 == XBUTTON1 => {
+                self.back_page();
+                return Some(1);
+            }
             WM_MOUSEMOVE => self.point(p),
             WM_MOUSELEAVE => self.point((-1, -1)),
             WM_LBUTTONDOWN => {
                 self.press = self.at(p);
                 if self.press.is_some() {
                     SetCapture(self.hwnd);
+                    self.redraw_control(self.press);
                 }
             }
             WM_CAPTURECHANGED | WM_CANCELMODE => {
+                self.redraw_control(self.press);
                 self.press = None;
             }
             WM_LBUTTONUP => {
                 let pressed = self.press.take();
+                self.redraw_control(pressed);
                 if GetCapture() == self.hwnd {
                     ReleaseCapture();
                 }
@@ -221,6 +252,15 @@ impl App {
                 self.system_light = events::windows_light();
                 self.reduce_motion = events::reduced_motion();
                 self.arrange();
+                self.dirty()
+            }
+            WM_COMMAND
+                if (l as HWND == self.field || l as HWND == self.report)
+                    && matches!((w >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) =>
+            {
+                if (w >> 16) as u32 == EN_SETFOCUS {
+                    self.focus = None;
+                }
                 self.dirty()
             }
             WM_COMMAND if l as HWND == self.field && (w >> 16) as u32 == EN_CHANGE => {
@@ -406,6 +446,7 @@ pub fn start() -> Fallible<()> {
             has_report: false,
             page: "Home",
             category: "",
+            tools_return: None,
             offset: 0,
             list: 0,
             query: String::new(),

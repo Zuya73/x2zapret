@@ -109,7 +109,7 @@ impl App {
                 .visible_cards
                 .iter()
                 .skip(self.offset)
-                .take(2)
+                .take(self.rows())
                 .any(|s| matches!(s.as_str(), "live" | "drives"));
         if relevant && unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(self.hwnd) == 0 } {
             self.metrics
@@ -117,7 +117,7 @@ impl App {
             self.dirty();
         }
     }
-    pub(super) fn cards(&self, c: &mut Canvas, x: i32, col: i32, h: i32) {
+    pub(super) fn cards(&self, c: &mut Canvas, x: i32, width: i32, h: i32) {
         let Style {
             card,
             line,
@@ -127,9 +127,12 @@ impl App {
             ..
         } = c.style;
         let keys = &self.layout.visible_cards;
-        let pages = keys.len().div_ceil(2);
-        let y = 382;
-        for (i, key) in keys.iter().skip(self.offset).take(2).enumerate() {
+        let columns = self.rows();
+        let pages = keys.len().div_ceil(columns);
+        let y = if h < 670 { 346 } else { 382 };
+        let count = (keys.len().saturating_sub(self.offset)).min(columns).max(1);
+        let col = (width + 12) / count as i32 - 12;
+        for (i, key) in keys.iter().skip(self.offset).take(columns).enumerate() {
             let Some(&(id, title, page, icon)) = CARDS.iter().find(|c| c.0 == key) else {
                 continue;
             };
@@ -164,7 +167,7 @@ impl App {
                 title,
                 17,
                 ink,
-                1,
+                17,
             );
             let sub = match id {
                 "profile" => format!(
@@ -198,12 +201,12 @@ impl App {
             );
         }
         if pages > 1 {
-            let mid = x + col + 6;
+            let mid = x + width / 2;
             let y = (y + 205).min(h - 89);
             c.button(Area(mid - 101, y, 52, 30), "←", Cmd::Next(-1), false);
             c.text(
                 Area(mid - 46, y, 92, 30),
-                &format!("{}  /  {pages}", self.offset / 2 + 1),
+                &format!("{}  /  {pages}", self.offset / columns + 1),
                 13,
                 muted,
                 2,
@@ -280,6 +283,162 @@ impl App {
             .push((Instant::now(), category, format!("{} {msg}", clock())));
         if self.page != "notifications" {
             self.unread = (self.unread + 1).min(100);
+        }
+    }
+}
+
+impl App {
+    // All sixteen existing commands remain visible at 908 × 620, including the tray and exit.
+    pub(super) fn settings_grid(&self, c: &mut Canvas, x: i32, col: i32) {
+        let Style {
+            card,
+            raised,
+            line,
+            ink,
+            muted,
+            ..
+        } = c.style;
+        let theme = match self.opts["theme"].as_str() {
+            Some("System") => "Как в Windows",
+            Some("Light") => "Светлая",
+            _ => "Тёмная",
+        };
+        let ip = match self.opts["ipSet"].as_str() {
+            Some("Loaded") => "По списку",
+            Some("Any") => "Все адреса",
+            _ => "Выкл.",
+        };
+        let games = match self.opts["gameFilter"].as_str() {
+            Some("Tcp") => "TCP",
+            Some("Udp") => "UDP",
+            Some("TcpAndUdp") => "TCP и UDP",
+            _ => "Выкл.",
+        };
+        let on = |key: &str| {
+            if self.opts[key] == true {
+                "Вкл."
+            } else {
+                "Выкл."
+            }
+        };
+        let close = if self.opts["minimizeToTray"] == true {
+            "В трей"
+        } else {
+            "Выход"
+        };
+        let groups = [
+            (
+                "ОФОРМЛЕНИЕ И ЗАПУСК",
+                [
+                    ("\u{e790}", "Тема", theme, Cmd::Theme),
+                    (
+                        "\u{e8bb}",
+                        "Закрытие окна",
+                        close,
+                        Cmd::Option("minimizeToTray"),
+                    ),
+                    ("\u{e768}", "Автозагрузка", "", Cmd::Page("startup-basic")),
+                    ("\u{e921}", "Свернуть в трей", "", Cmd::Tray),
+                ],
+            ),
+            (
+                "ПОДКЛЮЧЕНИЕ",
+                [
+                    ("\u{e774}", "IPSet", ip, Cmd::Option("ipSet")),
+                    ("\u{e7fc}", "Фильтр игр", games, Cmd::Option("gameFilter")),
+                    (
+                        "\u{e8fd}",
+                        "Пользовательские списки",
+                        "",
+                        Cmd::Page("lists"),
+                    ),
+                    ("\u{e8ab}", "Порты и пакеты", "", Cmd::Page("ports")),
+                ],
+            ),
+            (
+                "ПРИЛОЖЕНИЕ",
+                [
+                    ("\u{e895}", "Центр обновлений", "", Cmd::Page("updates")),
+                    ("\u{e896}", "Резервные копии", "", Cmd::Page("backups")),
+                    ("\u{e8b7}", "Открыть папку данных", "", Cmd::Folder),
+                    ("\u{e7e8}", "Завершить работу", "", Cmd::Exit),
+                ],
+            ),
+            (
+                "ПРОВЕРКА И СЕРВИСЫ",
+                [
+                    (
+                        "\u{e9d9}",
+                        "Проверка доступа",
+                        on("monitorConnection"),
+                        Cmd::Option("monitorConnection"),
+                    ),
+                    (
+                        "\u{e72c}",
+                        "Переподключение",
+                        on("autoReconnect"),
+                        Cmd::Option("autoReconnect"),
+                    ),
+                    ("\u{e90f}", "Обслуживание сети", "", Cmd::Page("support")),
+                    (
+                        "\u{e724}",
+                        "TG WS Proxy · Telegram",
+                        "",
+                        Cmd::Run("telegram"),
+                    ),
+                ],
+            ),
+        ];
+        let row = ((self.h - 226) / 8).clamp(44, 59);
+        for (index, (heading, options)) in groups.into_iter().enumerate() {
+            let left = x + index as i32 % 2 * (col + 12);
+            let top = 112 + index as i32 / 2 * (row * 4 + 54);
+            c.text(Area(left + 3, top - 32, col - 6, 24), heading, 11, muted, 1);
+            c.panel(Area(left, top, col, row * 4 + 8), 14, card, line);
+            for (i, (icon, title, value, cmd)) in options.into_iter().enumerate() {
+                let y = top + 4 + i as i32 * row;
+                let area = Area(left + 4, y, col - 8, row);
+                let forward = matches!(cmd, Cmd::Page(_));
+                c.hit(area, cmd);
+                if i > 0 {
+                    c.panel(Area(left + 48, y, col - 65, 1), 0, line, line);
+                }
+                if c.heat > 0. {
+                    let fill = draw::blend(card, raised, c.heat);
+                    c.panel(Area(area.0, y + 1, area.2, row - 2), 10, fill, fill)
+                }
+                let secondary = draw::blend(muted, ink, c.heat);
+                c.text(Area(left + 12, y, 26, row), icon, 16, secondary, 10);
+                let right = if value.is_empty() {
+                    40
+                } else {
+                    (value.chars().count() as i32 * 8 + 32).clamp(74, 128)
+                };
+                c.text(
+                    Area(left + 46, y, col - right - 46, row),
+                    title,
+                    15,
+                    ink,
+                    17,
+                );
+                if !value.is_empty() {
+                    c.text(
+                        Area(left + col - right, y, right - 8, row),
+                        value,
+                        13,
+                        secondary,
+                        19,
+                    );
+                } else if forward {
+                    c.text(
+                        Area(left + col - 37, y, 25, row),
+                        "\u{e76c}",
+                        12,
+                        secondary,
+                        10,
+                    );
+                }
+            }
         }
     }
 }

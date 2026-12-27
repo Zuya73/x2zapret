@@ -1,5 +1,6 @@
 mod command;
 mod files;
+mod integrity;
 mod inventory;
 mod maintenance;
 #[cfg(any(windows, test))]
@@ -55,6 +56,7 @@ pub fn actions(id: &str) -> Vec<Action> {
             ("seq", "Последовательный тест", true),
             ("random", "Случайный 4 КиБ", true),
             ("all", "Полный тест", true),
+            ("integrity", "Проверить целостность", true),
         ],
         "space" => vec![
             ("space", "Размер папок", false),
@@ -162,7 +164,7 @@ pub fn hint(id: &str) -> &'static str {
             "Абсолютный путь к локальной папке или корню диска. Показаны 100 крупнейших элементов. Ссылки и облачные файлы пропускаются."
         }
         "disk" => {
-            r"Папка или D:\Tests|256|5|1 для тестов чтения и записи. Размер 256/1024/4096 МиБ, время 1–10 с, проходов 1–3. По умолчанию 256 МиБ, 5 с, 1 проход. Нужен запас 1 ГиБ."
+            r"Для скорости введите папку или D:\Tests|256|5|1 (МиБ, секунды, проходы). Для целостности — папку или D:\Tests|64 (64, 256, 1024 МиБ). Нужен запас 1 ГиБ."
         }
         "cleanup" => {
             "Файлы старше 7 дней. После проверки введите номера через запятую. Перенос в карантин обратим до выхода. Для освобождения места откройте очистку Windows."
@@ -211,6 +213,7 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
     let input = input.trim();
     match (id, action) {
         (_, "pc-export" | "inventory-export") => inventory::export_report(id, ctx),
+        ("disk", "integrity") => integrity::run(input, ctx),
         ("disk", "seq" | "random" | "all") => storage::benchmark(action, input, ctx),
         ("space", "space" | "largest")
         | ("cleanup", "temp" | "shader" | "move" | "restore" | "held")

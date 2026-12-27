@@ -19,9 +19,9 @@ pub fn gray(v: u32) -> u32 {
 impl Style {
     pub fn new(light: bool) -> Self {
         let [bg, side, card, raised, line, ink, muted] = if light {
-            [241, 235, 251, 228, 203, 17, 85]
+            [244, 236, 255, 225, 209, 20, 86]
         } else {
-            [6, 10, 16, 24, 51, 245, 166]
+            [8, 13, 20, 32, 53, 248, 172]
         };
         Self {
             bg: gray(bg),
@@ -154,7 +154,34 @@ pub struct Canvas<'a> {
     pub heat: f32,
 }
 impl Canvas<'_> {
+    // A hover invalidates only the affected rows. Still build every hit target, but
+    // skip font selection, GDI+ paths and cached-image copies outside the paint clip.
+    fn visible(&self, a: Area) -> bool {
+        a.2 > 0 && a.3 > 0 && unsafe { RectVisible(self.dc, &a.rect(self.scale)) != 0 }
+    }
+    pub fn outline(&self, a: Area, color: u32) {
+        unsafe {
+            let r = a.rect(self.scale);
+            let brush = SelectObject(self.dc, GetStockObject(NULL_BRUSH));
+            let pen = SelectObject(self.dc, GetStockObject(DC_PEN));
+            SetDCPenColor(self.dc, color);
+            RoundRect(
+                self.dc,
+                r.left - 2,
+                r.top - 2,
+                r.right + 2,
+                r.bottom + 2,
+                20,
+                20,
+            );
+            SelectObject(self.dc, pen);
+            SelectObject(self.dc, brush);
+        }
+    }
     pub fn panel(&self, a: Area, radius: i32, fill: u32, stroke: u32) {
+        if !self.visible(a) {
+            return;
+        }
         unsafe {
             let rect = a.rect(self.scale);
             let brush = GetStockObject(DC_BRUSH);
@@ -178,6 +205,9 @@ impl Canvas<'_> {
         }
     }
     pub fn text(&mut self, a: Area, label: &str, size: i32, color: u32, flags: u32) {
+        if !self.visible(a) {
+            return;
+        }
         let icon = flags & 8 != 0;
         let bold = flags & 1 != 0;
         let mut format = DT_NOPREFIX
@@ -196,9 +226,27 @@ impl Canvas<'_> {
                 .res
                 .font((size as f32 * self.scale).round() as i32, bold, icon);
             let prev = SelectObject(self.dc, font);
+            let text = wide(label);
+            // Fit single-line captions to their actual Segoe UI width, not a byte count.
+            if flags & 16 != 0 && !icon {
+                let mut extent = SIZE::default();
+                if GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32 - 1, &mut extent)
+                    != 0
+                    && extent.cx > rect.right - rect.left
+                {
+                    let small = if size > 20 {
+                        23
+                    } else if size >= 16 {
+                        14
+                    } else {
+                        12
+                    };
+                    SelectObject(self.dc, self.res.font(small, bold, false));
+                }
+            }
             SetBkMode(self.dc, TRANSPARENT as i32);
             SetTextColor(self.dc, color);
-            DrawTextW(self.dc, wide(label).as_ptr(), -1, &mut rect, format);
+            DrawTextW(self.dc, text.as_ptr(), -1, &mut rect, format);
             SelectObject(self.dc, prev);
         }
     }
@@ -206,6 +254,9 @@ impl Canvas<'_> {
         self.artwork(a, false);
     }
     pub fn artwork(&mut self, a: Area, emblem: bool) {
+        if !self.visible(a) {
+            return;
+        }
         unsafe {
             let img = self.res.logos[self.light as usize];
             if img.is_null() {
@@ -309,6 +360,9 @@ impl Canvas<'_> {
     }
     pub fn button(&mut self, a: Area, title: &str, cmd: Cmd, primary: bool) {
         self.hit(a, cmd);
+        if !self.visible(a) {
+            return;
+        }
         let c = &self.style;
         let fill = if primary {
             blend(c.ink, c.muted, self.heat * 0.22)
@@ -333,7 +387,7 @@ impl Canvas<'_> {
             title,
             if a.3 >= 46 { 16 } else { 13 },
             if primary { c.bg } else { c.ink },
-            3,
+            3 | 16,
         );
     }
 }

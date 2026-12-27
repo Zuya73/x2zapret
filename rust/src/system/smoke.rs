@@ -342,9 +342,11 @@ pub fn smoke(ctx: &Context) -> Report {
     isolated(ctx, |local| {
         validate_input(local, super::run)?;
         fixture(local, super::run)?;
+        let integrity = super::integrity::probe(&local.data, 2, local)?;
+        let diskspd = super::storage::smoke(local)?;
         let report = diagnostics(local, start, super::run)?;
         Ok(format!(
-            "Контрольные файлы · размеры, дубликаты, устаревший выбор и возврат проверены.\nНекорректный ввод отклонён.\n{report}"
+            "Контрольные файлы · размеры, дубликаты, устаревший выбор и возврат проверены.\nНекорректный ввод отклонён.\n{integrity}\n{diskspd}\n{report}"
         ))
     })
 }

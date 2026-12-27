@@ -73,6 +73,7 @@ impl App {
         let mut buttons = 0;
         let mut with_reports = 0;
         let mut more_pages = 0;
+        let mut busy_layouts = 0;
         for &(width, height) in &[(908, 620), (1028, 719), (1366, 800), (1600, 1000)] {
             for narrow in [false, true] {
                 self.layout.narrow = narrow;
@@ -96,6 +97,35 @@ impl App {
                         }
                         self.has_report = false;
                         with_reports += 1;
+                        buttons += self.hits.len();
+                    }
+                    if matches!(
+                        page,
+                        "loadtest" | "gpu-test" | "miner" | "disk" | "Tests" | "Diagnostics"
+                    ) {
+                        let (key, label, _) =
+                            self.actions().get(1).copied().ok_or("Нет действия")?;
+                        self.job = Some(Job {
+                            id: page,
+                            key,
+                            label,
+                            started: Instant::now(),
+                            worker: thread::spawn(|| Ok(String::new())),
+                        });
+                        self.paint(surface.dc);
+                        self.check_layout()?;
+                        if !self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Cancel))
+                            || self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Export))
+                        {
+                            return Err(format!("Неверные кнопки во время задачи {page}"));
+                        }
+                        self.job
+                            .take()
+                            .unwrap()
+                            .worker
+                            .join()
+                            .map_err(|_| "Ошибка проверки задачи")??;
+                        busy_layouts += 1;
                         buttons += self.hits.len();
                     }
                     if matches!(page, "Tools" | "Strategies" | "Home") {
@@ -156,7 +186,7 @@ impl App {
         self.goto("Home");
         self.arrange();
         Ok(
-            json!({"reportLayouts":with_reports,"morePages":more_pages,"layouts":layouts,"hitRegions":buttons,"frames":times.len(),"gdiBefore":before,"gdiAfter":after,"offscreenUs":{"p50":times[200],"p95":times[380],"p99":times[396],"maximum":times[399]}}),
+            json!({"busyLayouts":busy_layouts,"reportLayouts":with_reports,"morePages":more_pages,"layouts":layouts,"hitRegions":buttons,"frames":times.len(),"gdiBefore":before,"gdiAfter":after,"offscreenUs":{"p50":times[200],"p95":times[380],"p99":times[396],"maximum":times[399]}}),
         )
     }
 }

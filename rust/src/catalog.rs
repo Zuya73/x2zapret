@@ -9,6 +9,9 @@ pub enum Host {
     Live,
     Maintenance,
     Support,
+    LoadTest,
+    Gpu,
+    Miner,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -112,6 +115,27 @@ pub const ALL: &[Entry] = &[
         terms: "проверка компьютера батарея",
     },
     Entry {
+        id: "loadtest",
+        title: "Нагрузочные тесты CPU и RAM",
+        category: "Диагностика",
+        host: Host::LoadTest,
+        terms: "процессор оперативная память озу цп стресс тест стабильность ошибки нагрузка",
+    },
+    Entry {
+        id: "gpu-test",
+        title: "Проверка видеокарты GPU",
+        category: "Диагностика",
+        host: Host::Gpu,
+        terms: "графика гпу видеочип стресс тест нагрузка стабильность вычисления direct3d",
+    },
+    Entry {
+        id: "miner",
+        title: "Поиск признаков майнинга",
+        category: "Диагностика",
+        host: Host::Miner,
+        terms: "майнеры скрытый майнер miner mining нагрузка подозрительные процессы defender защитник",
+    },
+    Entry {
         id: "lag",
         title: "Почему лагает",
         category: "Диагностика",
@@ -186,7 +210,7 @@ pub const ALL: &[Entry] = &[
         title: "Скорость диска",
         category: "Накопители",
         host: Host::Classic,
-        terms: "тест ssd hdd benchmark",
+        terms: "стресс нагрузка целостность чтение запись тест ssd hdd benchmark",
     },
     Entry {
         id: "space",
@@ -342,6 +366,21 @@ pub struct Module {
 pub fn module(id: &str) -> Option<Module> {
     use crate::{live, maintenance, system};
     match find(id)?.host {
+        Host::LoadTest => Some(Module {
+            actions: crate::loadtest::actions,
+            hint: crate::loadtest::hint,
+            run: crate::loadtest::run,
+        }),
+        Host::Gpu => Some(Module {
+            actions: crate::gpu::actions,
+            hint: crate::gpu::hint,
+            run: crate::gpu::run,
+        }),
+        Host::Miner => Some(Module {
+            actions: crate::miner::actions,
+            hint: crate::miner::hint,
+            run: crate::miner::run,
+        }),
         Host::Support => Some(Module {
             actions: crate::support::actions,
             hint: crate::support::hint,
@@ -408,7 +447,7 @@ mod tests {
                 assert!(!(m.hint)(e.id).is_empty(), "{}", e.id);
             }
         }
-        assert_eq!(ids.len(), 39);
+        assert_eq!(ids.len(), 42);
     }
     #[test]
     fn search_and_stars() {
@@ -417,6 +456,11 @@ mod tests {
             ("вайфай", "wifi"),
             ("температура gpu", "sensors"),
             ("ФПС", "session"),
+            ("майнер", "miner"),
+            ("стресс CPU", "loadtest"),
+            ("оперативная память тест", "loadtest"),
+            ("GPU стресс", "gpu-test"),
+            ("стресс диск", "disk"),
         ] {
             assert_eq!(search(q, "", &[])[0].id, id)
         }
@@ -475,7 +519,7 @@ mod coverage {
         };
         let report = verify_contract(&ctx).unwrap();
         assert!(report["routed"].as_u64().unwrap() > 100);
-        assert_eq!(report["guardChecks"].as_object().unwrap().len(), 29);
+        assert_eq!(report["guardChecks"].as_object().unwrap().len(), 32);
     }
     #[test]
     fn search_categories_and_localization() {

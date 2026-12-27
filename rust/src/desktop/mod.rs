@@ -96,7 +96,12 @@ mod workspace;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+fn diagnostic_progress() -> Option<String> {
+    x2zapret_rust::loadtest::progress().or_else(x2zapret_rust::miner::progress)
+}
 struct Job {
+    started: Instant,
+    key: &'static str,
     worker: thread::JoinHandle<Report>,
     id: &'static str,
     label: &'static str,
@@ -121,6 +126,7 @@ struct App {
     offset: usize,
     list: usize,
     query: String,
+    tools_return: Option<(String, &'static str, usize)>,
     logs: Vec<(bool, String)>,
     only_errors: bool,
     results: BTreeMap<&'static str, String>,
@@ -266,6 +272,7 @@ impl App {
         match cmd {
             Cmd::Page(id) => self.goto(id),
             Cmd::Favorites => {
+                self.tools_return = None;
                 self.goto("Tools");
                 self.category = "Избранное";
             }

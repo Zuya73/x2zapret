@@ -1,5 +1,46 @@
 use super::*;
 impl App {
+    pub(super) fn return_link(&self) -> (&'static str, &'static str) {
+        if catalog::module(self.page).is_some() {
+            ("К инструментам", "Tools")
+        } else if matches!(self.page, "ports" | "lists") {
+            ("К настройкам", "Settings")
+        } else {
+            ("К обзору", "Home")
+        }
+    }
+    fn running_here(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| {
+            job.id == self.page
+                && job.key != "scheduled"
+                && !(job.key == "watch" && job.id == "Diagnostics")
+        })
+    }
+    fn sidebar_hint(&self, c: &Canvas) -> Option<&'static str> {
+        let index = self.focus.or_else(|| {
+            c.hits
+                .iter()
+                .position(|(a, _)| a.contains(c.pointer.0, c.pointer.1))
+        })?;
+        let (a, cmd) = c.hits.get(index)?;
+        if a.0 >= self.side() {
+            return None;
+        }
+        match cmd {
+            Cmd::Theme => Some("Сменить тему оформления"),
+            Cmd::Narrow => Some(if self.layout.narrow {
+                "Развернуть меню"
+            } else {
+                "Свернуть меню"
+            }),
+            Cmd::Compact => Some("Открыть мини-окно"),
+            Cmd::Page("notifications") => Some("Открыть уведомления"),
+            Cmd::Page(id) if self.layout.narrow => {
+                NAV.iter().find(|row| row.0 == *id).map(|row| row.1)
+            }
+            _ => None,
+        }
+    }
     pub(super) fn count(&self) -> usize {
         if self.page == "Home" {
             self.layout.visible_cards.len()
@@ -11,15 +52,20 @@ impl App {
     }
     pub(super) fn rows(&self) -> usize {
         if self.page == "Home" {
-            return 2;
+            return if self.w - self.side() - 64 >= 960 {
+                3
+            } else {
+                2
+            };
         }
-        ((self.h - if self.page == "Tools" { 313 } else { 205 }) / 51).max(1) as usize
+        ((self.h - if self.page == "Tools" { 310 } else { 202 }) / 51).max(1) as usize
     }
     pub(super) fn input_box(&self) -> Option<Area> {
         let x = self.side() + 32;
         let w = self.w - x - 32;
         let y = match self.page {
             "Tools" | "Logs" | "notifications" | "ports" => 88,
+            "miner" => return None,
             id if catalog::module(id).is_some() => 138,
             _ => return None,
         };
@@ -34,7 +80,8 @@ impl App {
             "Tests" => 274,
             "Diagnostics" => 235,
             id if catalog::module(id).is_some() => {
-                200 + 42 * self.actions().len().div_ceil(3) as i32
+                (if self.input_box().is_some() { 200 } else { 147 })
+                    + 42 * self.actions().len().div_ceil(3) as i32
             }
             _ => return None,
         };
@@ -47,11 +94,13 @@ impl App {
             if rect.right < 1 || rect.bottom < 1 {
                 return;
             }
-            if self.h != rect.bottom {
-                self.offset = 0
-            }
             self.w = rect.right;
             self.h = rect.bottom;
+            // Keep the first visible result in view across resizes and sidebar toggles.
+            if self.offset != 0 && matches!(self.page, "Home" | "Tools" | "Strategies") {
+                let rows = self.rows();
+                self.offset = (self.offset.min(self.count().saturating_sub(1)) / rows) * rows;
+            }
             self.hits.clear();
             self.previous = None;
             self.motion = None;
@@ -65,8 +114,9 @@ impl App {
                 (self.field, self.input_box()),
                 (
                     self.report,
-                    self.report_box()
-                        .filter(|_| self.has_report || self.page == "lists"),
+                    self.report_box().filter(|_| {
+                        self.has_report && !self.running_here() || self.page == "lists"
+                    }),
                 ),
             ] {
                 if let Some(Area(x, y, w, h)) = area {
@@ -76,7 +126,28 @@ impl App {
                     let search = hwnd == self.field
                         && matches!(self.page, "Tools" | "Logs" | "notifications");
                     let left = if search { 42 } else { 12 };
-                    MoveWindow(hwnd, x + left, y + 11, w - left - 12, (h - 22).max(1), 0);
+                    let right = if search && self.page != "notifications" {
+                        85
+                    } else {
+                        12
+                    };
+                    if hwnd == self.field {
+                        let cue = match self.page {
+                            "Tools" => "Найти инструмент",
+                            "Logs" => "Поиск в журнале",
+                            "notifications" => "Поиск в уведомлениях",
+                            "gpu-test" => "Номер видеокарты | секунды",
+                            "loadtest" => "Секунды | потоки CPU или объём RAM в МиБ",
+                            _ => "",
+                        };
+                        SendMessageW(
+                            hwnd,
+                            windows_sys::Win32::UI::Controls::EM_SETCUEBANNER,
+                            1,
+                            wide(cue).as_ptr() as isize,
+                        );
+                    }
+                    MoveWindow(hwnd, x + left, y + 11, w - left - right, (h - 22).max(1), 0);
                     ShowWindow(hwnd, SW_SHOWNA);
                     InvalidateRect(hwnd, null(), 1);
                 } else {
@@ -87,16 +158,23 @@ impl App {
     }
     fn status(&self) -> String {
         if let Some(job) = &self.job {
+            if self.cancel.load(Ordering::Relaxed) {
+                return "Останавливаем задачу…".into();
+            }
             return connection::progress()
                 .or_else(maintenance::progress)
+                .or_else(super::diagnostic_progress)
                 .unwrap_or_else(|| format!("{}…", job.label));
         }
+        self.connection_status().into()
+    }
+    fn connection_status(&self) -> &'static str {
         if self.background {
-            "Фоновая служба".into()
+            "Фоновая служба"
         } else if self.active.is_some() {
-            "Обход включён".into()
+            "Обход включён"
         } else {
-            "Готов к работе".into()
+            "Готов к работе"
         }
     }
     pub(super) fn paint(&mut self, dc: HDC) {
@@ -120,6 +198,13 @@ impl App {
             heat: 0.,
         };
         self.view(&mut c);
+        if let Some((a, _)) = self.focus.and_then(|i| c.hits.get(i)) {
+            c.outline(*a, c.style.ink);
+        } else if let Some((a, _)) = self.press.and_then(|i| c.hits.get(i))
+            && a.contains(self.pointer.0, self.pointer.1)
+        {
+            c.outline(*a, c.style.muted);
+        }
         self.hits = c.hits;
         self.icons = Some(res);
     }
@@ -186,8 +271,8 @@ impl App {
             c.text(Area(102, 17, 110, 40), "zapret", 22, ink, 0);
             c.text(
                 Area(22, 59, 190, 20),
-                "X2AIR    ·    CONNECTION UTILITY",
-                10,
+                "X2AIR     /     WIN x64",
+                11,
                 muted,
                 1,
             );
@@ -218,7 +303,11 @@ impl App {
             if selected {
                 c.panel(Area(12, a.1 + 11, 3, 17), 2, ink, ink)
             }
-            let color = if c.heat > 0. || selected { ink } else { muted };
+            let color = if selected {
+                ink
+            } else {
+                draw::blend(muted, ink, c.heat)
+            };
             c.text(Area(20, a.1, 32, 39), glyph, 16, color, 10);
             if !self.layout.narrow {
                 c.text(Area(55, a.1, s - 65, 39), name, 14, color, 0)
@@ -234,14 +323,22 @@ impl App {
         .enumerate()
         {
             let a = if self.layout.narrow {
-                Area(15, 420 + i as i32 * 39, 42, 33)
+                Area(15, h - 186 + i as i32 * 42, 42, 36)
             } else {
-                Area(17 + i as i32 * 47, 426, 41, 38)
+                Area(17 + i as i32 * 47, h - 140, 41, 38)
             };
-            if c.hit(a, cmd) {
-                c.panel(a, 9, raised, line)
+            c.hit(a, cmd);
+            let current = i == 2 && self.page == "notifications";
+            let heat = if current { 1. } else { c.heat };
+            if heat > 0. {
+                c.panel(
+                    a,
+                    9,
+                    draw::blend(side, raised, heat),
+                    draw::blend(side, line, heat),
+                );
             }
-            c.text(a, glyph, 16, ink, 10);
+            c.text(a, glyph, 16, draw::blend(muted, ink, heat), 10);
             if i == 2 && self.unread > 0 {
                 c.panel(Area(a.0 + 27, a.1 + 4, 9, 9), 5, ink, side)
             }
@@ -249,30 +346,36 @@ impl App {
         if !self.layout.narrow {
             c.text(
                 Area(21, h - 80, s - 34, 23),
-                &format!("Версия {VERSION}     ·     WIN x64"),
+                &format!("Версия {VERSION}"),
                 12,
                 muted,
                 0,
             );
             c.text(Area(21, h - 53, s - 34, 24), "by Zuya", 13, ink, 1);
         }
-        c.text(Area(x, 23, width - 157, 46), self.title(), 30, ink, 1);
-        c.button(
-            Area(w - 178, 29, 146, 34),
-            if self.page == "Home" {
-                "Настроить обзор"
-            } else {
-                "К обзору"
-            },
-            Cmd::Page(if self.page == "Home" {
-                "dashboard"
-            } else {
-                "Home"
-            }),
-            false,
-        );
+        c.text(Area(x, 23, width - 157, 46), self.title(), 30, ink, 17);
+        let (label, target) = if self.page == "Home" {
+            ("Настроить обзор", "dashboard")
+        } else {
+            self.return_link()
+        };
+        c.button(Area(w - 178, 29, 146, 34), label, Cmd::Page(target), false);
         if let Some(area) = self.input_box() {
-            c.panel(area, 10, card, line);
+            let focused = unsafe { GetFocus() == self.field };
+            c.panel(area, 10, card, if focused { muted } else { line });
+            if matches!(self.page, "Tools" | "Logs") {
+                c.text(
+                    Area(area.0 + area.2 - 79, area.1, 70, area.3),
+                    if self.page == "Tools" {
+                        "Ctrl + K"
+                    } else {
+                        "Ctrl + F"
+                    },
+                    12,
+                    muted,
+                    2,
+                );
+            }
             if matches!(self.page, "Tools" | "Logs" | "notifications") {
                 c.text(
                     Area(area.0 + 9, area.1, 28, area.3),
@@ -284,19 +387,56 @@ impl App {
             }
         }
         if let Some(area) = self.report_box() {
-            c.panel(area, 12, card, line);
-            if !self.has_report && self.page != "lists" {
+            c.panel(
+                area,
+                12,
+                card,
+                if unsafe { GetFocus() == self.report } {
+                    muted
+                } else {
+                    line
+                },
+            );
+            if self.running_here() {
+                let center = area.1 + area.3 / 2;
+                let job = self.job.as_ref().unwrap();
+                let status = self.status();
+                let detail = if status == format!("{}…", job.label) {
+                    "Задача выполняется. Для остановки нажмите Esc."
+                } else {
+                    &status
+                };
+                c.text(
+                    Area(x + 18, center - 40, width - 36, 30),
+                    job.label,
+                    17,
+                    ink,
+                    19,
+                );
+                c.text(
+                    Area(x + 24, center - 5, width - 48, 48),
+                    detail,
+                    14,
+                    muted,
+                    6,
+                );
+            } else if !self.has_report && self.page != "lists" {
                 let center = area.1 + area.3 / 2;
                 c.text(
                     Area(x + 24, center - 43, width - 48, 34),
-                    "\u{e9d9}",
+                    tool_icon(self.page),
                     24,
                     muted,
                     10,
                 );
                 c.text(
                     Area(x + 24, center + 2, width - 48, 52),
-                    self.empty_report_hint(),
+                    match self.page{
+                        "loadtest"=>"Выберите тест CPU или RAM и подтвердите запуск. Здесь появятся результаты.",
+                        "gpu-test"=>"Откройте список видеокарт, затем выберите «Запустить тест GPU».",
+                        "miner"=>"Для первого отчёта запустите короткий замер нагрузки.",
+                        _=>self.empty_report_hint(),
+                    },
                     14,
                     muted,
                     6,
@@ -314,8 +454,10 @@ impl App {
         let col = (width - 12) / 2;
         match self.page {
             "Home" => {
-                let y = 119;
-                let a = Area(x, y, width, 248);
+                let short = h < 670;
+                let y = if short { 105 } else { 119 };
+                let a = Area(x, y, width, if short { 226 } else { 248 });
+                let pad = if short { 15 } else { 28 };
                 c.text(
                     Area(x, 68, width, 26),
                     "Управляйте обходом и проверяйте доступ к сервисам.",
@@ -324,49 +466,56 @@ impl App {
                     0,
                 );
                 c.panel(a, 21, card, line);
-                c.artwork(Area(x + width / 2 - 145, y + 9, 255, 230), true);
+                c.artwork(
+                    if short {
+                        Area(x + width / 2 - 127, y + 10, 228, 206)
+                    } else {
+                        Area(x + width / 2 - 145, y + 9, 255, 230)
+                    },
+                    true,
+                );
                 c.text(
-                    Area(x + 28, y + 30, width - 288, 23),
+                    Area(x + 28, y + pad, width - 296, 23),
                     "СОСТОЯНИЕ ПОДКЛЮЧЕНИЯ",
                     11,
                     muted,
                     1,
                 );
                 c.text(
-                    Area(x + 28, y + 64, width - 288, 44),
-                    &self.status(),
+                    Area(x + 28, y + pad + 32, width - 296, 44),
+                    self.connection_status(),
                     27,
                     ink,
                     1,
                 );
                 c.text(
-                    Area(x + 28, y + 118, width - 295, 56),
+                    Area(x + 28, y + pad + 87, width - 304, 48),
                     "Выберите профиль вручную или воспользуйтесь автоподбором.",
                     14,
                     muted,
                     4,
                 );
                 c.button(
-                    Area(x + 28, y + 181, width - 308, 37),
+                    Area(x + 28, y + pad + 147, width - 308, 41),
                     &format!("Профиль  ·  {}", connection::selected(&self.opts).name),
                     Cmd::Page("Strategies"),
                     false,
                 );
-                self.connect(c, Area(w - 278, y + 46, 218, 58));
+                self.connect(c, Area(w - 284, y + pad + 12, 226, 58));
                 c.text(
-                    Area(w - 280, y + 114, 222, 38),
+                    Area(w - 284, y + pad + 83, 226, 38),
                     "Для запуска нужны права администратора.",
                     12,
                     muted,
                     6,
                 );
                 c.button(
-                    Area(w - 278, y + 164, 218, 41),
+                    Area(w - 284, y + pad + 147, 226, 41),
                     "Проверить Discord и YouTube",
                     Cmd::Run("check"),
                     false,
                 );
-                self.cards(c, x, col, h);
+                self.cards(c, x, width, h);
             }
             "Tools" | "Strategies" => {
                 let tools = self.page == "Tools";
@@ -389,9 +538,24 @@ impl App {
                     .into_iter()
                     .enumerate()
                     {
-                        let cw = width / 6;
+                        // Give longer Russian names the extra space they need on small windows.
+                        let weights = if i < 6 {
+                            [53, 105, 66, 138, 88, 84]
+                        } else {
+                            [115, 103, 84, 108, 76, 80]
+                        };
+                        let available = width - 5 * 6;
+                        let start = weights[..i % 6].iter().sum::<i32>();
+                        let total = weights.iter().sum::<i32>();
+                        let left = start * available / total;
+                        let right = (start + weights[i % 6]) * available / total;
                         c.button(
-                            Area(x + i as i32 % 6 * cw, 139 + i as i32 / 6 * 39, cw - 5, 33),
+                            Area(
+                                x + left + i as i32 % 6 * 6,
+                                139 + i as i32 / 6 * 39,
+                                right - left,
+                                33,
+                            ),
                             t,
                             Cmd::Category(cat),
                             cat == self.category,
@@ -471,11 +635,22 @@ impl App {
                     );
                     c.text(Area(x + width - 207, a.1, 150, 46), category, 13, muted, 0);
                     if tools {
-                        c.button(
-                            Area(x + width - 48, a.1 + 5, 41, 36),
-                            if starred { "★" } else { "☆" },
-                            Cmd::Star(hits[k].id),
-                            starred,
+                        let star = Area(x + width - 48, a.1 + 5, 41, 36);
+                        c.hit(star, Cmd::Star(hits[k].id));
+                        if c.heat > 0. {
+                            let fill = draw::blend(card, raised, c.heat);
+                            c.panel(star, 8, fill, fill);
+                        }
+                        c.text(
+                            star,
+                            if starred { "\u{e735}" } else { "\u{e734}" },
+                            16,
+                            if starred {
+                                ink
+                            } else {
+                                draw::blend(muted, ink, c.heat)
+                            },
+                            10,
                         )
                     }
                 }
@@ -541,84 +716,7 @@ impl App {
                     true,
                 );
             }
-            "Settings" => {
-                let items = [
-                    (
-                        if self.opts["theme"] == "System" {
-                            "Тема · Как в Windows"
-                        } else if self.light() {
-                            "Тема · Светлая"
-                        } else {
-                            "Тема · Тёмная"
-                        },
-                        Cmd::Theme,
-                    ),
-                    (
-                        if self.opts["minimizeToTray"] == true {
-                            "Закрытие · В трей"
-                        } else {
-                            "Закрытие · Выход"
-                        },
-                        Cmd::Option("minimizeToTray"),
-                    ),
-                    ("Пользовательские списки", Cmd::Page("lists")),
-                    ("Порты и пакеты", Cmd::Page("ports")),
-                    (
-                        match self.opts["ipSet"].as_str() {
-                            Some("Loaded") => "IPSet · По списку",
-                            Some("Any") => "IPSet · Все адреса",
-                            _ => "IPSet · Выкл.",
-                        },
-                        Cmd::Option("ipSet"),
-                    ),
-                    (
-                        match self.opts["gameFilter"].as_str() {
-                            Some("Tcp") => "Фильтр игр · TCP",
-                            Some("Udp") => "Фильтр игр · UDP",
-                            Some("TcpAndUdp") => "Фильтр игр · TCP и UDP",
-                            _ => "Фильтр игр · Выкл.",
-                        },
-                        Cmd::Option("gameFilter"),
-                    ),
-                    ("Центр обновлений", Cmd::Page("updates")),
-                    ("Резервные копии", Cmd::Page("backups")),
-                    ("Автозагрузка", Cmd::Page("startup-basic")),
-                    ("Открыть папку данных", Cmd::Folder),
-                    ("Обслуживание сети", Cmd::Page("support")),
-                    ("TG WS Proxy · Telegram", Cmd::Run("telegram")),
-                    (
-                        if self.opts["monitorConnection"] == true {
-                            "Проверка доступа · Вкл."
-                        } else {
-                            "Проверка доступа · Выкл."
-                        },
-                        Cmd::Option("monitorConnection"),
-                    ),
-                    (
-                        if self.opts["autoReconnect"] == true {
-                            "Переподключение · Вкл."
-                        } else {
-                            "Переподключение · Выкл."
-                        },
-                        Cmd::Option("autoReconnect"),
-                    ),
-                    ("Свернуть в трей", Cmd::Tray),
-                    ("Завершить работу", Cmd::Exit),
-                ];
-                for (i, (name, cmd)) in items.into_iter().enumerate() {
-                    c.button(
-                        Area(
-                            x + i as i32 % 2 * (col + 12),
-                            85 + i as i32 / 2 * 54,
-                            col,
-                            49,
-                        ),
-                        name,
-                        cmd,
-                        false,
-                    )
-                }
-            }
+            "Settings" => self.settings_grid(c, x, col),
             "dashboard" => self.edit_cards(c, x, width),
             "ports" => {
                 c.text(
@@ -717,48 +815,108 @@ impl App {
                     "Служба запускает текущий профиль при загрузке Windows и работает после выхода. Для смены профиля отключите её. Требуются права администратора."
                 };
                 c.text(Area(x, 72, width, 64), hint, 13, muted, 4);
-                for (i, (key, label, _)) in self.actions().into_iter().enumerate() {
-                    let cw = (width + 6) / 3;
+                let actions = self.actions();
+                let n = actions.len();
+                let top = if self.input_box().is_some() { 192 } else { 139 };
+                for (i, (key, label, _)) in actions.into_iter().enumerate() {
+                    let slots = (n - (i / 3) * 3).min(3);
+                    let cw = (width + 6) / slots as i32;
+                    let (label, primary) = match (self.page, key) {
+                        ("loadtest", "cpu") => ("Запустить тест CPU", true),
+                        ("loadtest", "ram") => ("Запустить тест RAM", true),
+                        ("gpu-test", "gpu") => ("Запустить тест GPU", true),
+                        ("gpu-test", "adapters") | ("loadtest", "info") => (label, false),
+                        _ => (label, i == 0),
+                    };
                     c.button(
-                        Area(
-                            x + i as i32 % 3 * cw,
-                            if self.input_box().is_some() { 192 } else { 139 } + i as i32 / 3 * 42,
-                            cw - 6,
-                            36,
-                        ),
+                        Area(x + i as i32 % 3 * cw, top + i as i32 / 3 * 42, cw - 6, 36),
                         label,
                         Cmd::Run(key),
-                        i == 0,
+                        primary,
                     )
                 }
             }
         }
-        let status = if self.busy() {
-            self.status()
-        } else {
-            self.logs
-                .last()
-                .map(|(_, m)| m.lines().next().unwrap_or("").into())
-                .unwrap_or(
-                    "Ctrl + K   ·   Поиск инструментов       /       Ctrl + F   ·   Журнал".into(),
-                )
-        };
-        c.text(Area(x, h - 40, width - 117, 32), &status, 13, muted, 0);
-        if self.busy() {
-            c.button(Area(w - 140, h - 40, 108, 32), "Отмена", Cmd::Cancel, false)
-        } else {
+        c.panel(Area(x, h - 46, width, 1), 0, line, line);
+        if let Some(job) = &self.job {
+            let time = job.started.elapsed().as_secs();
+            let elapsed = format!("{:02}:{:02}", time / 60, time % 60);
+            let stop = self.cancel.load(Ordering::Relaxed);
+            let target = if job.id == "compact" { "Home" } else { job.id };
+            let label = if stop {
+                "Останавливаем задачу…"
+            } else {
+                job.label
+            };
+            c.text(Area(x, h - 40, 62, 32), &elapsed, 14, ink, 1);
+            if self.page != target && !stop {
+                let area = Area(x + 64, h - 40, width - 186, 32);
+                c.hit(area, Cmd::Page(target));
+                let color = draw::blend(muted, ink, c.heat);
+                c.text(Area(area.0, area.1, area.2 - 28, 32), label, 14, color, 17);
+                c.text(
+                    Area(area.0 + area.2 - 27, area.1, 24, 32),
+                    "\u{e72a}",
+                    14,
+                    color,
+                    10,
+                );
+            } else {
+                let progress = if self.running_here() && self.report_box().is_some() {
+                    label.into()
+                } else {
+                    self.status()
+                };
+                c.text(
+                    Area(x + 64, h - 40, width - 186, 32),
+                    &progress,
+                    14,
+                    ink,
+                    17,
+                );
+            }
             c.button(
-                Area(w - 140, h - 40, 108, 32),
-                "Поиск  Ctrl+K",
-                Cmd::Page("Tools"),
+                Area(w - 144, h - 40, 112, 32),
+                "Отмена  Esc",
+                Cmd::Cancel,
                 false,
             )
+        } else {
+            let tools = self.page == "Tools";
+            let reset = tools && (!self.query.is_empty() || !self.category.is_empty());
+            let default = match self.page {
+                "Tools" if self.count() == 0 => "Сбросьте фильтры или измените запрос",
+                "Tools" => "Enter   ·   Открыть первый результат на странице",
+                "ports" | "lists" => "Ctrl + S   ·   Сохранить изменения",
+                "Logs" => "Показаны события текущего сеанса",
+                "Settings" => "Нажмите на параметр, чтобы изменить его значение",
+                page if catalog::module(page).is_some() => "Esc   ·   Вернуться к инструментам",
+                _ => "Ctrl + F   ·   Открыть журнал",
+            };
+            let last = self.logs.last().and_then(|(_, m)| m.lines().next());
+            let message = self.sidebar_hint(c).or(last).unwrap_or(default);
+            c.text(Area(x, h - 40, width - 144, 32), message, 13, muted, 0);
+            if !tools || reset {
+                c.button(
+                    Area(w - 164, h - 40, 132, 32),
+                    if reset {
+                        "Сбросить фильтры"
+                    } else {
+                        "Поиск   Ctrl + K"
+                    },
+                    Cmd::Page("Tools"),
+                    false,
+                );
+            }
         }
     }
 }
 
 fn tool_icon(id: &str) -> &'static str {
     match id {
+        "loadtest" => "\u{e945}",
+        "gpu-test" => "\u{e7f4}",
+        "miner" => "\u{ea18}",
         "pc-health" => "\u{e95e}",
         "pc" => "\u{e7f8}",
         "drivers" => "\u{e964}",

@@ -31,7 +31,18 @@ impl App {
                         self.w, self.h, self.hits
                     ));
                 }
-                if matches!(*id, "Home" | "Tools" | "welcome" | "Settings" | "Tests") {
+                if matches!(
+                    *id,
+                    "Home"
+                        | "Tools"
+                        | "welcome"
+                        | "Settings"
+                        | "Tests"
+                        | "loadtest"
+                        | "gpu-test"
+                        | "miner"
+                        | "disk"
+                ) {
                     let mut info = BITMAPINFO::default();
                     let size = (self.w * self.h * 4) as usize;
                     info.bmiHeader = BITMAPINFOHEADER {
@@ -96,6 +107,22 @@ impl App {
         self.handle(Cmd::Compact)?;
         if original != window_size()? {
             return Err("Не восстановлен размер окна".into());
+        }
+        self.goto("Tools");
+        self.handle(Cmd::Next(1))?;
+        let offset = self.offset;
+        self.handle(Cmd::Page("disk"))?;
+        self.handle(Cmd::Page("Tools"))?;
+        if offset == 0 || self.offset != offset {
+            return Err("Позиция в каталоге".into());
+        }
+        self.handle(Cmd::Category("Диагностика"))?;
+        self.query = "майнер".into();
+        self.handle(Cmd::Page("miner"))?;
+        self.handle(Cmd::Page("Tools"))?;
+        if self.category != "Диагностика" || get(self.field) != "майнер" || self.count() != 1
+        {
+            return Err("Возврат к запросу X2 Tools".into());
         }
         self.goto("Tools");
         self.handle(Cmd::Star("pc"))?;
@@ -176,6 +203,7 @@ impl App {
         };
         let offline_profiles = connection::dry_run(&ctx)?;
         let guards = catalog::verify_contract(&ctx)?;
+        let hardware = check_diagnostics(&ctx)?;
         let mut engine = Engine::default();
         for key in [
             "service-on",
@@ -213,10 +241,40 @@ impl App {
         }
         fs::write(
             root.join("smoke.json"),
-            json!({"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"compactRestore":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
+            json!({"diagnostics":hardware,"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"compactRestore":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
                 .to_string(),
         )
         .map_err(err)?;
         Ok(())
     }
+}
+
+// Exercise the normal dispatch path in the isolated CI directory with fixed small budgets.
+// The real GPU path is never substituted with WARP in a user-initiated test.
+fn check_diagnostics(ctx: &Context) -> Fallible<Value> {
+    use x2zapret_rust::{gpu, loadtest, miner};
+    let small = Context {
+        data: ctx.data.clone(),
+        bundle: ctx.bundle.clone(),
+        confirmed: true,
+        cancel: ctx.cancel.clone(),
+    };
+    let vectors = loadtest::smoke(ctx)?;
+    let cpu = catalog::dispatch("loadtest", "cpu", "1|1", &small)?;
+    let ram = catalog::dispatch("loadtest", "ram", "1|16", &small)?;
+    let compute = gpu::smoke(ctx)?;
+    let observation = miner::smoke(ctx)?;
+    for (id, key) in [
+        ("loadtest", "cpu"),
+        ("loadtest", "ram"),
+        ("gpu-test", "gpu"),
+        ("disk", "integrity"),
+        ("disk", "all"),
+    ] {
+        if catalog::dispatch(id, key, "", ctx).err().as_deref() != Some("Требуется подтверждение")
+        {
+            return Err(format!("Нет подтверждения {id}/{key}"));
+        }
+    }
+    Ok(json!({"cpu":cpu,"ram":ram,"vectors":vectors,"gpu":compute,"observation":observation}))
 }

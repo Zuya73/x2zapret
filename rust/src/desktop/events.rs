@@ -30,20 +30,22 @@ pub(super) fn reduced_motion() -> bool {
     }
 }
 impl App {
+    pub(super) unsafe fn redraw_control(&self, index: Option<usize>) {
+        if let Some((a, _)) = index.and_then(|i| self.hits.get(i)) {
+            let mut r = a.rect(1.);
+            r.left -= 3;
+            r.right += 3;
+            r.top -= 3;
+            r.bottom += 3;
+            InvalidateRect(self.hwnd, &r, 0);
+        }
+    }
     pub(super) unsafe fn motion_tick(&mut self) {
         let finished = self
             .motion
             .is_none_or(|t| t.elapsed().as_millis() >= interaction::HOVER_MS as u128);
-        for i in [self.previous, self.at(self.pointer)].into_iter().flatten() {
-            if let Some((a, _)) = self.hits.get(i) {
-                let mut r = a.rect(1.);
-                r.left -= 2;
-                r.top -= 2;
-                r.right += 2;
-                r.bottom += 2;
-                InvalidateRect(self.hwnd, &r, 0);
-            }
-        }
+        self.redraw_control(self.previous);
+        self.redraw_control(self.at(self.pointer));
         if finished {
             self.motion = None;
             self.previous = None;
@@ -64,8 +66,19 @@ impl App {
         }
         self.pointer = p;
         if from != to {
-            if let Some((a, _)) = self.previous.and_then(|i| self.hits.get(i)) {
-                InvalidateRect(self.hwnd, &a.rect(1.), 0);
+            self.redraw_control(self.previous);
+            if self.page != "compact"
+                && !self.busy()
+                && [from, to]
+                    .into_iter()
+                    .flatten()
+                    .any(|i| self.hits.get(i).is_some_and(|(a, _)| a.0 < self.side()))
+            {
+                InvalidateRect(
+                    self.hwnd,
+                    &Area(self.side(), self.h - 44, self.w - self.side(), 44).rect(1.),
+                    0,
+                );
             }
             self.previous = from;
             self.motion = if !self.reduce_motion && SetTimer(self.hwnd, 2, 16, None) != 0 {

@@ -2,14 +2,14 @@
 use super::*;
 impl App {
     pub(super) fn launch(&mut self, key: &'static str, scheduled: bool) -> Fallible<()> {
-        let id = if key == "watch" {
+        let id = if scheduled && key == "watch" {
             "Diagnostics"
         } else if scheduled {
             "updates"
         } else {
             self.page
         };
-        let (_, label, confirm) = if key == "watch" {
+        let (_, label, confirm) = if scheduled && key == "watch" {
             ("watch", "Проверка доступа", false)
         } else if scheduled {
             ("scheduled", "Проверка обновлений", false)
@@ -32,6 +32,18 @@ impl App {
         };
         if confirm {
             let details = match key {
+                "cpu" | "ram" if id == "loadtest" => {
+                    "Тест нагружает компьютер на срок до 60 секунд. Сохраните работу. Автоостановки по температуре нет. При сильном нагреве или нестабильности нажмите «Отмена»."
+                }
+                "gpu" if id == "gpu-test" => {
+                    "До 30 секунд нагрузки на видеокарту. Сохраните работу и закройте игры. Температура не контролируется автоматически. При перегреве или артефактах нажмите «Отмена»."
+                }
+                "integrity" if id == "disk" => {
+                    "В выбранной папке будет создан временный файл. Клиент запишет и сверит тестовые данные, затем удалит свой файл. Проверка не охватывает весь диск."
+                }
+                "seq" | "random" | "all" if id == "disk" => {
+                    "DiskSpd многократно перезаписывает временный файл. Общий объём записи может значительно превышать размер файла. Не прерывайте питание и следите за температурой накопителя."
+                }
                 "service-on" => {
                     "Windows будет запускать сетевой модуль при загрузке компьютера от имени системы. Он продолжит работу после выхода из приложения. Для отключения выберите «Удалить фоновую службу»."
                 }
@@ -64,7 +76,12 @@ impl App {
                 }
                 _ => &input,
             };
-            let msg = format!("{label}?\n\n{}\n\n{}", self.title(), details);
+            let params = if !input.is_empty() && matches!(id, "disk" | "gpu-test" | "loadtest") {
+                format!("\n\nПараметры · {input}")
+            } else {
+                String::new()
+            };
+            let msg = format!("{label}?\n\n{}\n\n{}{params}", self.title(), details);
             if unsafe {
                 MessageBoxW(
                     self.hwnd,
@@ -105,7 +122,13 @@ impl App {
                 }
             })
             .map_err(err)?;
-        self.job = Some(Job { worker, id, label });
+        self.job = Some(Job {
+            worker,
+            id,
+            key,
+            label,
+            started: Instant::now(),
+        });
         self.tick = Instant::now();
         if !scheduled {
             self.results.insert(id, format!("{label}…"));
