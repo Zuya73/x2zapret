@@ -39,7 +39,7 @@ impl App {
                     .rev()
                     .filter(|r| {
                         (!self.only_errors || r.1 == workspace::CHANNELS[0])
-                            && r.2.to_lowercase().contains(&q)
+                            && (q.is_empty() || r.2.to_lowercase().contains(&q))
                     })
                     .map(|r| format!("{}  ·  {}", r.1, r.2))
                     .collect::<Vec<_>>()
@@ -51,7 +51,8 @@ impl App {
                     .iter()
                     .rev()
                     .filter(|(bad, text)| {
-                        (!self.only_errors || *bad) && text.to_lowercase().contains(&query)
+                        (!self.only_errors || *bad)
+                            && (query.is_empty() || text.to_lowercase().contains(&query))
                     })
                     .map(|(_, text)| text.as_str())
                     .collect::<Vec<_>>()
@@ -117,11 +118,9 @@ impl App {
         }
         self.wheel = 0;
         self.list = tab.min(self.editor_tabs().saturating_sub(1));
-        self.query.clear();
-        if let Some((query, errors)) = filter {
-            self.query = query;
-            self.only_errors = errors;
-        }
+        // Only a history visit carries a filter. A fresh page must not inherit
+        // "errors only" from the other report and silently hide new notices.
+        (self.query, self.only_errors) = filter.unwrap_or_default();
         self.offset = 0;
         self.category = "";
         self.cursor = 0;

@@ -21,11 +21,41 @@ fn detail(error: windows::core::Error) -> String {
 fn required<T>(value: Option<T>) -> ResultOf<T> {
     value.ok_or_else(|| "Direct3D не вернул созданный ресурс.".to_owned())
 }
+// An indirect display can get a different DXGI LUID while using the same
+// renderer. It must not add another required physical temperature sensor.
+fn render_id(luid: windows::Win32::Foundation::LUID) -> Option<u128> {
+    use windows::Wdk::Graphics::Direct3D::*;
+    let mut open = D3DKMT_OPENADAPTERFROMLUID {
+        AdapterLuid: luid,
+        hAdapter: 0,
+    };
+    // SAFETY: all buffers live across the synchronous calls. Close the handle
+    // on either query outcome. Older drivers may not expose a render GUID.
+    unsafe {
+        if D3DKMTOpenAdapterFromLuid(&mut open).is_err() {
+            return None;
+        }
+        let mut guid = windows::core::GUID::zeroed();
+        let mut query = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: open.hAdapter,
+            Type: KMTQAITYPE_ADAPTERGUID_RENDER,
+            pPrivateDriverData: std::ptr::from_mut(&mut guid).cast(),
+            PrivateDriverDataSize: size_of_val(&guid) as u32,
+        };
+        let status = D3DKMTQueryAdapterInfo(&mut query);
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER {
+            hAdapter: open.hAdapter,
+        });
+        (status.is_ok() && guid.to_u128() != 0).then_some(guid.to_u128())
+    }
+}
+
 fn adapters() -> ResultOf<Vec<(String, IDXGIAdapter)>> {
     // SAFETY: all DXGI interfaces are obtained from the factory and retained while queried.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(detail)?;
         let mut cards = Vec::new();
+        let mut renderers = std::collections::BTreeSet::new();
         for i in 0..64 {
             let item = match factory.EnumAdapters1(i) {
                 Ok(item) => item,
@@ -34,6 +64,13 @@ fn adapters() -> ResultOf<Vec<(String, IDXGIAdapter)>> {
             };
             let desc = item.GetDesc1().map_err(detail)?;
             if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 | DXGI_ADAPTER_FLAG_REMOTE.0) as u32 != 0
+            {
+                continue;
+            }
+            // Never merge identical models by name, or assume two unknown
+            // IDs are the same device if the query was unavailable.
+            if let Some(id) = render_id(desc.AdapterLuid)
+                && !renderers.insert(id)
             {
                 continue;
             }
@@ -139,7 +176,10 @@ struct Session {
     mib: u32,
 }
 impl Session {
-    fn new(adapter: Option<&IDXGIAdapter>, mib: u32) -> ResultOf<Self> {
+    fn new(adapter: Option<&IDXGIAdapter>, mib: u32, ctx: &Context) -> ResultOf<Self> {
+        if ctx.cancelled() {
+            return Err("Отменено".into());
+        }
         let lanes = if mib > 0 {
             mib * MIB / 4
         } else if adapter.is_some() {
@@ -212,7 +252,7 @@ impl Session {
                 readback,
                 view,
                 expected: if mib == 0 {
-                    (0..lanes).map(reference).collect()
+                    references(lanes, ctx)?
                 } else {
                     Vec::new()
                 },
@@ -352,7 +392,6 @@ pub(super) fn run(action: &str, input: &str, ctx: &Context, errors: &Errors) -> 
         .ok_or("Адаптер не найден. Обновите список.")?;
     let profile = name.split(" · ").next().unwrap_or(name);
     if action == "3d" {
-        let scene = scene::Scene::new(Some(adapter))?;
         let mut frames = 0;
         let mut result = crate::loadtest::thermal::guarded(
             ctx,
@@ -360,6 +399,7 @@ pub(super) fn run(action: &str, input: &str, ctx: &Context, errors: &Errors) -> 
             cards.len(),
             policy,
             |local, _, temp| {
+                let scene = scene::Scene::new(Some(adapter))?;
                 crate::loadtest::graphics(local, action, seconds, temp, errors, |load| {
                     let (summary, count) = scene.play(adapter, load, seconds, amount)?;
                     frames = count;
@@ -379,10 +419,6 @@ pub(super) fn run(action: &str, input: &str, ctx: &Context, errors: &Errors) -> 
         return Ok(result);
     }
     let mib = amount;
-    if mib > 0 {
-        check_budget(adapter, mib)?
-    }
-    let session = Session::new(Some(adapter), mib)?;
     let groups: &[&str] = if action == "combined" {
         &["CPU", "GPU"]
     } else {
@@ -395,6 +431,12 @@ pub(super) fn run(action: &str, input: &str, ctx: &Context, errors: &Errors) -> 
         cards.len(),
         policy,
         |local, _, temp| {
+            // Admit the workload before allocating its buffers or computing
+            // the CPU reference. Keep setup outside the timed interval.
+            if mib > 0 {
+                check_budget(adapter, mib)?
+            }
+            let session = Session::new(Some(adapter), mib, local)?;
             crate::loadtest::graphics(local, action, seconds, temp, errors, |load| {
                 let start = Instant::now();
                 while start.elapsed() < Duration::from_secs(seconds) {
@@ -455,11 +497,11 @@ pub(super) fn preview() -> ResultOf<Vec<u8>> {
 }
 pub(super) fn smoke(ctx: &Context) -> Report {
     let errors = Errors::new(true);
-    let session = Session::new(None, 0)?;
+    let session = Session::new(None, 0, ctx)?;
     for pass in 0..2 {
         session.pass(ctx, pass, &errors)?
     }
-    let memory = Session::new(None, 2)?;
+    let memory = Session::new(None, 2, ctx)?;
     for pass in 0..2 {
         memory.pass(ctx, pass, &errors)?
     }

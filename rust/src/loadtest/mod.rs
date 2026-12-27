@@ -85,6 +85,26 @@ fn check(ctx: &Context) -> Checked<()> {
     }
 }
 
+// A peer may still be running while the coordinator waits for a join.
+// Signal cancellation on both ordinary errors and unwinding.
+#[cfg(any(windows, test))]
+fn stop_on_failure<T>(ctx: &Context, task: impl FnOnce() -> Checked<T>) -> Checked<T> {
+    struct Guard<'a>(Option<&'a Context>);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            if let Some(ctx) = self.0 {
+                ctx.cancel.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+    }
+    let mut guard = Guard(Some(ctx));
+    let result = task();
+    if result.is_ok() {
+        guard.0 = None;
+    }
+    result
+}
+
 struct Status {
     errors: Errors,
     label: String,
@@ -354,7 +374,6 @@ pub(crate) fn graphics(
     errors: &Errors,
     render: impl FnOnce(&Context) -> Report,
 ) -> Report {
-    use std::sync::atomic::Ordering;
     let label = match action {
         "combined" => "CPU + GPU",
         "vram" => "VRAM",
@@ -370,17 +389,10 @@ pub(crate) fn graphics(
         let worker = std::thread::Builder::new()
             .name("x2-combined".into())
             .spawn_scoped(scope, || {
-                let result = cpu::run(count, &session, ctx);
-                if result.is_err() {
-                    ctx.cancel.store(true, Ordering::Release)
-                }
-                result
+                stop_on_failure(ctx, || cpu::run(count, &session, ctx))
             })
             .map_err(|_| "Не удалось запустить совместную нагрузку.")?;
-        let graphics = render(ctx);
-        if graphics.is_err() {
-            ctx.cancel.store(true, Ordering::Release)
-        }
+        let graphics = stop_on_failure(ctx, || render(ctx));
         let cpu = worker.join().map_err(|_| "Поток CPU остановлен.")?;
         let (cpu, gpu) = match (cpu, graphics) {
             (Ok((cpu, _)), Ok(gpu)) => (cpu, gpu),
@@ -413,6 +425,22 @@ mod tests {
             cancel: Default::default(),
             confirmed: false,
         }
+    }
+    #[test]
+    fn peer_failure_cancels_load_even_during_unwind() {
+        let ctx = context();
+        assert_eq!(stop_on_failure(&ctx, || Ok(42)), Ok(42));
+        assert!(!ctx.cancelled());
+        let error = stop_on_failure(&ctx, || Err::<(), _>("sensor lost".into()));
+        assert_eq!(error.unwrap_err(), "sensor lost");
+        assert!(ctx.cancelled());
+
+        let ctx = context();
+        let result = std::panic::catch_unwind(|| {
+            stop_on_failure(&ctx, || -> Checked<()> { panic!("watcher failed") })
+        });
+        assert!(result.is_err());
+        assert!(ctx.cancelled());
     }
     #[test]
     fn bounded_decimal_options() {

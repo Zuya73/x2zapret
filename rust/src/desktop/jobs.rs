@@ -302,7 +302,9 @@ impl App {
         set(self.field, &self.query);
         self.only_errors = true;
         self.handle(Cmd::Page("notifications"))?;
-        self.only_errors = false;
+        if self.only_errors || !self.query.is_empty() || !get(self.field).is_empty() {
+            return Err("Фильтр журнала скрыл уведомления".into());
+        }
         self.handle(Cmd::History(-1))?;
         if self.page != "Logs"
             || self.query != "проверка"
@@ -314,6 +316,11 @@ impl App {
         self.handle(Cmd::History(1))?;
         if self.page != "notifications" || !self.query.is_empty() || self.only_errors {
             return Err("История не восстановила фильтр уведомлений".into());
+        }
+        self.handle(Cmd::Filter)?;
+        self.handle(Cmd::Page("Logs"))?;
+        if self.only_errors {
+            return Err("Фильтр уведомлений скрыл записи журнала".into());
         }
         for (page, tab, error) in [
             ("ports", 1, "Операция отменена."),

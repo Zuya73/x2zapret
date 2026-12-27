@@ -230,8 +230,21 @@ fn sync_lists(data: &Path, old: &Path, bundle: &Path, first: bool) -> Fallible<(
             if from_old {
                 save(&path, existing.as_deref().unwrap())?;
             }
-            if known.get(name) != Some(&latest) || !candidate.try_exists().map_err(err)? {
+            let previous = known.get(name);
+            if !candidate.try_exists().map_err(err)? {
                 save(&candidate, &incoming)?;
+            } else if previous != Some(&latest) {
+                let bytes = read(&candidate)?;
+                let hash = content_hash(&bytes);
+                if hash != latest {
+                    // A .upstream file can contain edits too. Keep them before
+                    // publishing a newer seed, even if the receipt was lost.
+                    if previous != Some(&hash) {
+                        let backup = dir.join(format!("{name}.upstream.before-{}", files::nonce()));
+                        files::write(&backup, &bytes, false)?;
+                    }
+                    save(&candidate, &incoming)?;
+                }
             }
         } else {
             if from_old || current.as_ref() != Some(&latest) {
@@ -637,6 +650,54 @@ mod migration_tests {
             b"third"
         );
         assert_eq!(read(&personal).unwrap(), b"foo.example.org");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn preserves_every_edited_upstream_on_refresh() {
+        let root = tmp();
+        let data = root.join("new");
+        let old = root.join("old");
+        let lists = data.join("lists");
+        let source = root.join("resources/lists");
+        for name in SEED_LISTS {
+            save(&source.join(name), b"first").unwrap();
+        }
+        let seed = lists.join("list-general.txt");
+        let candidate = lists.join("list-general.txt.upstream");
+        let incoming = source.join("list-general.txt");
+        let sync = || sync_lists(&data, &old, &root, false).unwrap();
+        save(&seed, b"custom").unwrap();
+        sync();
+        save(&incoming, b"second").unwrap();
+        sync();
+        assert_eq!(read(&candidate).unwrap(), b"second");
+
+        let cases = [("edit A\r\n", "third", false), ("edit B", "fourth", true)];
+        for (edit, next, lose_receipt) in cases {
+            save(&candidate, edit.as_bytes()).unwrap();
+            sync();
+            assert_eq!(read(&candidate).unwrap(), edit.as_bytes());
+            if lose_receipt {
+                fs::remove_file(data.join("seed-list-receipt.json")).unwrap();
+            }
+            save(&incoming, next.as_bytes()).unwrap();
+            sync();
+            sync();
+            assert_eq!(read(&candidate).unwrap(), next.as_bytes());
+            assert_eq!(read(&seed).unwrap(), b"custom");
+        }
+        let mut copies: Vec<_> = fs::read_dir(&lists)
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|f| {
+                f.file_name()
+                    .to_string_lossy()
+                    .starts_with("list-general.txt.upstream.before-")
+            })
+            .map(|f| read(&f.path()).unwrap())
+            .collect();
+        copies.sort();
+        assert_eq!(copies, [b"edit A\r\n".to_vec(), b"edit B".to_vec()]);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

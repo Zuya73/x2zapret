@@ -24,7 +24,7 @@ for($i=0; $i -lt 2000; $i++) {
                 'Load' {if($s.Name -match 'CPU Total|GPU Core|GPU D3D 3D'){ 'load' }}
             }
             if($kind){
-                $rows.Add(@{group=$group; parent=[string]$s.Parent; id="$ns/$id"; kind=$kind; value=[double]$s.Value})
+                $rows.Add(@{group=$group; parent=[string]$s.Parent; id="$ns/$id"; kind=$kind; name=[string]$s.Name; value=[double]$s.Value})
             }
         }
         if($rows.Count){$sources=@($ns);break}

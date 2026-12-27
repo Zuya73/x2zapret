@@ -80,7 +80,10 @@ const NAV: [(&str, &str, &str); 7] = [
     ("Logs", "Журнал", "\u{e81c}"),
 ];
 pub fn fatal(e: &str) {
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--smoke") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--smoke" || a == "--ui-smoke")
+    {
         let _ = fs::write("smoke-error.txt", e);
         return;
     }

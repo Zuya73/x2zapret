@@ -20,7 +20,7 @@ fn parse(input: &str) -> Result<(&Path, usize), String> {
 }
 fn fill(bytes: &mut [u8], block: usize) {
     // Put the block number into every pattern, so swapped blocks fail verification too.
-    for (n, chunk) in bytes.chunks_exact_mut(8).enumerate() {
+    for (n, chunk) in bytes.as_chunks_mut::<8>().0.iter_mut().enumerate() {
         let value = (((block as u64) << 32) | n as u64).wrapping_mul(0x9e3779b97f4a7c15);
         chunk.copy_from_slice(&value.to_le_bytes());
     }

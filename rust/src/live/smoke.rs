@@ -72,7 +72,7 @@ fn synthetic(ctx: &Context) -> Report {
             return Err("Аудио · неверный размер или заголовок WAV.".into());
         }
         let mut active = false;
-        for pair in bytes[44..].chunks_exact(4) {
+        for pair in bytes[44..].as_chunks::<4>().0 {
             let l = i16::from_le_bytes([pair[0], pair[1]]);
             let r = i16::from_le_bytes([pair[2], pair[3]]);
             let (signal, silent) = if left { (l, r) } else { (r, l) };

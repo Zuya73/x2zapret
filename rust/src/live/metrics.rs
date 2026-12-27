@@ -131,10 +131,16 @@ impl Summary {
         self.previous = n;
     }
     fn avg(&self) -> Option<f64> {
-        (self.received > 0).then(|| self.total / self.received as f64)
+        if self.received == 0 {
+            return None;
+        }
+        Some(self.total / self.received as f64)
     }
     fn jitter(&self) -> Option<f64> {
-        (self.pairs > 0).then(|| self.diff / self.pairs as f64)
+        if self.pairs == 0 {
+            return None;
+        }
+        Some(self.diff / self.pairs as f64)
     }
     fn loss(&self) -> f64 {
         100. * (self.sent - self.received) as f64 / self.sent.max(1) as f64
@@ -475,7 +481,7 @@ mod tests {
         for left in [false, true] {
             let bytes = tone(left);
             assert_eq!(bytes.len(), 88244);
-            for pair in bytes[44..].chunks_exact(4) {
+            for pair in bytes[44..].as_chunks::<4>().0 {
                 assert_eq!(if left { &pair[2..] } else { &pair[..2] }, [0, 0]);
             }
         }

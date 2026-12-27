@@ -56,7 +56,31 @@ struct Reading {
     parent: String,
     id: String,
     kind: String,
+    name: String,
     value: f64,
+}
+
+impl Reading {
+    fn is_placeholder(&self) -> bool {
+        // LibreHardwareMonitor exposes DDR5 SPD configuration as temperatures.
+        // Limits and resolution must neither trip the cutoff nor satisfy strict mode.
+        match self.group.as_str() {
+            "RAM" => matches!(
+                self.name.as_str(),
+                "Temperature Sensor Resolution"
+                    | "Thermal Sensor Low Limit"
+                    | "Thermal Sensor High Limit"
+                    | "Thermal Sensor Critical Low Limit"
+                    | "Thermal Sensor Critical High Limit"
+            ),
+            // A single-CCD Ryzen may expose an unused second cache at zero.
+            // A previously active sensor disappearing still fails the subset check.
+            "CPU" => {
+                self.parent.starts_with("/amdcpu/") && self.name == "L3 (CCD2)" && self.value == 0.0
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -118,6 +142,9 @@ impl<'a> Watch<'a> {
             }
             match r.kind.as_str() {
                 "temp" => {
+                    if r.is_placeholder() {
+                        continue;
+                    }
                     if !r.value.is_finite() || !(1.0..=150.0).contains(&r.value) {
                         return Err(format!(
                             "Недостоверная температура {}. Нагрузка заблокирована.",
@@ -267,7 +294,7 @@ pub(crate) fn guarded(
                 .name("x2-thermal".into())
                 .spawn_scoped(scope, move || -> Checked<()> {
                     let mut last = Instant::now();
-                    let result = (|| {
+                    super::stop_on_failure(load, || {
                         while !done.load(Ordering::Acquire) {
                             check(ctx)?;
                             if last.elapsed() > Duration::from_secs(3) {
@@ -281,11 +308,7 @@ pub(crate) fn guarded(
                             }
                         }
                         Ok(())
-                    })();
-                    if result.is_err() {
-                        load.cancel.store(true, Ordering::Release)
-                    }
-                    result
+                    })
                 })
                 .map_err(|_| "Не удалось запустить контроль нагрева.")?;
             struct Finish<'a>(&'a AtomicBool);
@@ -317,6 +340,7 @@ mod tests {
             parent: group.into(),
             id: id.into(),
             kind: "temp".into(),
+            name: id.into(),
             value: temp,
         }
     }
@@ -325,6 +349,40 @@ mod tests {
             types: vec![],
             rows,
         }
+    }
+    #[test]
+    fn spd_limits_do_not_count_as_measurements() {
+        let mut watch = Watch::new(&["RAM"], parameters("@55!", false).unwrap().1);
+        let mut data = frame(vec![
+            sensor("RAM", "Thermal Sensor Critical High Limit", 85.),
+            sensor("RAM", "Temperature Sensor Resolution", 0.25),
+            sensor("RAM", "Thermal Sensor Low Limit", 0.),
+            sensor("RAM", "Thermal Sensor High Limit", 55.),
+            sensor("RAM", "Thermal Sensor Critical Low Limit", 0.),
+        ]);
+        assert!(watch.observe(&data, 0).unwrap_err().contains("Строгий"));
+        data.rows.push(sensor("RAM", "DIMM #1", 42.));
+        watch.observe(&data, 0).unwrap();
+        assert_eq!(watch.display.label(), "42/55 °C");
+        data.rows.last_mut().unwrap().value = 55.;
+        assert!(
+            watch
+                .observe(&data, 0)
+                .unwrap_err()
+                .contains("Термоостановка")
+        );
+    }
+    #[test]
+    fn unused_ccd_does_not_mask_a_lost_sensor() {
+        let mut watch = Watch::new(&["CPU"], parameters("@80!", false).unwrap().1);
+        let mut ccd = sensor("CPU", "L3 (CCD2)", 0.);
+        ccd.parent = "/amdcpu/0".into();
+        let mut data = frame(vec![sensor("CPU", "Package", 55.), ccd]);
+        watch.observe(&data, 0).unwrap();
+        data.rows[1].value = 60.;
+        watch.observe(&data, 0).unwrap();
+        data.rows[1].value = 0.;
+        assert!(watch.observe(&data, 0).unwrap_err().contains("Потерян"));
     }
     #[test]
     fn threshold_is_optional_and_bounded() {

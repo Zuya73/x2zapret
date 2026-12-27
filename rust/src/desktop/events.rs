@@ -31,8 +31,13 @@ pub(super) fn reduced_motion() -> bool {
 }
 impl App {
     pub(super) unsafe fn redraw_control(&self, index: Option<usize>) {
-        if let Some((a, _)) = index.and_then(|i| self.hits.get(i)) {
+        if let Some((a, cmd)) = index.and_then(|i| self.hits.get(i)) {
             let mut r = a.rect(1.);
+            // Hover changes the entire catalog panel, including the background
+            // behind the star, whose click target is separate from the row.
+            if self.page == "Tools" && a.0 >= self.side() && matches!(cmd, Cmd::Page(_)) {
+                r.right += view::STAR_GUTTER;
+            }
             r.left -= 3;
             r.right += 3;
             r.top -= 3;

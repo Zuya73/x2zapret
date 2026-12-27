@@ -115,6 +115,18 @@ fn reference(index: u32) -> u32 {
 }
 
 #[cfg(any(test, windows))]
+fn references(lanes: u32, ctx: &Context) -> Result<Vec<u32>, String> {
+    let mut values = Vec::with_capacity(lanes as usize);
+    for start in (0..lanes).step_by(1024) {
+        if ctx.cancelled() {
+            return Err("Отменено".into());
+        }
+        values.extend((start..lanes.min(start.saturating_add(1024))).map(reference));
+    }
+    Ok(values)
+}
+
+#[cfg(any(test, windows))]
 fn compare(expected: &[u32], actual: &[u32], errors: &Errors) -> Result<(), String> {
     if expected.is_empty() || actual.len() != expected.len() {
         return Err("GPU вернул неполные данные.".into());
@@ -256,8 +268,13 @@ mod tests {
             "Требуется подтверждение"
         );
         assert!(run("gpu-test", "3d", "1|900|3", &c).is_err());
+        assert_eq!(
+            references(1025, &c).unwrap(),
+            (0..1025).map(reference).collect::<Vec<_>>()
+        );
         c.confirmed = true;
         c.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(references(1025, &c).unwrap_err(), "Отменено");
         assert_eq!(run("gpu-test", "gpu", "", &c).unwrap_err(), "Отменено");
     }
 }

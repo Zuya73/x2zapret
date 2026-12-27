@@ -54,7 +54,7 @@ fn process(
     last: &mut Instant,
 ) -> Checked<usize> {
     let mut words = 0;
-    for (n, block) in shard.chunks_exact_mut(CHUNK).enumerate() {
+    for (n, block) in shard.as_chunks_mut::<CHUNK>().0.iter_mut().enumerate() {
         if stop.load(Ordering::Acquire) || !ctrl.active()? {
             break;
         }

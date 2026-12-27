@@ -440,7 +440,8 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 pub fn start() -> Fallible<()> {
     unsafe {
         let args: Vec<_> = std::env::args_os().collect();
-        let testing = args.get(1).is_some_and(|s| s == "--smoke");
+        let ui_only = args.get(1).is_some_and(|s| s == "--ui-smoke");
+        let testing = ui_only || args.get(1).is_some_and(|s| s == "--smoke");
         let tray_requested = args.iter().skip(1).any(|a| a == "--tray");
         let bundle = settings::bundle_root(&std::env::current_exe().map_err(err)?)?;
         let class = wide("X2AIR.Rust.Desktop");
@@ -479,7 +480,11 @@ pub fn start() -> Fallible<()> {
                 .join("x2zapret")
         };
         let data = root.join("rust");
-        if testing && (args.len() != 4 || data.exists() || root.join("legacy").exists()) {
+        if ui_only && (args.len() != 3 || root.try_exists().map_err(err)?) {
+            return Err("Для проверки интерфейса укажите путь к новой папке.".into());
+        }
+        if testing && !ui_only && (args.len() != 4 || data.exists() || root.join("legacy").exists())
+        {
             return Err("Для проверки нужны пустая папка и путь к тестовому ZIP".into());
         }
         let old = if testing {
@@ -654,7 +659,9 @@ pub fn start() -> Fallible<()> {
             }
             let clicks = buttons::run(hwnd)?;
             let mut app = APP.with(|cell| cell.borrow_mut().take().unwrap());
-            let result = app.smoke(&root, clicks).and_then(|_| app.check_workflows());
+            let result = app
+                .smoke(&root, clicks, ui_only)
+                .and_then(|_| app.check_workflows());
             DestroyWindow(hwnd);
             return result;
         }

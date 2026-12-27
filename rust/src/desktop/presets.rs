@@ -67,33 +67,26 @@ pub(super) fn gpu_input(input: &str, action: &str, level: u8) -> String {
         .split_once('@')
         .map_or((input.trim(), String::new()), |(b, s)| (b, format!("@{s}")));
     let mut fields = body.split('|').collect::<Vec<_>>();
+    // The edit box is shared by all four tests. Keep unknown values so the
+    // backend rejects them, but ignore a valid setting for another test.
     if fields.len() == 3
-        && fields[2]
-            .trim()
-            .parse::<u8>()
-            .is_ok_and(|v| (1..=3).contains(&v))
-        && action != "3d"
+        && let Ok(n) = fields[2].trim().parse::<u8>()
+        && match n {
+            1..=3 => action != "3d",
+            16..=128 => action != "vram",
+            _ => false,
+        }
     {
         fields.pop();
     }
-    if action == "3d" {
-        if fields.len() == 3
-            && fields[2]
-                .trim()
-                .parse::<u8>()
-                .is_ok_and(|v| (16..=128).contains(&v))
-        {
-            fields.pop();
+    if action == "3d" && fields.len() < 3 {
+        if fields[0].trim().is_empty() {
+            fields[0] = "1";
         }
-        if fields.len() < 3 {
-            if fields[0].trim().is_empty() {
-                fields[0] = "1";
-            }
-            if fields.len() == 1 {
-                fields.push("10");
-            }
-            return format!("{}|{level}{suffix}", fields.join("|"));
+        if fields.len() == 1 {
+            fields.push("10");
         }
+        return format!("{}|{level}{suffix}", fields.join("|"));
     }
     format!("{}{suffix}", fields.join("|"))
 }
@@ -367,6 +360,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_gpu_tests_keeps_adapter_duration_and_thermal_policy() {
+        for action in ["gpu", "combined"] {
+            for value in [1, 3, 16, 64, 128] {
+                let input = format!("2|30|{value}@75!");
+                assert_eq!(gpu_input(&input, action, 2), "2|30@75!");
+            }
+            for input in ["1|30|4", "1|5|129@80!", "1|5|text", "1|5|2|3"] {
+                assert_eq!(gpu_input(input, action, 2), input);
+            }
+        }
+        assert_eq!(gpu_input("2|5|128@75!", "vram", 1), "2|5|128@75!");
+        assert_eq!(gpu_input("2|5|3@75!", "3d", 1), "2|5|3@75!");
+    }
+
     #[test]
     fn retains_dimensions() {
         assert_eq!(preset("10|512@75!", false, 5), "5|512@75!");

@@ -250,8 +250,9 @@ impl Scene {
                 }
             }
             self.context.Unmap(&staging, 0);
-            let valid = output.chunks_exact(4).all(|p| p[3] == 255);
-            if !valid || !output.chunks_exact(4).any(|p| p[0] > 120 || p[2] > 120) {
+            let (pixels, tail) = output.as_chunks::<4>();
+            let valid = tail.is_empty() && pixels.iter().all(|p| p[3] == 255);
+            if !valid || !pixels.iter().any(|p| p[0] > 120 || p[2] > 120) {
                 return Err("Не удалось отрисовать контрольный кадр Flux.".into());
             }
             Ok(output)
@@ -302,7 +303,7 @@ pub(super) fn preview() -> ResultOf<Vec<u8>> {
         bmp.extend_from_slice(&n.to_le_bytes());
     }
     for row in pixels.chunks_exact((width * 4) as usize).rev() {
-        for p in row.chunks_exact(4) {
+        for p in row.as_chunks::<4>().0 {
             bmp.extend_from_slice(&[p[2], p[1], p[0], p[3]])
         }
     }

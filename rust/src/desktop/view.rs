@@ -1,4 +1,7 @@
 use super::*;
+// The row and its favorite button have distinct hit targets on a single panel.
+pub(super) const STAR_GUTTER: i32 = 46;
+
 impl App {
     pub(super) fn return_link(&self) -> (&'static str, &'static str) {
         if self.tools_return.is_some() || catalog::module(self.page).is_some() {
@@ -511,6 +514,13 @@ impl App {
             }
         }
         let col = (width - 12) / 2;
+        // Share the ranked results between the list and the footer. A fuzzy
+        // search can require three passes even on a single hover repaint.
+        let hits = if self.page == "Tools" {
+            self.tool_items()
+        } else {
+            vec![]
+        };
         match self.page {
             "Home" => {
                 let short = h < 670;
@@ -617,7 +627,6 @@ impl App {
                         0,
                     );
                 }
-                let hits = if tools { self.tool_items() } else { vec![] };
                 let n = if tools {
                     hits.len()
                 } else {
@@ -663,7 +672,8 @@ impl App {
                             Cmd::Profile(k),
                         )
                     };
-                    c.hit(Area(x, a.1, width - if tools { 46 } else { 0 }, 46), cmd);
+                    let row_width = width - if tools { STAR_GUTTER } else { 0 };
+                    c.hit(Area(x, a.1, row_width, 46), cmd);
                     let selected = tools && self.cursor == k;
                     let card_fill = draw::blend(
                         card,
@@ -700,7 +710,7 @@ impl App {
                         18
                     };
                     if grid {
-                        let space = width - indent - 46;
+                        let space = row_width - indent;
                         c.text(Area(x + indent, a.1 + 3, space, 22), name, 14, ink, 17);
                         c.text(
                             Area(x + indent, a.1 + 23, space, 19),
@@ -720,7 +730,7 @@ impl App {
                         c.text(Area(x + width - 207, a.1, 150, 46), category, 13, muted, 0);
                     }
                     if tools {
-                        self.tool_star(c, Area(x + width - 44, a.1 + 5, 38, 36), hits[k].id);
+                        self.tool_star(c, Area(x + row_width + 2, a.1 + 5, 38, 36), hits[k].id);
                     }
                 }
                 if tools {
@@ -982,7 +992,7 @@ impl App {
             let tools = self.page == "Tools";
             let reset = tools && (!self.query.is_empty() || !self.category.is_empty());
             let default = match self.page {
-                "Tools" if self.count() == 0 => "Сбросьте фильтры или измените запрос",
+                "Tools" if hits.is_empty() => "Сбросьте фильтры или измените запрос",
                 "Tools" if self.layout.dense => "↑ ↓   Выбор     ← →   Столбец     Enter   Открыть",
                 "Tools" => "↑ ↓   Выбор     Enter   Открыть     PgUp / PgDn   Страницы",
                 "ports" | "lists" => "Ctrl + S   ·   Сохранить изменения",

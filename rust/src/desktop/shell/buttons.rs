@@ -52,10 +52,32 @@ unsafe fn mouse(hwnd: HWND, Area(x, y, w, h): Area) {
 struct Coverage {
     clicks: usize,
     dialogs: usize,
+    profiles: BTreeSet<usize>,
+    cards: BTreeSet<&'static str>,
     actions: BTreeMap<&'static str, BTreeSet<&'static str>>,
 }
 
 impl Coverage {
+    unsafe fn sweep_pages(&mut self, hwnd: HWND) -> Fallible<()> {
+        let (page, count, rows) = app(|a| (a.page, a.count(), a.rows()));
+        for offset in (0..count.max(1)).step_by(rows) {
+            if offset > 0 {
+                let area = app(|a| {
+                    a.hits
+                        .iter()
+                        .find_map(|(area, cmd)| matches!(cmd, Cmd::Next(1)).then_some(*area))
+                })
+                .ok_or_else(|| format!("Нет следующей страницы {page}"))?;
+                mouse(hwnd, area);
+            }
+            if app(|a| a.page != page || a.offset != offset) {
+                return Err(format!("Не открыта страница {page} с позиции {offset}"));
+            }
+            self.sweep(hwnd)?;
+        }
+        Ok(())
+    }
+
     unsafe fn sweep(&mut self, hwnd: HWND) -> Fallible<()> {
         UpdateWindow(hwnd);
         let (page, hits, actions) = app(|a| (a.page, a.hits.clone(), a.actions()));
@@ -65,8 +87,8 @@ impl Coverage {
         for (i, (area, cmd)) in hits.iter().enumerate() {
             let mut decline = false;
             if let Cmd::Run(key) = cmd {
-                decline = actions.iter().any(|a| a.0 == *key && a.2);
-                if catalog::module(page).is_some() {
+                decline = *key == "telegram" || actions.iter().any(|a| a.0 == *key && a.2);
+                if actions.iter().any(|a| a.0 == *key) {
                     self.actions.entry(page).or_default().insert(key);
                 }
             }
@@ -92,6 +114,21 @@ impl Coverage {
                 return Err(format!("Неверная обработка нажатия: {page}/{cmd:?}"));
             }
             self.clicks += 1;
+            if let Cmd::Profile(index) = cmd {
+                self.profiles.insert(*index);
+            }
+            if page == "Home" && area.0 >= app(|a| a.side()) {
+                for (id, _, target, _) in workspace::CARDS {
+                    let matched = match id {
+                        "telegram" => matches!(cmd, Cmd::Run("telegram")),
+                        "favorites" => matches!(cmd, Cmd::Favorites),
+                        _ => matches!(cmd, Cmd::Page(p) if *p == target),
+                    };
+                    if matched {
+                        self.cards.insert(id);
+                    }
+                }
+            }
             if decline {
                 UpdateWindow(hwnd);
             }
@@ -111,6 +148,11 @@ impl Coverage {
 pub(super) unsafe fn run(hwnd: HWND) -> Fallible<Value> {
     let mut coverage = Coverage::default();
     let mut opened = BTreeSet::new();
+    // Include optional cards and all reorder buttons in the disposable layout.
+    let original_cards = app(|a| {
+        let all = workspace::CARDS.iter().map(|c| c.0.to_owned()).collect();
+        std::mem::replace(&mut a.layout.visible_cards, all)
+    });
     app(|a| a.click(Cmd::Search));
     let entries = app(|a| a.tool_items());
     for (index, entry) in entries.iter().enumerate() {
@@ -132,17 +174,29 @@ pub(super) unsafe fn run(hwnd: HWND) -> Fallible<Value> {
         if app(|a| a.page != entry.id || a.busy()) || !opened.insert(entry.id) {
             return Err(format!("Не открыт инструмент {}", entry.id));
         }
+        if matches!(entry.id, "Home" | "Strategies") {
+            coverage.sweep_pages(hwnd)?;
+        } else {
+            coverage.sweep(hwnd)?;
+        }
+    }
+    app(|a| {
+        a.layout.visible_cards = original_cards;
+        a.click(Cmd::Search);
+    });
+    coverage.sweep_pages(hwnd)?;
+    for page in ["ports", "lists"] {
+        app(|a| a.click(Cmd::Page(page)));
         coverage.sweep(hwnd)?;
     }
-    for page in ["Tools", "ports", "lists"] {
-        app(|a| {
-            a.click(if page == "Tools" {
-                Cmd::Search
-            } else {
-                Cmd::Page(page)
-            })
-        });
-        coverage.sweep(hwnd)?;
+    if coverage.cards.len() != workspace::CARDS.len()
+        || !coverage
+            .profiles
+            .iter()
+            .copied()
+            .eq(0..connection::profiles().len())
+    {
+        return Err("Проверены не все карточки обзора или профили".into());
     }
     let mut routes = 0;
     for entry in catalog::ALL {
@@ -168,6 +222,8 @@ pub(super) unsafe fn run(hwnd: HWND) -> Fallible<Value> {
     });
     Ok(
         json!({"opened":opened,"mouseRoutes":routes,"buttonReleases":coverage.clicks,
-              "declinedDialogs":coverage.dialogs}),
+              "actionKeys":coverage.actions,
+              "declinedDialogs":coverage.dialogs,"cards":coverage.cards,
+              "profiles":coverage.profiles.len()}),
     )
 }

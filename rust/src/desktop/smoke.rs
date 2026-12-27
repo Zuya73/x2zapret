@@ -376,7 +376,12 @@ impl App {
         }
         Ok(())
     }
-    pub(super) unsafe fn smoke(&mut self, root: &std::path::Path, clicks: Value) -> Fallible<()> {
+    pub(super) unsafe fn smoke(
+        &mut self,
+        root: &std::path::Path,
+        clicks: Value,
+        ui_only: bool,
+    ) -> Fallible<()> {
         self.scheduled = Instant::now() + Duration::from_secs(3600);
         let verified = connection::verify(&self.bundle)?;
         let mut pages = vec!["Tools", "lists", "ports"];
@@ -536,15 +541,26 @@ impl App {
         {
             return Err("Фоновая диагностика".into());
         }
-        let zip = PathBuf::from(std::env::args_os().nth(3).ok_or("Нет тестового ZIP")?);
         let ctx = Context {
             data: self.data.clone(),
             bundle: self.bundle.clone(),
             confirmed: false,
             cancel: Default::default(),
         };
-        let offline_profiles = connection::dry_run(&ctx)?;
         let guards = catalog::verify_contract(&ctx)?;
+        // Keep real hardware, network, maintenance and update checks in the full suite.
+        if ui_only {
+            let navigation = self.check_navigation(root)?;
+            let report = json!({
+                "mode": "ui", "version": VERSION, "nativeButtons": clicks,
+                "navigation": navigation, "frames": frames, "stress": performance,
+                "commands": guards, "pages": pages, "verified": verified,
+                "nativeNavigation": true, "compactRestore": true
+            });
+            return fs::write(root.join("smoke.json"), report.to_string()).map_err(err);
+        }
+        let zip = PathBuf::from(std::env::args_os().nth(3).ok_or("Нет тестового ZIP")?);
+        let offline_profiles = connection::dry_run(&ctx)?;
         let hardware = check_diagnostics(&ctx)?;
         fs::write(root.join("Flux-3D.bmp"), x2zapret_rust::gpu::preview()?).map_err(err)?;
         use presets::Control::*;

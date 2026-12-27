@@ -16,7 +16,7 @@ pub(super) const CARDS: [(&str, &str, &str, &str); 6] = [
     ),
     ("telegram", "Telegram Desktop", "Settings", "\u{e724}"),
     ("live", "Мониторинг ПК", "sensors", "\u{e9d2}"),
-    ("drives", "Свободное место", "disk", "\u{eda2}"),
+    ("drives", "Свободное место", "space", "\u{eda2}"),
     ("favorites", "Избранные инструменты", "Tools", "\u{e734}"),
 ];
 pub(super) const CHANNELS: [&str; 6] = [
@@ -50,7 +50,8 @@ pub(super) struct Metrics {
     storage: String,
 }
 impl Metrics {
-    fn sample(&mut self, drives: bool) {
+    fn sample(&mut self, live: bool, drives: bool) -> bool {
+        let mut changed = false;
         unsafe {
             if drives
                 && self
@@ -61,18 +62,25 @@ impl Metrics {
                 let mut free = 0;
                 let mut total = 0;
                 let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-                if GetDiskFreeSpaceExW(
+                let storage = if GetDiskFreeSpaceExW(
                     wide(&format!("{drive}\\")).as_ptr(),
                     &mut free,
                     &mut total,
                     null_mut(),
                 ) != 0
                 {
-                    self.storage =
-                        format!("{drive}  ·  свободно {} из {} ГиБ", free >> 30, total >> 30)
+                    format!("{drive}  ·  свободно {} из {} ГиБ", free >> 30, total >> 30)
                 } else {
-                    self.storage = "Нет данных о системном диске".into()
-                }
+                    "Нет данных о системном диске".into()
+                };
+                changed = storage != self.storage;
+                self.storage = storage;
+            }
+            if !live {
+                // Don't average the first sample after returning over the entire
+                // time spent on a different dashboard page or in the tray.
+                self.prev = None;
+                return changed;
             }
             let mut mem = MEMORYSTATUSEX {
                 dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
@@ -92,28 +100,32 @@ impl Metrics {
                     (delta > 0).then(|| format!("{}%", (100. * busy as f64 / delta as f64).round()))
                 });
                 self.prev = Some((total, value(idle)));
-                self.live = format!(
+                let text = format!(
                     "CPU  {}     ·     ОЗУ  {}%\nОткрыть датчики и графики",
                     cpu.unwrap_or_else(|| "…".into()),
                     mem.dwMemoryLoad
                 );
+                changed |= text != self.live;
+                self.live = text;
             }
         }
+        changed
     }
 }
 impl App {
     pub(super) fn refresh_metrics(&mut self) {
-        let relevant = self.page == "Home"
-            && self
-                .layout
-                .visible_cards
-                .iter()
-                .skip(self.offset)
-                .take(self.rows())
-                .any(|s| matches!(s.as_str(), "live" | "drives"));
-        if relevant && unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(self.hwnd) == 0 } {
-            self.metrics
-                .sample(self.layout.visible_cards.iter().any(|v| v == "drives"));
+        if self.page != "Home"
+            || unsafe { IsWindowVisible(self.hwnd) == 0 || IsIconic(self.hwnd) != 0 }
+        {
+            self.metrics.prev = None;
+            return;
+        }
+        let cards = &self.layout.visible_cards;
+        let start = self.offset.min(cards.len());
+        let visible = &cards[start..(start + self.rows()).min(cards.len())];
+        let live = visible.iter().any(|v| v == "live");
+        let drives = visible.iter().any(|v| v == "drives");
+        if self.metrics.sample(live, drives) {
             self.dirty();
         }
     }
@@ -440,5 +452,32 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_storage_alone_needs_no_live_sample_or_repaint() {
+        let mut metrics = Metrics {
+            stamp: Some(Instant::now()),
+            prev: Some((100, 50)),
+            ..Default::default()
+        };
+        assert!(!metrics.sample(false, true));
+        assert!(metrics.prev.is_none());
+        assert!(metrics.live.is_empty());
+        metrics.stamp = None;
+        assert!(!metrics.sample(false, false));
+        assert!(metrics.stamp.is_none());
+    }
+
+    #[test]
+    fn free_space_card_opens_the_matching_action() {
+        let (_, title, page, _) = CARDS.iter().find(|c| c.0 == "drives").unwrap();
+        let actions = (catalog::module(page).unwrap().actions)(page);
+        assert!(actions.contains(&("disks", *title, false)));
     }
 }
