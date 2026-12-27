@@ -29,5 +29,5 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("X2AIR Setup requires Windows x64.");
+    eprintln!("x2zapret Setup requires Windows x64.");
 }

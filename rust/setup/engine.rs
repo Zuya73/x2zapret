@@ -25,7 +25,7 @@ struct Receipt {
 }
 
 fn error(e: io::Error) -> String {
-    format!("Не удалось изменить файлы. Закройте X2AIR и проверьте доступ к папке. {e}")
+    format!("Не удалось изменить файлы. Закройте x2zapret и проверьте доступ к папке. {e}")
 }
 
 fn valid_name(s: &str) -> bool {
@@ -77,7 +77,7 @@ fn safe_root(root: &Path) -> Outcome<()> {
     if let Some(local) = std::env::var_os("LOCALAPPDATA")
         && overlaps_data(root, Path::new(&local))
     {
-        return Err("Выберите отдельную папку вне хранилища настроек X2AIR.".into());
+        return Err("Выберите отдельную папку вне хранилища настроек x2zapret.".into());
     }
     for dir in root.ancestors() {
         if inspect(dir)?.is_some_and(|info| !info.is_dir()) {
@@ -120,7 +120,7 @@ fn receipt(root: &Path) -> Outcome<Option<(Receipt, String)>> {
     let Some(info) = inspect(&marker)? else {
         return Ok(None);
     };
-    let invalid = "Повреждён список файлов X2AIR. Выберите другую папку.";
+    let invalid = "Повреждён список файлов x2zapret. Выберите другую папку.";
     if !info.is_file() || info.len() > 1024 * 1024 {
         return Err(invalid.into());
     }
@@ -157,7 +157,7 @@ pub fn verified_client(root: &Path) -> Outcome<PathBuf> {
     let exe = root.join(CLIENT);
     let expected = PAYLOAD.iter().find(|f| f.0 == CLIENT).map(|f| f.2);
     if expected.is_none() || file_hash(&exe)?.as_deref() != expected {
-        return Err("Файл X2AIR изменён или отсутствует. Повторите установку.".into());
+        return Err("Файл x2zapret изменён или отсутствует. Повторите установку.".into());
     }
     Ok(exe)
 }
@@ -385,7 +385,7 @@ fn deploy(
         let reinstall = prior.is_none() && fs::read_dir(root).map_err(error)?.next().is_some();
         let tag = format!("{:x}", Sha256::digest(retained_tag(root)));
         if reinstall && file_hash(&root.join(RETAINED))?.as_ref() != Some(&tag) {
-            return Err("Выберите пустую папку или папку, созданную установщиком X2AIR.".into());
+            return Err("Выберите пустую папку или папку, созданную установщиком x2zapret.".into());
         }
         let mut tx = Transaction::new(root)?;
         if reinstall {
@@ -452,7 +452,7 @@ fn uninstall(
     unregister: impl FnOnce() -> Outcome<()>,
 ) -> Outcome<()> {
     safe_root(root)?;
-    let (own, hash) = receipt(root)?.ok_or("В папке не найдена установка X2AIR.")?;
+    let (own, hash) = receipt(root)?.ok_or("В папке не найдена установка x2zapret.")?;
     // Only the matching installer may remove this version. Never trust a
     // mutable receipt to claim files outside the executable's embedded table.
     if files
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn failing_unregister_rolls_back_removal_and_nested_install() {
         let target = Fixture::new();
-        let root = target.0.join("Programs/X2AIR");
+        let root = target.0.join("Programs/x2zapret");
         let sum = digest(b"client");
         let files = package(&sum);
         deploy(&root, &files, |_| {}, || Ok(())).unwrap();

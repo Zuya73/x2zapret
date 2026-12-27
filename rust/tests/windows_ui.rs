@@ -172,7 +172,7 @@ fn shortcuts() -> [PathBuf; 2] {
     };
     [FOLDERID_Desktop, FOLDERID_Programs].map(|folder| unsafe {
         let p = SHGetKnownFolderPath(&folder, KF_FLAG_DONT_VERIFY, None).unwrap();
-        let file = PathBuf::from(OsString::from_wide(p.as_wide())).join("X2AIR.lnk");
+        let file = PathBuf::from(OsString::from_wide(p.as_wide())).join("x2zapret.lnk");
         CoTaskMemFree(Some(p.0.cast()));
         file
     })
@@ -262,7 +262,7 @@ fn packaged_windows_session() {
     assert_eq!(env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
     let setup = PathBuf::from(env::var_os("X2_UI_SETUP").unwrap());
     let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
-    let root = local.join("Programs/X2AIR");
+    let root = local.join("Programs/x2zapret");
     let data = local.join("x2zapret/rust");
     assert!(!root.try_exists().unwrap() && !data.try_exists().unwrap());
     for class in [APP, SETUP] {

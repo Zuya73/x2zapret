@@ -26,7 +26,7 @@ use windows_sys::{
 
 const W: i32 = 780;
 const H: i32 = 452;
-const TITLE: *const u16 = w!("X2AIR · Мастер установки");
+const TITLE: *const u16 = w!("x2zapret · Мастер установки");
 type Rect = (i32, i32, i32, i32);
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -131,7 +131,7 @@ impl Wizard {
         let plan = self.plan.clone();
         let (send, recv) = mpsc::channel();
         std::thread::Builder::new()
-            .name("X2AIR Setup".into())
+            .name("x2zapret Setup".into())
             .spawn(move || {
                 let result = plan.run(|v| {
                     let _ = send.send(Event::Progress(v));
@@ -197,11 +197,10 @@ unsafe fn activate(hwnd: HWND, item: Item) {
                 return;
             };
             if let Some(mut dir) = integration::browse(&current, hwnd) {
-                if !dir
-                    .file_name()
-                    .is_some_and(|f| f.eq_ignore_ascii_case("X2AIR"))
-                {
-                    dir.push("X2AIR")
+                if !dir.file_name().is_some_and(|f| {
+                    f.eq_ignore_ascii_case("x2zapret") || f.eq_ignore_ascii_case("X2AIR")
+                }) {
+                    dir.push("x2zapret")
                 }
                 change(|s| s.plan.root = dir);
             }
@@ -407,7 +406,7 @@ pub fn preview(plan: &Plan, dir: &Path) -> ResultOf<()> {
     unsafe {
         let _graphics = paint::Graphics::init()?;
         let mut state = Wizard::new(plan.clone(), 1.);
-        state.plan.root = Path::new(r"C:\Users\User\AppData\Local\Programs\X2AIR").into();
+        state.plan.root = Path::new(r"C:\Users\User\AppData\Local\Programs\x2zapret").into();
         state.plan.desktop = true;
         state.plan.start = true;
         paint::capture(&mut state, &dir.join("Setup.bmp"))?;

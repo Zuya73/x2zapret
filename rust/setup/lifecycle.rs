@@ -31,13 +31,13 @@ impl Plan {
     pub fn run(&self, progress: impl Fn(u32)) -> ResultOf<()> {
         let _client = lock(
             w!("Local\\X2AIR.Rust.Client"),
-            "Завершите работу X2AIR через значок рядом с часами и повторите.",
+            "Завершите работу x2zapret через значок рядом с часами и повторите.",
         )?;
         if self.remove {
             if integration::location().as_ref() != Some(&self.root)
                 || !engine::installed(&self.root)
             {
-                return Err("Не удалось подтвердить папку X2AIR. Удаление отменено.".into());
+                return Err("Не удалось подтвердить папку x2zapret. Удаление отменено.".into());
             }
             progress(15);
             engine::remove(&self.root, || integration::unregister(&self.root))?;
@@ -149,7 +149,7 @@ pub fn start() -> ResultOf<()> {
         return Err("Откройте установщик без параметров.".into());
     }
     if engine::size() == 0 {
-        return Err("Установщик без файлов приложения. Загрузите полный выпуск X2AIR.".into());
+        return Err("Установщик без файлов приложения. Загрузите полный выпуск x2zapret.".into());
     }
     let location = integration::location();
     if test && (location.is_some() || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")) {
@@ -165,11 +165,14 @@ pub fn start() -> ResultOf<()> {
             return detach(&exe, remove);
         }
     } else if remove {
-        return Err("Для этого пользователя X2AIR не установлен.".into());
+        return Err("Для этого пользователя x2zapret не установлен.".into());
     }
-    let _guard = lock(w!("Local\\Zuya73.X2AIR.Setup"), "Мастер X2AIR уже открыт.")?;
+    let _guard = lock(
+        w!("Local\\Zuya73.X2AIR.Setup"),
+        "Мастер x2zapret уже открыт.",
+    )?;
     let update = location.is_some();
-    let root = location.unwrap_or(local_data()?.join("Programs").join("X2AIR"));
+    let root = location.unwrap_or(local_data()?.join("Programs").join("x2zapret"));
     let (desktop, start) = integration::options(&root);
     let plan = Plan {
         root,
@@ -187,14 +190,14 @@ pub fn start() -> ResultOf<()> {
 // Used only by the disposable Windows runner. Never replace a registered installation.
 fn self_test(mut plan: Plan) -> ResultOf<()> {
     let work = PathBuf::from(std::env::var_os("RUNNER_TEMP").ok_or("RUNNER_TEMP")?)
-        .join("X2AIR Setup Проверка");
+        .join("x2zapret Setup Проверка");
     let output = std::env::current_dir()
         .map_err(err)?
         .join("artifacts/setup-check");
     fs::create_dir(&output).map_err(err)?;
     fs::create_dir(&work).map_err(err)?;
     wizard::preview(&plan, &output)?;
-    plan.root = work.join("X2AIR");
+    plan.root = work.join("x2zapret");
     plan.start = true;
     plan.desktop = true;
     wizard::check_operation(&plan)?;

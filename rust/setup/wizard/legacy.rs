@@ -40,7 +40,7 @@ pub(super) fn prepare() -> ResultOf<bool> {
         return Ok(true);
     }
     let question = wide(
-        "Обнаружена прежняя версия x2zapret в Program Files.\n\nЗакройте её через значок рядом с часами. Открыть список приложений Windows для удаления x2zapret?\n\nДа — перейти к удалению.\nНет — установить X2AIR отдельно.\nОтмена — выйти из мастера.",
+        "Обнаружена прежняя версия x2zapret в Program Files.\n\nЗакройте её через значок рядом с часами. Открыть список приложений Windows для удаления x2zapret?\n\nДа — перейти к удалению.\nНет — установить x2zapret отдельно.\nОтмена — выйти из мастера.",
     );
     match unsafe {
         MessageBoxW(

@@ -31,6 +31,8 @@ const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Zuya73.X
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const TRAY: &str = "x2zapret Rust";
 const APP: &str = "x2zapret-rust.exe";
+const LINK: &str = "x2zapret.lnk";
+const LEGACY_LINK: &str = "X2AIR.lnk";
 const OWNER: &str = "Zuya73.X2AIR.Setup.v1";
 const LINKS: [(GUID, &str); 2] = [
     (FOLDERID_Desktop, "DesktopHash"),
@@ -86,7 +88,7 @@ pub fn browse(initial: &Path, owner: HWND) -> Option<PathBuf> {
                     | FOS_DONTADDTORECENT,
             )
             .ok()?;
-        dialog.SetTitle(w!("Выберите папку для X2AIR")).ok()?;
+        dialog.SetTitle(w!("Выберите папку для x2zapret")).ok()?;
         dialog.SetOkButtonLabel(w!("Выбрать папку")).ok()?;
         if let Some(dir) = initial.ancestors().find(|p| p.is_dir()) {
             let item: windows::core::Result<IShellItem> =
@@ -115,7 +117,7 @@ fn link_path(folder: GUID, create: bool) -> Outcome<PathBuf> {
     // SAFETY: the shell chooses the current user's redirected known folder.
     unsafe {
         let path = SHGetKnownFolderPath(&folder, flags, None).map_err(detail)?;
-        Ok(take_path(path).join("X2AIR.lnk"))
+        Ok(take_path(path).join(LINK))
     }
 }
 
@@ -133,8 +135,7 @@ fn shortcut(root: &Path) -> Outcome<Vec<u8>> {
             .map_err(detail)?;
         link.SetIconLocation(PCWSTR(exe.as_ptr()), 0)
             .map_err(detail)?;
-        link.SetDescription(w!("X2AIR · x2zapret"))
-            .map_err(detail)?;
+        link.SetDescription(w!("x2zapret")).map_err(detail)?;
         let stream = SHCreateMemStream(None).ok_or("Недостаточно памяти для ярлыка.")?;
         link.cast::<IPersistStream>()
             .map_err(detail)?
@@ -205,7 +206,7 @@ impl Key {
         })?;
         let key = Self(h);
         if result != REG_CREATED_NEW_KEY {
-            return Err("Регистрация X2AIR изменилась. Повторите установку.".into());
+            return Err("Регистрация x2zapret изменилась. Повторите установку.".into());
         }
         Ok(key)
     }
@@ -252,6 +253,14 @@ impl Key {
                 (value.len() * 2) as u32,
             )
         })
+    }
+    // Older installers stored hashes only. Never accept arbitrary paths from the registry.
+    fn link_name(&self) -> Outcome<&'static str> {
+        match self.get("ShortcutFile")?.as_deref() {
+            None => Ok(LEGACY_LINK),
+            Some(LINK) => Ok(LINK),
+            _ => Err("Неизвестный формат регистрации ярлыков.".into()),
+        }
     }
     fn root(&self) -> Outcome<PathBuf> {
         let root = PathBuf::from(self.get("InstallLocation")?.unwrap_or_default());
@@ -353,9 +362,10 @@ pub fn options(root: &Path) -> (bool, bool) {
             return None;
         }
         let _sta = Apartment::enter().ok()?;
+        let filename = key.link_name().ok()?;
         let enabled = |(folder, name)| {
             let hash = key.get(name).ok()??;
-            let file = link_path(folder, false).ok()?;
+            let file = link_path(folder, false).ok()?.with_file_name(filename);
             Some(owned(&file, &hash, false).ok()?.is_some())
         };
         Some((enabled(LINKS[0])?, enabled(LINKS[1])?))
@@ -371,33 +381,40 @@ enum Undo {
 #[derive(Default)]
 struct Links(Vec<Undo>);
 impl Links {
-    fn change(&mut self, root: &Path, folder: GUID, hash: String, enable: bool) -> Outcome<String> {
+    fn change(
+        &mut self,
+        root: &Path,
+        path: PathBuf,
+        filename: &str,
+        hash: String,
+        enable: bool,
+    ) -> Outcome<String> {
         if hash.is_empty() && !enable {
             return Ok(String::new());
         }
-        let path = link_path(folder, enable)?;
-        let previous = owned(&path, &hash, !enable).map_err(detail)?;
-        match (enable, previous) {
-            (true, Some(_)) => Ok(hash),
-            (false, old) => {
-                if let Some(bytes) = old {
-                    self.0.push(Undo::Removed(path, bytes));
-                }
-                Ok(String::new())
-            }
-            (true, None) => {
-                let bytes = shortcut(root)?;
-                create_link(&path, &bytes).map_err(|e| {
-                    format!(
-                        "Не удалось создать {}. Снимите отметку для этого ярлыка. {e}",
-                        path.display()
-                    )
-                })?;
-                let hash = digest(&bytes);
-                self.0.push(Undo::Created(path, hash.clone()));
-                Ok(hash)
-            }
+        let previous = path.with_file_name(filename);
+        if enable && previous == path && owned(&path, &hash, false).map_err(detail)?.is_some() {
+            return Ok(hash);
         }
+        // Publish first. A collision must leave the previous link in place.
+        let mut next = String::new();
+        if enable {
+            let bytes = shortcut(root)?;
+            create_link(&path, &bytes).map_err(|e| {
+                format!(
+                    "Не удалось создать {}. Снимите отметку для этого ярлыка. {e}",
+                    path.display()
+                )
+            })?;
+            next = digest(&bytes);
+            self.0.push(Undo::Created(path.clone(), next.clone()));
+        }
+        if (!enable || previous != path)
+            && let Some(bytes) = owned(&previous, &hash, true).map_err(detail)?
+        {
+            self.0.push(Undo::Removed(previous, bytes));
+        }
+        Ok(next)
     }
 }
 impl Drop for Links {
@@ -426,10 +443,15 @@ pub fn register(root: &Path, desktop: bool, start: bool) -> Outcome<()> {
         && key.root()? != root
     {
         return Err(
-            "X2AIR уже установлен в другой папке. Обновите его там или сначала удалите.".into(),
+            "x2zapret уже установлен в другой папке. Обновите его там или сначала удалите.".into(),
         );
     }
     let mut links = Links::default();
+    let filename = existing
+        .as_ref()
+        .map(Key::link_name)
+        .transpose()?
+        .unwrap_or(LINK);
     let mut values = vec![
         ("X2Owner", OWNER.to_owned()),
         ("InstallLocation", text.to_owned()),
@@ -444,7 +466,8 @@ pub fn register(root: &Path, desktop: bool, start: bool) -> Outcome<()> {
             "URLInfoAbout",
             "https://github.com/Zuya73/x2zapret".to_owned(),
         ),
-        ("DisplayName", "X2AIR · x2zapret".to_owned()),
+        ("DisplayName", "x2zapret".to_owned()),
+        ("ShortcutFile", LINK.to_owned()),
     ];
     for ((folder, name), enabled) in LINKS.into_iter().zip([desktop, start]) {
         let hash = existing
@@ -453,7 +476,10 @@ pub fn register(root: &Path, desktop: bool, start: bool) -> Outcome<()> {
             .transpose()?
             .flatten()
             .unwrap_or_default();
-        values.push((name, links.change(root, folder, hash, enabled)?));
+        values.push((
+            name,
+            links.change(root, link_path(folder, enabled)?, filename, hash, enabled)?,
+        ));
     }
     let fresh = existing.is_none();
     let key = match existing {
@@ -490,12 +516,19 @@ pub fn unregister(root: &Path) -> Outcome<()> {
         return Ok(());
     };
     if key.root()? != root {
-        return Err("Регистрация относится к другой установке X2AIR.".into());
+        return Err("Регистрация относится к другой установке x2zapret.".into());
     }
     let _sta = Apartment::enter()?;
     let mut links = Links::default();
+    let filename = key.link_name()?;
     for (folder, name) in LINKS {
-        links.change(root, folder, key.get(name)?.unwrap_or_default(), false)?;
+        links.change(
+            root,
+            link_path(folder, false)?,
+            filename,
+            key.get(name)?.unwrap_or_default(),
+            false,
+        )?;
     }
     let cmd = format!(r#""{}" --tray"#, root.join(APP).display());
     let run = Key::open(RUN, false)?;
@@ -532,10 +565,62 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn migration_preserves_foreign_links_and_rolls_back_both_folders() {
+        let root = std::env::temp_dir().join(format!("x2-links-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let second = root.join("start");
+        fs::create_dir(&second).unwrap();
+        fs::write(root.join(APP), b"fixture").unwrap();
+        let _sta = Apartment::enter().unwrap();
+        let old = root.join(LEGACY_LINK);
+        let new = root.join(LINK);
+        let hash = digest(b"legacy");
+        fs::write(&old, b"legacy").unwrap();
+        fs::write(second.join(LEGACY_LINK), b"legacy").unwrap();
+        fs::write(second.join(LINK), b"foreign").unwrap();
+        {
+            let mut links = Links::default();
+            links
+                .change(&root, new.clone(), LEGACY_LINK, hash.clone(), true)
+                .unwrap();
+            assert!(new.is_file() && !old.exists());
+            assert!(
+                links
+                    .change(&root, second.join(LINK), LEGACY_LINK, hash.clone(), true)
+                    .is_err()
+            );
+        }
+        assert!(!new.exists());
+        assert_eq!(fs::read(&old).unwrap(), b"legacy");
+        assert_eq!(fs::read(second.join(LEGACY_LINK)).unwrap(), b"legacy");
+        assert_eq!(fs::read(second.join(LINK)).unwrap(), b"foreign");
+        fs::write(&old, b"edited").unwrap();
+        let mut links = Links::default();
+        let next = links
+            .change(&root, new.clone(), LEGACY_LINK, hash, true)
+            .unwrap();
+        assert!(owned(&new, &next, false).unwrap().is_some());
+        links.change(&root, new.clone(), LINK, next, false).unwrap();
+        links.0.clear();
+        assert!(!new.exists());
+        assert_eq!(fs::read(&old).unwrap(), b"edited");
+        for file in [
+            old,
+            second.join(LEGACY_LINK),
+            second.join(LINK),
+            root.join(APP),
+        ] {
+            fs::remove_file(file).unwrap();
+        }
+        fs::remove_dir(second).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn shortcut_opens_the_client_and_rejects_foreign_replacements() {
         let root = std::env::temp_dir().join(format!("X2 тест ярлыка {}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let path = root.join("X2AIR.lnk");
+        let path = root.join(LINK);
         let target = root.join(APP);
         fs::write(&target, b"fixture").unwrap();
         let _sta = Apartment::enter().unwrap();

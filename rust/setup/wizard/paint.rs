@@ -212,10 +212,10 @@ impl Surface {
         };
         GdipDeleteGraphics(g);
         if !ok {
-            return Err("Не удалось открыть логотип X2AIR".into());
+            return Err("Не удалось открыть логотип x2zapret".into());
         }
         self.text((95, 26, 135, 32), "zapret", 18, 243, 1);
-        self.text((30, 398, 138, 26), "X2AIR   /   WIN 64", 12, 184, 1);
+        self.text((30, 398, 138, 26), "WINDOWS  /  x64", 12, 184, 1);
         self.text((185, 398, 58, 26), env!("CARGO_PKG_VERSION"), 12, 162, 3);
         Ok(())
     }
@@ -249,19 +249,19 @@ impl Surface {
         let p = &s.plan;
         let done = matches!(s.stage, Stage::Done);
         let title = match s.stage {
-            Stage::Ready if p.remove => "Удалить X2AIR?",
-            Stage::Ready if p.update => "Обновление X2AIR",
-            Stage::Ready => "Установка X2AIR",
-            Stage::Busy if p.remove => "Удаляем X2AIR",
-            Stage::Busy => "Устанавливаем X2AIR",
-            Stage::Done if p.remove => "X2AIR удалён",
+            Stage::Ready if p.remove => "Удалить x2zapret?",
+            Stage::Ready if p.update => "Обновление x2zapret",
+            Stage::Ready => "Установка x2zapret",
+            Stage::Busy if p.remove => "Удаляем x2zapret",
+            Stage::Busy => "Устанавливаем x2zapret",
+            Stage::Done if p.remove => "x2zapret удалён",
             Stage::Done => "Всё готово",
         };
         let next = if done {
             if p.remove {
                 "Закрыть"
             } else {
-                "Запустить X2AIR"
+                "Запустить x2zapret"
             }
         } else if p.remove {
             "Удалить"
@@ -275,7 +275,7 @@ impl Surface {
         let details = if p.remove {
             "Настройки и отчёты останутся на компьютере.".to_string()
         } else if done {
-            "X2AIR установлен для текущего пользователя.".to_string()
+            "x2zapret установлен для текущего пользователя.".to_string()
         } else {
             format!("Для текущего пользователя    ·    {size} МБ на диске")
         };
@@ -385,7 +385,7 @@ impl Surface {
                     241,
                     1,
                 );
-                self.text((320,237,416,90),if p.remove{"Чтобы вернуться к работе, установите X2AIR повторно."}else{"В X2 Tools нажмите Ctrl + J для быстрого перехода к инструменту или Ctrl + K для поиска."},16,180,16);
+                self.text((320,237,416,90),if p.remove{"Чтобы вернуться к работе, установите x2zapret повторно."}else{"В X2 Tools нажмите Ctrl + J для быстрого перехода к инструменту или Ctrl + K для поиска."},16,180,16);
             }
         }
         self.box_at((320, 344, 420, 1), 0, 43, 43);
