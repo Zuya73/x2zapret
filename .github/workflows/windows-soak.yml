@@ -1,0 +1,21 @@
+name: Windows extended diagnostics
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['rust/tests/windows_soak.rs', '.github/workflows/windows-soak.yml']
+permissions:
+  contents: read
+concurrency:
+  group: windows-extended-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  diagnostics:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run bounded CPU and RAM profiles with live progress and history checks
+        run: cargo test --manifest-path rust/Cargo.toml --release --locked --test windows_soak -- --ignored --nocapture
