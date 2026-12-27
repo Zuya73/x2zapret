@@ -1,0 +1,193 @@
+//! Confirm actions on the UI thread, run work in the background and route results to their originating page.
+use super::*;
+impl App {
+    pub(super) fn launch(&mut self, key: &'static str, scheduled: bool) -> Fallible<()> {
+        let id = if key == "watch" {
+            "Diagnostics"
+        } else if scheduled {
+            "updates"
+        } else {
+            self.page
+        };
+        let (_, label, confirm) = if key == "watch" {
+            ("watch", "Проверка доступа", false)
+        } else if scheduled {
+            ("scheduled", "Проверка обновлений", false)
+        } else {
+            self.actions()
+                .into_iter()
+                .chain([
+                    ("start", "Включить обход", false),
+                    ("telegram","Скачать с GitHub и запустить стороннюю программу TG WS Proxy v1.12.0 для Telegram",true),
+                    ("stop", "Отключить обход", false),
+                    ("check", "Проверить доступ", false),
+                ])
+                .find(|a| a.0 == key)
+                .ok_or("Недоступная операция")?
+        };
+        let input = if scheduled {
+            String::new()
+        } else {
+            get(self.field)
+        };
+        if confirm {
+            let details = match key {
+                "service-on" => {
+                    "Windows будет запускать сетевой модуль при загрузке компьютера от имени системы. Он продолжит работу после выхода из приложения. Для отключения выберите «Удалить фоновую службу»."
+                }
+                "service-off" => {
+                    "Служба Rust будет остановлена и удалена вместе с её копией движка. Пользовательские настройки останутся на месте."
+                }
+                "tray-connect" => {
+                    "При каждом входе в Windows приложение будет запускаться в трее и пытаться включать выбранный профиль."
+                }
+                "dpi" | "dpi-selected" => {
+                    "Проверка передачи данных обращается к серверам из списка Hyperion. Отправляются только случайные тестовые данные, по 64 КиБ на запрос. Полный цикл может занять много времени и использовать значительный объём трафика. Учитывайте тариф."
+                }
+                "merge" => {
+                    "Windows будет использовать просмотренные адреса для сайтов. Существующие записи вне блока x2zapret сохранятся."
+                }
+                "remove" if id == "support" => {
+                    "Будет удалён только блок x2zapret. Исходный файл hosts сохранится в резервной копии."
+                }
+                "cache" if id == "support" => {
+                    "Будут удалены временные файлы кэша всех выпусков Discord. Полностью закройте Discord."
+                }
+                "timestamps" => {
+                    "Общесистемная настройка TCP. Включайте только для профилей, которым нужны временные метки."
+                }
+                "reset" if id == "network" => {
+                    "Сброс TCP/IP и Winsock удалит ручные настройки IP и DNS. Сохраните параметры сети. Потребуется перезагрузка Windows."
+                }
+                "apply" if id == "Tests" => {
+                    "Подключение переключится на профиль, который прошёл повторную проверку."
+                }
+                _ => &input,
+            };
+            let msg = format!("{label}?\n\n{}\n\n{}", self.title(), details);
+            if unsafe {
+                MessageBoxW(
+                    self.hwnd,
+                    wide(&msg).as_ptr(),
+                    wide("Подтверждение действия").as_ptr(),
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                )
+            } != IDYES
+            {
+                return Ok(());
+            }
+        }
+        if id == "backups" && key == "restore" {
+            connection::check_running()?;
+        }
+        self.cancel = Arc::default();
+        let ctx = Context {
+            bundle: self.bundle.clone(),
+            data: self.data.clone(),
+            cancel: self.cancel.clone(),
+            confirmed: confirm || matches!(id, "Home" | "compact"),
+        };
+        let engine = self.engine.clone();
+        let worker = thread::Builder::new()
+            .name(id.into())
+            .spawn(move || {
+                if key == "telegram" {
+                    return maintenance::open_telegram(&ctx);
+                }
+                if key == "scheduled" {
+                    return maintenance::run(id, key, "", &ctx);
+                }
+                if catalog::module(id).is_some() {
+                    catalog::dispatch(id, key, &input, &ctx)
+                } else {
+                    let mut e = engine.lock().map_err(|_| "Ошибка модуля подключения")?;
+                    connection::run(&mut e, key, &ctx)
+                }
+            })
+            .map_err(err)?;
+        self.job = Some(Job { worker, id, label });
+        self.tick = Instant::now();
+        if !scheduled {
+            self.results.insert(id, format!("{label}…"));
+            self.output();
+        }
+        Ok(())
+    }
+    pub(super) fn poll(&mut self) {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.worker.is_finished())
+        {
+            let job = self.job.take().unwrap();
+            let result = job
+                .worker
+                .join()
+                .unwrap_or_else(|_| Err("Рабочий поток завершился с ошибкой".into()));
+            if job.id == "Diagnostics" {
+                self.background = connection::background_running();
+            }
+            let bad = result.is_err();
+            if bad && job.id == "Home" && unsafe { IsWindowVisible(self.hwnd) == 0 } {
+                unsafe {
+                    ShowWindow(self.hwnd, SW_RESTORE);
+                }
+            }
+            let msg = result.unwrap_or_else(|e| format!("Ошибка · {e}"));
+            if !msg.is_empty() {
+                self.notice(job.id, bad, &format!("{}  ·  {}", job.label, msg));
+                self.say(bad, format!("{}  ·  {}", job.label, msg));
+                self.results.insert(job.id, msg);
+            }
+            if let Ok(opts) = settings::load(&self.data) {
+                self.opts = opts
+            }
+            if job.id == "backups" {
+                self.layout = workspace::load(&self.data)
+            }
+            if (self.page == job.id || matches!(self.page, "Logs" | "notifications"))
+                && self.page != "lists"
+            {
+                self.output()
+            }
+            if self.closing {
+                unsafe {
+                    DestroyWindow(self.hwnd);
+                }
+                return;
+            }
+            self.tick = Instant::now() - Duration::from_secs(1);
+            self.arrange();
+            self.dirty()
+        }
+        if self.tick.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.tick = Instant::now();
+        self.refresh_metrics();
+        if self.busy() {
+            self.dirty();
+            return;
+        }
+        let active = self.engine.try_lock().ok().and_then(|mut e| e.active());
+        if active != self.active {
+            self.active = active;
+            self.next_check = Instant::now() + Duration::from_secs(45);
+            self.dirty()
+        }
+        if self.active.is_some()
+            && self.opts["monitorConnection"] == true
+            && Instant::now() >= self.next_check
+        {
+            self.next_check = Instant::now() + Duration::from_secs(45);
+            let _ = self.launch("watch", true);
+            return;
+        }
+        if Instant::now() >= self.scheduled {
+            self.scheduled = Instant::now() + Duration::from_secs(21600);
+            if self.opts["autoUpdate"] == true {
+                let _ = self.launch("scheduled", true);
+            }
+        }
+    }
+}

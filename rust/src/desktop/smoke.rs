@@ -76,6 +76,27 @@ impl App {
             }
         }
         let performance = self.stress(&pages)?;
+        let window = self.hwnd;
+        let window_size = || -> Fallible<(i32, i32)> {
+            let mut r = RECT::default();
+            if GetWindowRect(window, &mut r) == 0 {
+                return Err("Размер окна".into());
+            }
+            Ok((r.right - r.left, r.bottom - r.top))
+        };
+        let original = window_size()?;
+        self.handle(Cmd::Compact)?;
+        let saved = self.normal_size;
+        self.handle(Cmd::Pin)?;
+        self.handle(Cmd::Opacity)?;
+        self.handle(Cmd::Pin)?;
+        if self.normal_size != saved {
+            return Err("Мини-окно изменило сохранённый размер".into());
+        }
+        self.handle(Cmd::Compact)?;
+        if original != window_size()? {
+            return Err("Не восстановлен размер окна".into());
+        }
         self.goto("Tools");
         self.handle(Cmd::Star("pc"))?;
         if !Layout::load(&self.data)
@@ -121,7 +142,13 @@ impl App {
             return Err("Профиль".into());
         }
         self.goto("Diagnostics");
+        if self.can_export() {
+            return Err("Пустой отчёт доступен для экспорта".into());
+        }
         self.launch("verify", false)?;
+        if self.can_export() {
+            return Err("Незавершённый отчёт доступен для экспорта".into());
+        }
         self.handle(Cmd::Page("lists"))?;
         set(self.report, "draft.example.org");
         while self.busy() {
@@ -132,7 +159,7 @@ impl App {
             return Err("Фоновая задача заменила черновик".into());
         }
         self.goto("Diagnostics");
-        if !get(self.report).contains("Проверено файлов") {
+        if !self.can_export() || !get(self.report).contains("Проверено файлов") {
             return Err("Фоновая диагностика".into());
         }
         let zip = PathBuf::from(std::env::args_os().nth(3).ok_or("Нет тестового ZIP")?);
@@ -181,7 +208,7 @@ impl App {
         }
         fs::write(
             root.join("smoke.json"),
-            json!({"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
+            json!({"offlineProfiles":offline_profiles,"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"compactRestore":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
                 .to_string(),
         )
         .map_err(err)?;

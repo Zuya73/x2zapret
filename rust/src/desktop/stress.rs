@@ -42,6 +42,17 @@ impl App {
                 }
             }
         }
+        if self.page == "Tools" {
+            for entry in catalog::ALL {
+                if !self
+                    .hits
+                    .iter()
+                    .any(|(_, cmd)| matches!(cmd,Cmd::Category(name) if *name == entry.category))
+                {
+                    return Err(format!("Нет фильтра {}", entry.category));
+                }
+            }
+        }
         for (key, _, _) in self.actions() {
             if !self
                 .hits

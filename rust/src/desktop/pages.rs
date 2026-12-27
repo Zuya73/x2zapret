@@ -1,0 +1,106 @@
+//! Bind native fields to the selected page without exporting hints or unfinished results.
+use super::*;
+impl App {
+    pub(super) fn can_export(&self) -> bool {
+        self.has_report && !self.job.as_ref().is_some_and(|job| job.id == self.page)
+    }
+    pub(super) fn output(&mut self) {
+        let text = match self.page {
+            "lists" => {
+                match fs::read_to_string(self.data.join("lists").join(settings::LISTS[self.list])) {
+                    Ok(s) => s.trim_start_matches('\u{feff}').into(),
+                    Err(e) => {
+                        self.say(true, err(e));
+                        String::new()
+                    }
+                }
+            }
+            "notifications" => {
+                let q = self.query.to_lowercase();
+                self.notices
+                    .iter()
+                    .rev()
+                    .filter(|r| {
+                        (!self.only_errors || r.1 == workspace::CHANNELS[0])
+                            && r.2.to_lowercase().contains(&q)
+                    })
+                    .map(|r| format!("{}  ·  {}", r.1, r.2))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }
+            "Logs" => {
+                let query = self.query.to_lowercase();
+                self.logs
+                    .iter()
+                    .rev()
+                    .filter(|(bad, text)| {
+                        (!self.only_errors || *bad) && text.to_lowercase().contains(&query)
+                    })
+                    .map(|(_, text)| text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }
+            _ => self.results.get(self.page).cloned().unwrap_or_default(),
+        };
+        self.has_report = !text.trim().is_empty() && self.page != "lists";
+        let message = if self.has_report || self.page == "lists" {
+            &text
+        } else {
+            match self.page {
+                "Tests" => {
+                    "Начните с быстрой проверки. Здесь появятся результаты сравнения и рекомендация."
+                }
+                "Diagnostics" => "Выберите проверку. Результаты появятся здесь.",
+                "Logs" | "notifications" if !self.query.is_empty() || self.only_errors => {
+                    "Записей по этому фильтру нет."
+                }
+                "Logs" => "События текущего сеанса появятся здесь.",
+                "notifications" => "Пока нет уведомлений.",
+                page if catalog::module(page).is_some() => {
+                    "Выберите действие выше, чтобы получить отчёт."
+                }
+                _ => "",
+            }
+        };
+        set(self.report, message);
+        self.edited_list = if self.page == "lists" {
+            Some(get(self.report))
+        } else {
+            None
+        };
+    }
+    pub(super) fn goto(&mut self, id: &'static str) {
+        if catalog::module(self.page).is_some() {
+            self.params.insert(self.page, get(self.field));
+        }
+        let compact = self.page == "compact";
+        if self.page == "welcome" && id != "welcome" && !self.layout.welcomed {
+            self.layout.welcomed = true;
+            let _ = self.layout.save(&self.data);
+        }
+        self.page = id;
+        if id == "notifications" {
+            self.unread = 0;
+        }
+        self.wheel = 0;
+        self.list = 0;
+        self.query.clear();
+        self.offset = 0;
+        self.category = "";
+        self.focus = None;
+        set(
+            self.field,
+            if id == "ports" {
+                self.opts["tcpPorts"].as_str().unwrap_or("")
+            } else {
+                self.params.get(id).map_or("", String::as_str)
+            },
+        );
+        if compact != (id == "compact") {
+            unsafe {
+                self.resize_compact();
+            }
+        }
+        self.output();
+    }
+}

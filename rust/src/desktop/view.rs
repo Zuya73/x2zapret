@@ -13,7 +13,7 @@ impl App {
         if self.page == "Home" {
             return 2;
         }
-        ((self.h - if self.page == "Tools" { 274 } else { 205 }) / 51).max(1) as usize
+        ((self.h - if self.page == "Tools" { 313 } else { 205 }) / 51).max(1) as usize
     }
     pub(super) fn input_box(&self) -> Option<Area> {
         let x = self.side() + 32;
@@ -281,7 +281,7 @@ impl App {
         }
         if let Some(area) = self.report_box() {
             c.panel(area, 12, card, line);
-            if self.page != "lists" {
+            if self.can_export() {
                 c.button(
                     Area(x, h - 82, 152, 34),
                     "Сохранить отчёт",
@@ -349,7 +349,7 @@ impl App {
             }
             "Tools" | "Strategies" => {
                 let tools = self.page == "Tools";
-                let y = if tools { 183 } else { 114 };
+                let y = if tools { 222 } else { 114 };
                 if tools {
                     for (i, (cat, t)) in [
                         ("", "Все"),
@@ -358,13 +358,19 @@ impl App {
                         ("Оборудование", "Оборудование"),
                         ("Система", "Система"),
                         ("Игровые", "Игровые"),
+                        ("Диагностика", "Диагностика"),
+                        ("Накопители", "Накопители"),
+                        ("Очистка", "Очистка"),
+                        ("Программы", "Программы"),
+                        ("Клиент", "Клиент"),
+                        ("История", "История"),
                     ]
                     .into_iter()
                     .enumerate()
                     {
                         let cw = width / 6;
                         c.button(
-                            Area(x + i as i32 * cw, 139, cw - 5, 33),
+                            Area(x + i as i32 % 6 * cw, 139 + i as i32 / 6 * 39, cw - 5, 33),
                             t,
                             Cmd::Category(cat),
                             cat == self.category,
@@ -537,14 +543,20 @@ impl App {
                     ("Пользовательские списки", Cmd::Page("lists")),
                     ("Порты и пакеты", Cmd::Page("ports")),
                     (
-                        &format!("IPSet · {}", self.opts["ipSet"].as_str().unwrap_or("None")),
+                        match self.opts["ipSet"].as_str() {
+                            Some("Loaded") => "IPSet · По списку",
+                            Some("Any") => "IPSet · Все адреса",
+                            _ => "IPSet · Выкл.",
+                        },
                         Cmd::Option("ipSet"),
                     ),
                     (
-                        &format!(
-                            "Фильтр игр · {}",
-                            self.opts["gameFilter"].as_str().unwrap_or("Disabled")
-                        ),
+                        match self.opts["gameFilter"].as_str() {
+                            Some("Tcp") => "Фильтр игр · TCP",
+                            Some("Udp") => "Фильтр игр · UDP",
+                            Some("TcpAndUdp") => "Фильтр игр · TCP и UDP",
+                            _ => "Фильтр игр · Выкл.",
+                        },
                         Cmd::Option("gameFilter"),
                     ),
                     ("Центр обновлений", Cmd::Page("updates")),

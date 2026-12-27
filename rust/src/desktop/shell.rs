@@ -39,11 +39,6 @@ impl App {
     }
     pub(super) unsafe fn resize_compact(&mut self) {
         let small = self.page == "compact";
-        let top = if small && self.layout.pinned {
-            HWND_TOPMOST
-        } else {
-            HWND_NOTOPMOST
-        };
         if small {
             self.maximized = IsZoomed(self.hwnd) != 0;
         }
@@ -58,16 +53,35 @@ impl App {
         }
         SetWindowPos(
             self.hwnd,
-            top,
+            null_mut(),
             0,
             0,
             if small { 408 } else { self.normal_size.0 },
             if small { 225 } else { self.normal_size.1 },
-            SWP_NOMOVE,
+            SWP_NOMOVE | SWP_NOZORDER,
         );
+        self.apply_window_effects();
         if !small && self.maximized {
             ShowWindow(self.hwnd, SW_MAXIMIZE);
         }
+    }
+    // Changing opacity or pinning must not overwrite the pre-compact window size.
+    pub(super) unsafe fn apply_window_effects(&self) {
+        let small = self.page == "compact";
+        let top = if small && self.layout.pinned {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        SetWindowPos(
+            self.hwnd,
+            top,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
         let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32;
         SetWindowLongW(
             self.hwnd,
@@ -385,6 +399,7 @@ pub fn start() -> Fallible<()> {
             active: None,
             background: !testing && connection::background_running(),
             edited_list: None,
+            has_report: false,
             page: "Home",
             category: "",
             offset: 0,
