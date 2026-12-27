@@ -109,7 +109,7 @@ impl App {
                 return;
             }
             self.w = rect.right;
-            self.h = rect.bottom;
+            self.h = (rect.bottom - shell::BAR).max(1);
             // Keep the first visible result in view across resizes and sidebar toggles.
             if self.page == "Tools" {
                 self.choose_tool(self.cursor);
@@ -169,7 +169,14 @@ impl App {
                             wide(cue).as_ptr() as isize,
                         );
                     }
-                    MoveWindow(hwnd, x + left, y + 11, w - left - right, (h - 22).max(1), 0);
+                    MoveWindow(
+                        hwnd,
+                        x + left,
+                        y + shell::BAR + 11,
+                        w - left - right,
+                        (h - 22).max(1),
+                        0,
+                    );
                     ShowWindow(hwnd, SW_SHOWNA);
                     InvalidateRect(hwnd, null(), 1);
                 } else {

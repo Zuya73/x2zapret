@@ -3,7 +3,8 @@ impl App {
     pub(super) unsafe fn smoke_frame(&mut self, path: Option<PathBuf>) -> Fallible<()> {
         let screen = GetDC(self.hwnd);
         let dc = CreateCompatibleDC(screen);
-        let bitmap = CreateCompatibleBitmap(screen, self.w, self.h);
+        let height = self.h + shell::BAR;
+        let bitmap = CreateCompatibleBitmap(screen, self.w, height);
         ReleaseDC(self.hwnd, screen);
         if dc.is_null() || bitmap.is_null() {
             if !dc.is_null() {
@@ -15,7 +16,7 @@ impl App {
             return Err("Нет буфера кадра".into());
         }
         let old = SelectObject(dc, bitmap);
-        self.paint(dc);
+        self.paint_window(dc);
         // The native edit control is a separate child, outside the canvas.
         if self.page == "Tools" && !self.query.is_empty() {
             let mut origin = POINT::default();
@@ -41,11 +42,11 @@ impl App {
             }
             if let Some(path) = path {
                 let mut info = BITMAPINFO::default();
-                let size = (self.w * self.h * 4) as usize;
+                let size = (self.w * height * 4) as usize;
                 info.bmiHeader = BITMAPINFOHEADER {
                     biSize: 40,
                     biWidth: self.w,
-                    biHeight: self.h,
+                    biHeight: height,
                     biPlanes: 1,
                     biBitCount: 32,
                     biSizeImage: size as u32,
@@ -59,11 +60,11 @@ impl App {
                     dc,
                     bitmap,
                     0,
-                    self.h as u32,
+                    height as u32,
                     bytes.as_mut_ptr().add(54) as _,
                     &mut info,
                     DIB_RGB_COLORS,
-                ) != self.h
+                ) != height
                 {
                     return Err("Не удалось снять кадр".into());
                 }

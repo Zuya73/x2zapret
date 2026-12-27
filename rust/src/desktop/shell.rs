@@ -1,5 +1,8 @@
 use super::*;
 mod buttons;
+mod caption;
+mod frame;
+pub(super) const BAR: i32 = frame::HEIGHT;
 pub(super) use buttons::probing;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -266,13 +269,13 @@ impl App {
         let mut back = self
             .back
             .take()
-            .filter(|b| b.w == self.w && b.h == self.h)
-            .or_else(|| draw::Surface::new(dc, self.w, self.h));
+            .filter(|b| b.w == self.w && b.h == self.h + BAR)
+            .or_else(|| draw::Surface::new(dc, self.w, self.h + BAR));
         if let Some(b) = &mut back {
             let r = paint.rcPaint;
             let saved = SaveDC(b.dc);
             IntersectClipRect(b.dc, r.left, r.top, r.right, r.bottom);
-            self.paint(b.dc);
+            self.paint_window(b.dc);
             RestoreDC(b.dc, saved);
             BitBlt(
                 dc,
@@ -286,13 +289,13 @@ impl App {
                 SRCCOPY,
             );
         } else {
-            self.paint(dc)
+            self.paint_window(dc)
         }
         self.back = back;
         EndPaint(self.hwnd, &paint);
     }
     unsafe fn process(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
-        let p = (l as i16 as i32, (l >> 16) as i16 as i32);
+        let p = (l as i16 as i32, (l >> 16) as i16 as i32 - BAR);
         match msg {
             WM_PAINT => self.screen(),
             WM_SIZE => {
@@ -321,24 +324,45 @@ impl App {
             {
                 self.click(Cmd::Jump)
             }
-            WM_MOUSEMOVE => self.point(p),
-            WM_MOUSELEAVE => self.point((-1, -1)),
+            WM_MOUSEMOVE => self.move_pointer(p),
+            WM_MOUSELEAVE => self.move_pointer((-1, -1)),
             WM_LBUTTONDOWN => {
+                self.caption_press = self.caption_at(p);
                 self.press = self.at(p);
-                if self.press.is_some() {
+                if self.caption_press.is_some() {
+                    self.redraw_caption();
+                }
+                if self.press.is_some() || self.caption_press.is_some() {
                     SetCapture(self.hwnd);
                     self.redraw_control(self.press);
                 }
             }
             WM_CAPTURECHANGED | WM_CANCELMODE => {
+                if self.caption_press.take().is_some() {
+                    self.redraw_caption();
+                }
                 self.redraw_control(self.press);
                 self.press = None;
             }
             WM_LBUTTONUP => {
+                let bar = self.caption_press.take();
                 let pressed = self.press.take();
                 self.redraw_control(pressed);
                 if GetCapture() == self.hwnd {
                     ReleaseCapture();
+                }
+                if let Some(button) = bar {
+                    self.redraw_caption();
+                    if self.caption_at(p) == Some(button) {
+                        let command = match button {
+                            0 => SC_MINIMIZE,
+                            1 if IsZoomed(self.hwnd) != 0 => SC_RESTORE,
+                            1 => SC_MAXIMIZE,
+                            _ => SC_CLOSE,
+                        };
+                        // Let the message loop release the App borrow before resizing or closing.
+                        PostMessageW(self.hwnd, WM_SYSCOMMAND, command as usize, 0);
+                    }
                 }
                 if let Some(i) = pressed.filter(|&i| Some(i) == self.at(p)) {
                     if buttons::captured(i) {
@@ -417,6 +441,9 @@ impl App {
     }
 }
 unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = frame::nonclient(hwnd, msg, w, l) {
+        return result;
+    }
     if msg == WM_DESTROY {
         PostQuitMessage(0);
         return 0;
@@ -526,6 +553,7 @@ pub fn start() -> Fallible<()> {
         if hwnd.is_null() {
             return Err(err(std::io::Error::last_os_error()));
         }
+        frame::initialize(hwnd);
         let mut res = Resources::new(&bundle);
         let mut edit = |id: usize, style: u32, font| -> Fallible<HWND> {
             let ctrl = CreateWindowExW(
@@ -598,6 +626,7 @@ pub fn start() -> Fallible<()> {
             back: None,
             previous: None,
             press: None,
+            caption_press: None,
             motion: None,
             reduce_motion: events::reduced_motion(),
             system_light: events::windows_light(),
@@ -637,7 +666,7 @@ pub fn start() -> Fallible<()> {
                     })
                     .ok_or_else(|| format!("Нет перехода к {id}"))?;
                 let x = target.0 + target.2 / 2;
-                let y = target.1 + target.3 / 2;
+                let y = target.1 + BAR + target.3 / 2;
                 SendMessageW(hwnd, WM_LBUTTONDOWN, 1, ((y << 16) | x) as isize);
                 SendMessageW(hwnd, WM_LBUTTONUP, 0, ((y << 16) | x) as isize);
                 UpdateWindow(hwnd);

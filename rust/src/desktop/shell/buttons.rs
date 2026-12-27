@@ -43,7 +43,7 @@ fn app<T>(inspect: impl FnOnce(&mut App) -> T) -> T {
 }
 
 unsafe fn mouse(hwnd: HWND, Area(x, y, w, h): Area) {
-    let point = (((y + h / 2) << 16) | (x + w / 2)) as LPARAM;
+    let point = (((y + BAR + h / 2) << 16) | (x + w / 2)) as LPARAM;
     SendMessageW(hwnd, WM_LBUTTONDOWN, 1, point);
     SendMessageW(hwnd, WM_LBUTTONUP, 0, point);
 }

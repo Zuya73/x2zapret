@@ -163,6 +163,7 @@ struct App {
     motion: Option<Instant>,
     reduce_motion: bool,
     press: Option<usize>,
+    caption_press: Option<usize>,
     system_light: bool,
     stress: x2zapret_rust::stress::Options,
     gpu_level: u8,

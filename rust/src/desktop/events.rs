@@ -40,7 +40,8 @@ impl App {
             }
             r.left -= 3;
             r.right += 3;
-            r.top -= 3;
+            r.top += shell::BAR - 3;
+            r.bottom += shell::BAR;
             r.bottom += 3;
             InvalidateRect(self.hwnd, &r, 0);
         }
@@ -82,7 +83,13 @@ impl App {
             {
                 InvalidateRect(
                     self.hwnd,
-                    &Area(self.side(), self.h - 44, self.w - self.side(), 44).rect(1.),
+                    &Area(
+                        self.side(),
+                        self.h + shell::BAR - 44,
+                        self.w - self.side(),
+                        44,
+                    )
+                    .rect(1.),
                     0,
                 );
             }

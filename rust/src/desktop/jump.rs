@@ -122,8 +122,11 @@ impl App {
                     && x >= 0
                     && x < rect.right
                     && y >= 0
-                    && y + h < rect.bottom)
-                    .then_some(POINT { x, y: y + h })
+                    && y + h + shell::BAR < rect.bottom)
+                    .then_some(POINT {
+                        x,
+                        y: y + h + shell::BAR,
+                    })
             })
             .unwrap_or(POINT {
                 x: rect.right / 2,
