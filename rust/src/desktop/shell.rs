@@ -289,6 +289,9 @@ pub fn start() -> Fallible<()> {
                 .join("x2zapret")
         };
         let data = root.join("rust");
+        if testing && (args.len() != 4 || data.exists() || root.join("legacy").exists()) {
+            return Err("Для проверки нужны пустая папка и путь к тестовому ZIP".into());
+        }
         let old = if testing {
             root.join("legacy")
         } else {

@@ -27,7 +27,7 @@ impl Drop for Library {
     }
 }
 macro_rules! wlan {
- ($n:ident($($arg:ident:$t:ty),*) -> $ret:ty,$fail:expr) => {
+ ($n:ident($($arg:ident:$t:ty),* $(,)?) -> $ret:ty,$fail:expr) => {
  #[allow(non_snake_case)]
  unsafe fn $n($($arg:$t),*)->$ret { unsafe {
  let module=GetModuleHandleW(w!("wlanapi.dll"));
@@ -38,12 +38,40 @@ macro_rules! wlan {
  } }
  };
 }
-wlan!(WlanCloseHandle(a:HANDLE,b:*const c_void)->u32,127);
-wlan!(WlanFreeMemory(a:*const c_void)->(),());
-wlan!(WlanOpenHandle(a:u32,b:*const c_void,c:*mut u32,d:*mut HANDLE)->u32,127);
-wlan!(WlanQueryInterface(a:HANDLE,b:*const GUID,c:WLAN_INTF_OPCODE,d:*const c_void,e:*mut u32,f:*mut *mut c_void,g:*mut WLAN_OPCODE_VALUE_TYPE)->u32,127);
-wlan!(WlanEnumInterfaces(a:HANDLE,b:*const c_void,c:*mut *mut WLAN_INTERFACE_INFO_LIST)->u32,127);
-wlan!(WlanGetNetworkBssList(a:HANDLE,b:*const GUID,c:*const DOT11_SSID,d:DOT11_BSS_TYPE,e:i32,f:*const c_void,g:*mut *mut WLAN_BSS_LIST)->u32,127);
+wlan!(WlanCloseHandle(a: HANDLE, b: *const c_void) -> u32, 127);
+wlan!(WlanFreeMemory(a: *const c_void) -> (), ());
+wlan!(
+    WlanOpenHandle(a: u32, b: *const c_void, c: *mut u32, d: *mut HANDLE) -> u32,
+    127
+);
+wlan!(
+    WlanQueryInterface(
+        a: HANDLE,
+        b: *const GUID,
+        c: WLAN_INTF_OPCODE,
+        d: *const c_void,
+        e: *mut u32,
+        f: *mut *mut c_void,
+        g: *mut WLAN_OPCODE_VALUE_TYPE,
+    ) -> u32,
+    127
+);
+wlan!(
+    WlanEnumInterfaces(a: HANDLE, b: *const c_void, c: *mut *mut WLAN_INTERFACE_INFO_LIST) -> u32,
+    127
+);
+wlan!(
+    WlanGetNetworkBssList(
+        a: HANDLE,
+        b: *const GUID,
+        c: *const DOT11_SSID,
+        d: DOT11_BSS_TYPE,
+        e: i32,
+        f: *const c_void,
+        g: *mut *mut WLAN_BSS_LIST,
+    ) -> u32,
+    127
+);
 struct Client(HANDLE);
 impl Drop for Client {
     fn drop(&mut self) {
