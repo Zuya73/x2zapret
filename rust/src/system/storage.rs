@@ -235,7 +235,15 @@ fn measurement(xml: &str, expected: &str, block: u64, write: bool) -> Report {
     };
     let bytes = num(&format!("{mode}Bytes"))?;
     let ops = num(&format!("{mode}Count"))?;
-    if ops == 0 || ops.checked_mul(block) != Some(bytes) || num(&format!("{other}Count"))? != 0 {
+    let other_bytes = format!("{other}Bytes");
+    if ops == 0
+        || ops.checked_mul(block) != Some(bytes)
+        || num(&format!("{other}Count"))? != 0
+        || (target
+            .children()
+            .any(|item| item.has_tag_name(other_bytes.as_str()))
+            && num(&other_bytes)? != 0)
+    {
         return Err("Неожиданные счётчики DiskSpd.".into());
     }
     let hist = child(span, "Latency")?;
@@ -320,6 +328,7 @@ pub(super) fn benchmark(action: &str, input: &str, ctx: &Context) -> Report {
             check(ctx)?;
             f.write_all(&block).map_err(io)?;
         }
+        check(ctx)?;
         f.sync_all().map_err(io)?;
         let mut report = vec![format!(
             "DiskSpd 2.3 · {size} МиБ · {seconds} с на замер · прямой ввод-вывод"
@@ -371,6 +380,7 @@ pub(super) fn benchmark(action: &str, input: &str, ctx: &Context) -> Report {
                 }
             }
         }
+        check(ctx)?;
         Ok(report.join("\n"))
     })();
     drop(f);
@@ -481,5 +491,8 @@ mod tests {
         assert!(measurement(data, "file", 4096, false).is_err());
         assert!(measurement(data, "disk", 8192, false).is_err());
         assert!(measurement(&data.replace("Count>0", "Count>2"), "disk", 4096, false).is_err());
+        let mixed = data.replace("</Target>", "<WriteBytes>4096</WriteBytes></Target>");
+        assert!(measurement(&mixed, "disk", 4096, false).is_err());
+        assert!(measurement(&mixed.replace(">4096<", ">0<"), "disk", 4096, false).is_ok());
     }
 }

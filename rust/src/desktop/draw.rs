@@ -38,8 +38,6 @@ pub struct Resources {
     token: usize,
     logos: [*mut GpImage; 2],
     fonts: BTreeMap<(i32, bool, bool), HFONT>,
-    pub brush: HBRUSH,
-    color: Option<u32>,
     art: BTreeMap<(bool, bool, i32, i32), Surface>,
 }
 impl Resources {
@@ -64,20 +62,8 @@ impl Resources {
             token,
             logos,
             fonts: BTreeMap::new(),
-            brush: null_mut(),
-            color: None,
             art: BTreeMap::new(),
         }
-    }
-    pub unsafe fn background(&mut self, color: u32) {
-        if self.color == Some(color) {
-            return;
-        }
-        self.color = Some(color);
-        if !self.brush.is_null() {
-            DeleteObject(self.brush);
-        }
-        self.brush = CreateSolidBrush(color);
     }
     pub unsafe fn font(&mut self, px: i32, bold: bool, icon: bool) -> HFONT {
         *self.fonts.entry((px, bold, icon)).or_insert_with(|| {
@@ -110,9 +96,6 @@ impl Drop for Resources {
         unsafe {
             for h in self.fonts.values() {
                 DeleteObject(*h);
-            }
-            if !self.brush.is_null() {
-                DeleteObject(self.brush);
             }
             for p in self.logos {
                 if !p.is_null() {

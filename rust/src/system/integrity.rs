@@ -39,7 +39,9 @@ fn cycle<T: Read + Write + Seek>(
         fill(&mut expected, i);
         file.write_all(&expected).map_err(io)?;
     }
+    check(ctx)?;
     flush(file).map_err(io)?;
+    check(ctx)?;
     file.rewind().map_err(io)?;
     for i in 0..mib {
         check(ctx)?;
@@ -57,6 +59,8 @@ fn cycle<T: Read + Write + Seek>(
             ));
         }
     }
+    // The final read may have blocked while Esc was pressed.
+    check(ctx)?;
     Ok(format!(
         "Записано и повторно прочитано {mib} МиБ. Все байты совпали.\nПроверен временный файл. Windows может использовать кэш. Проверка не оценивает всё пространство накопителя."
     ))
@@ -113,6 +117,44 @@ mod tests {
         }
         assert!(parse("../tmp").is_err());
     }
+    #[test]
+    fn cancellation_during_final_disk_io_never_returns_success() {
+        use std::{io::Cursor, sync::atomic::Ordering};
+        struct FakeDisk<'a>(Cursor<Vec<u8>>, &'a Context, bool);
+        impl Read for FakeDisk<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let read = self.0.read(buf)?;
+                self.1.cancel.store(true, Ordering::Release);
+                Ok(read)
+            }
+        }
+        impl Write for FakeDisk<'_> {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.2 {
+                    self.1.cancel.store(true, Ordering::Release);
+                }
+                self.0.write(buf)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.0.flush()
+            }
+        }
+        impl Seek for FakeDisk<'_> {
+            fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+                self.0.seek(pos)
+            }
+        }
+        for cancel_on_write in [true, false] {
+            let ctx = context();
+            let mut disk = FakeDisk(Cursor::new(Vec::new()), &ctx, cancel_on_write);
+            let result = cycle(&mut disk, 1, &ctx, |_| {
+                assert!(!cancel_on_write, "cancelled write reached sync_all");
+                Ok(())
+            });
+            assert!(result.unwrap_err().contains("отменена"));
+        }
+    }
+
     #[test]
     fn detects_corruption_cancellation_and_file_leaks() {
         let mut f = std::io::Cursor::new(Vec::new());

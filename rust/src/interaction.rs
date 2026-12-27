@@ -28,6 +28,28 @@ pub fn tab(current: Option<usize>, count: usize, backward: bool) -> Option<usize
         Some(n) => (n + 1) % count,
     })
 }
+pub fn grid_lines(visible: usize) -> usize {
+    visible.div_ceil(2).max(1)
+}
+fn across(index: usize, visible: usize, right: bool) -> Option<usize> {
+    let step = grid_lines(visible);
+    if index >= visible || right != (index < step) {
+        return None;
+    }
+    if right {
+        if step == visible {
+            None
+        } else {
+            Some((index + step).min(visible - 1))
+        }
+    } else {
+        index.checked_sub(step)
+    }
+}
+pub fn grid_neighbor(cursor: usize, offset: usize, visible: usize, right: bool) -> Option<usize> {
+    let pos = across(cursor.checked_sub(offset)?, visible, right)?;
+    offset.checked_add(pos)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +96,43 @@ mod tests {
             assert_eq!(tab(f, count, false), Some(0));
             assert_eq!(tab(Some(0), count, true), Some(count - 1));
         }
+    }
+    #[test]
+    fn sideways_never_skips_a_page_or_opens_a_missing_result() {
+        for n in 0..=45 {
+            let size = grid_lines(n);
+            for i in 0..n {
+                for right in [true, false] {
+                    if let Some(next) = across(i, n, right) {
+                        assert!(next < n);
+                        assert_ne!(i / size, next / size);
+                        assert_eq!(next > i, right);
+                    }
+                }
+            }
+            assert_eq!(across(n, n, true), None);
+            assert_eq!(across(n, n, false), None);
+        }
+        assert_eq!(across(0, 1, true), None);
+        assert_eq!(across(2, 5, true), Some(4));
+        assert_eq!(across(4, 5, false), Some(1));
+    }
+    #[test]
+    fn grid_moves_from_focused_row_within_current_page() {
+        for rows in [6, 8, 9, 13] {
+            for start in (0..45).step_by(2 * rows) {
+                let visible = (45 - start).min(2 * rows);
+                let lines = grid_lines(visible);
+                for row in 0..visible - lines {
+                    let cursor = start + row;
+                    let other = cursor + lines;
+                    assert_eq!(grid_neighbor(cursor, start, visible, true), Some(other));
+                    assert_eq!(grid_neighbor(other, start, visible, false), Some(cursor));
+                }
+                assert_eq!(grid_neighbor(start + visible, start, visible, false), None);
+            }
+        }
+        assert_eq!(grid_neighbor(0, 8, 8, true), None);
+        assert_eq!(grid_neighbor(0, 0, 0, true), None);
     }
 }

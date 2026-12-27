@@ -65,7 +65,7 @@ fn simultaneous_faults_are_bounded_and_keep_first_details() {
         assert!(errors.stopped());
         assert_eq!(errors.count(), if stop { 1 } else { CAP });
         assert_eq!(
-            errors.0.lines.lock().unwrap().len(),
+            errors.0.lines.lock().unwrap().first.len(),
             if stop { 1 } else { DETAILS }
         );
     }
@@ -87,4 +87,25 @@ fn driver_errors_always_abort_and_never_create_a_success() {
         );
         assert!(!ctx.data.exists());
     }
+}
+
+#[test]
+fn live_error_advances_after_bounded_journal_fills() {
+    let errors = Errors::new(false);
+    for n in 1..=42 {
+        errors.mismatch(format!("offset {n}")).unwrap();
+        let (count, note) = errors.snapshot();
+        assert_eq!(count, n);
+        assert!(note.unwrap().starts_with(&format!("#{n} · ")));
+    }
+    {
+        let _writing = errors.0.lines.lock().unwrap();
+        assert_eq!(errors.snapshot(), (42, None));
+    }
+    let ctx = temp();
+    let result = errors.finish(&ctx, "DDR4", Ok("done".into())).unwrap_err();
+    assert!(result.contains("#32 · "));
+    assert!(!result.contains("#33 · "));
+    assert!(history(&ctx).unwrap().contains("первые 32 из 42"));
+    std::fs::remove_dir_all(ctx.data).unwrap();
 }

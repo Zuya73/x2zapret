@@ -114,15 +114,14 @@ impl App {
                 let rows = self.rows();
                 self.offset = (self.offset.min(self.count().saturating_sub(1)) / rows) * rows;
             }
+            // A reflow can move a different command under the same Tab index.
+            self.focus = None;
             self.hits.clear();
             self.previous = None;
             self.motion = None;
             self.press = None;
             KillTimer(self.hwnd, 2);
-            let color = Style::new(self.light()).card;
-            if let Some(res) = self.icons.as_mut() {
-                res.background(color)
-            }
+            SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.light() as isize);
             for (hwnd, area) in [
                 (self.field, self.input_box()),
                 (

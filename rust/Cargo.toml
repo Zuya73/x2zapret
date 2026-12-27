@@ -2,7 +2,7 @@
 name = "x2zapret-rust"
 default-run = "x2zapret-rust"
 description = "X2AIR · Windows network profiles and PC diagnostics"
-version = "0.11.1"
+version = "0.11.2"
 edition = "2024"
 publish = false
 

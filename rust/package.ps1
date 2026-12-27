@@ -77,6 +77,16 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
         throw "Setup self-test failed ($($p.ExitCode))"
     }
     Get-Content "$smoke/ok.txt"
+    if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        $env:X2_UI_SETUP = $setup
+        $env:X2_UI_CLIENT = $exe
+        try {
+            cargo test --manifest-path rust/Cargo.toml --release --locked --target x86_64-pc-windows-msvc --test windows_ui -- --ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw 'Packaged window interaction test failed' }
+        } finally {
+            Remove-Item Env:X2_UI_SETUP,Env:X2_UI_CLIENT -ErrorAction SilentlyContinue
+        }
+    }
     foreach ($name in 'Setup','Setup-done','Setup-remove') {
         $bmp = [System.Drawing.Bitmap]::new("$smoke/$name.bmp")
         try { $bmp.Save("$out/$name.png", [System.Drawing.Imaging.ImageFormat]::Png) }

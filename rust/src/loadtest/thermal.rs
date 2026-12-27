@@ -84,7 +84,7 @@ impl Trend {
 struct Watch<'a> {
     groups: &'a [&'a str],
     policy: Policy,
-    required: BTreeSet<String>,
+    required: BTreeSet<(String, String, String)>,
     peaks: BTreeMap<String, f64>,
     clocks: BTreeMap<String, Trend>,
     covered: bool,
@@ -109,6 +109,7 @@ impl<'a> Watch<'a> {
         let mut hottest = 0.0f64;
         let mut current = BTreeSet::new();
         let mut gpu = BTreeSet::new();
+        let mut measured = BTreeSet::new();
         let mut clocks = BTreeMap::<_, f64>::new();
         let mut busy = BTreeSet::new();
         for r in &frame.rows {
@@ -130,7 +131,10 @@ impl<'a> Watch<'a> {
                         ));
                     }
                     hottest = hottest.max(r.value);
-                    current.insert(r.id.clone());
+                    // An ID can be reused by another component or adapter.
+                    // Keep the original hardware binding for the whole run.
+                    current.insert((r.group.clone(), r.parent.clone(), r.id.clone()));
+                    measured.insert(r.group.as_str());
                     if r.group == "GPU" {
                         gpu.insert(&r.parent);
                     }
@@ -151,8 +155,7 @@ impl<'a> Watch<'a> {
             return Err("Потерян датчик температуры. Нагрузка прекращена.".into());
         }
         self.required = current;
-        self.covered =
-            self.groups.iter().all(|g| self.peaks.contains_key(*g)) && gpu.len() >= gpu_count;
+        self.covered = self.groups.iter().all(|g| measured.contains(g)) && gpu.len() >= gpu_count;
         self.display.peak.store(
             if self.covered { hottest as u8 } else { 0 },
             Ordering::Relaxed,
@@ -162,6 +165,12 @@ impl<'a> Watch<'a> {
                 "Строгий режим требует датчики {}. Включите WMI LibreHardwareMonitor или OpenHardwareMonitor. Для GPU нужны показания со всех видеокарт. Нагрузка не запущена.",
                 self.groups.join(" и ")
             ));
+        }
+        // A missing clock interrupts a sequence of consecutive dips.
+        for (parent, trend) in &mut self.clocks {
+            if !clocks.contains_key(parent) {
+                trend.drop_samples = 0;
+            }
         }
         for (parent, mhz) in clocks {
             self.clocks
@@ -384,6 +393,40 @@ mod tests {
         initial.rows.pop();
         assert!(watch.observe(&initial, 1).is_err());
     }
+    #[test]
+    fn sensor_identity_includes_device_even_if_ids_collide() {
+        let policy = parameters("", false).unwrap().1;
+        let mut watch = Watch::new(&["GPU"], policy);
+        let mut a = sensor("GPU", "core", 75.0);
+        let mut b = sensor("GPU", "core", 70.0);
+        a.parent = "card-1".into();
+        b.parent = "card-2".into();
+        let mut both = frame(vec![a, b]);
+        watch.observe(&both, 2).unwrap();
+        assert!(watch.covered);
+        both.rows.remove(0);
+        assert!(watch.observe(&both, 2).unwrap_err().contains("Потерян"));
+    }
+
+    #[test]
+    fn missing_frequency_interrupts_throttle_streak() {
+        let mut watch = Watch::new(&["CPU"], parameters("", false).unwrap().1);
+        for clock in [Some(4000.), Some(2900.), None, Some(2900.)] {
+            let mut rows = vec![sensor("CPU", "temp", 65.0)];
+            let mut load = sensor("CPU", "util", 96.);
+            load.kind = "load".into();
+            rows.push(load);
+            if let Some(mhz) = clock {
+                let mut value = sensor("CPU", "clock", mhz);
+                value.kind = "clock".into();
+                rows.push(value);
+            }
+            watch.observe(&frame(rows), 0).unwrap();
+        }
+        assert!(!watch.clocks["CPU"].flagged);
+        assert_eq!(watch.clocks["CPU"].drop_samples, 1);
+    }
+
     #[test]
     fn throttling_heuristic_ignores_idle_and_short_dips() {
         let mut trend = Trend::default();

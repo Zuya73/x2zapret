@@ -106,7 +106,7 @@ pub fn fraction() -> Option<f32> {
 pub fn error_status() -> Option<(usize, Option<String>)> {
     let guard = ACTIVE.try_lock().ok()?;
     let status = guard.as_ref()?;
-    Some((status.errors.count(), status.errors.latest()))
+    Some(status.errors.snapshot())
 }
 pub fn progress() -> Option<String> {
     let guard = ACTIVE.try_lock().ok()?;

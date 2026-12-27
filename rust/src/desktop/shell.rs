@@ -146,7 +146,12 @@ impl App {
     }
     pub(super) unsafe fn keyboard(&mut self, v: u16) -> bool {
         let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
-        if ctrl && GetKeyState(VK_MENU as i32) >= 0 {
+        // AltGr sends Ctrl+Alt on international layouts. Leave it to EDIT,
+        // including key repeats and combinations that overlap shortcuts.
+        if GetKeyState(VK_MENU as i32) < 0 {
+            return false;
+        }
+        if ctrl {
             if v == VK_J {
                 self.click(Cmd::Jump);
                 return true;
@@ -205,19 +210,7 @@ impl App {
                     && GetKeyState(VK_SHIFT as i32) >= 0))
         {
             let tools = self.tool_items();
-            let current = self
-                .focus
-                .and_then(|i| self.hits.get(i))
-                .and_then(|(_, cmd)| {
-                    if let Cmd::Page(id) = cmd {
-                        tools.iter().position(|t| t.id == *id)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(self.cursor);
-            if let Some(index) = result_index(v, current, tools.len()) {
-                self.focus = None;
+            if let Some(index) = result_index(v, self.cursor, tools.len()) {
                 self.click(Cmd::SelectTool(index));
             }
             return true;
@@ -392,12 +385,6 @@ impl App {
                     self.dirty()
                 }
             }
-            WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
-                let style = Style::new(self.light());
-                SetTextColor(w as HDC, style.ink);
-                SetBkColor(w as HDC, style.card);
-                return Some(self.icons.as_ref().map_or(0, |r| r.brush as isize));
-            }
             WM_CLOSE => self.click(if self.opts["minimizeToTray"] == true && self.tray {
                 Cmd::Tray
             } else {
@@ -431,6 +418,16 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
     if msg == WM_ERASEBKGND {
         return 1;
+    }
+    // EDIT requests its palette synchronously during focus, resizing and
+    // WM_PRINTCLIENT. App may already be borrowed inside an event handler.
+    if matches!(msg, WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT) {
+        let style = Style::new(GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0);
+        let dc = w as HDC;
+        SetTextColor(dc, style.ink);
+        SetBkColor(dc, style.card);
+        SetDCBrushColor(dc, style.card);
+        return GetStockObject(DC_BRUSH) as LRESULT;
     }
     let handled = APP.with(|cell| cell.try_borrow_mut().ok()?.as_mut()?.process(msg, w, l));
     handled.unwrap_or_else(|| DefWindowProcW(hwnd, msg, w, l))
@@ -721,6 +718,7 @@ pub fn start() -> Fallible<()> {
                 && msg.lParam & (1 << 30) != 0
                 && matches!(msg.wParam as u16, VK_D | VK_J | VK_1..=VK_9)
                 && GetKeyState(VK_CONTROL as i32) < 0
+                && GetKeyState(VK_MENU as i32) >= 0
             {
                 continue;
             }

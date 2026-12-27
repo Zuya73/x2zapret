@@ -91,13 +91,13 @@ fn check_memory(start: u32, inverse: bool, words: &[u32], errors: &Errors) -> Re
         return Err("Пустой ответ VRAM.".into());
     }
     for (i, &word) in words.iter().enumerate() {
-        let index = start + i as u32;
+        let index = start.wrapping_add(i as u32);
         let v = index.wrapping_mul(0x9e3779b9).wrapping_add(0x55aa55aa);
         let expected = if inverse { !v } else { v };
         if word != expected {
             errors.mismatch(format!(
-                "VRAM · несовпадение по смещению {} байт в буфере. Повторите на штатных настройках. Возможны проблемы с драйвером.",
-                index * 4
+                "VRAM · несовпадение по смещению {} байт в буфере · ожидалось 0x{expected:08X}, получено 0x{word:08X}. Повторите на штатных настройках. Возможны проблемы с драйвером.",
+                (u64::from(start) + i as u64) * 4
             ))?;
         }
     }
@@ -121,7 +121,7 @@ fn compare(expected: &[u32], actual: &[u32], errors: &Errors) -> Result<(), Stri
     }
     for (i, (a, b)) in expected.iter().zip(actual).enumerate() {
         if a != b {
-            errors.mismatch(format!("Результат GPU расходится с эталоном в позиции {i}. Повторите после охлаждения на штатных настройках. Причина может быть и в драйвере."))?;
+            errors.mismatch(format!("Результат GPU расходится с эталоном в позиции {i} · ожидалось 0x{a:08X}, получено 0x{b:08X}. Повторите после охлаждения на штатных настройках. Причина может быть и в драйвере."))?;
         }
     }
     Ok(())
@@ -181,6 +181,22 @@ mod tests {
         assert!(check_memory(1, true, &[!data[1]], &Errors::new(true)).is_ok());
         assert!(check_memory(1, true, &[!data[1] ^ 1], &Errors::new(true)).is_err());
         assert!(check_memory(0, false, &[], &Errors::new(true)).is_err());
+    }
+    #[test]
+    fn mismatches_are_located_after_the_first_vram_chunk() {
+        let start = 1024_u32 * 1024 / 4;
+        for inverse in [true, false] {
+            let errors = Errors::new(true);
+            let expected = start.wrapping_mul(0x9e3779b9).wrapping_add(0x55aa55aa);
+            let expected = if inverse { !expected } else { expected };
+            let observed = expected ^ 1;
+            assert!(check_memory(start, inverse, &[observed, 0], &errors).is_err());
+            let note = errors.latest().unwrap();
+            assert!(note.contains("1048576 байт"));
+            assert!(note.contains(&format!("0x{expected:08X}")));
+            assert!(note.contains(&format!("0x{observed:08X}")));
+            assert_eq!(errors.count(), 1);
+        }
     }
     #[test]
     fn bounded_3d_and_strict_duration() {

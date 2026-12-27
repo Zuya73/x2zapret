@@ -52,7 +52,7 @@ impl Plan {
     }
 
     pub fn launch(&self) -> ResultOf<()> {
-        Command::new(self.root.join("x2zapret-rust.exe"))
+        Command::new(engine::verified_client(&self.root)?)
             .current_dir(&self.root)
             .spawn()
             .map(|_| ())
@@ -152,6 +152,9 @@ pub fn start() -> ResultOf<()> {
         return Err("Установщик без файлов приложения. Загрузите полный выпуск X2AIR.".into());
     }
     let location = integration::location();
+    if test && (location.is_some() || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")) {
+        return Err("Для самопроверки нужен чистый тестовый профиль.".into());
+    }
     if let Some(root) = &location {
         let exe = std::env::current_exe().map_err(err)?;
         if exe
@@ -183,9 +186,6 @@ pub fn start() -> ResultOf<()> {
 
 // Used only by the disposable Windows runner. Never replace a registered installation.
 fn self_test(mut plan: Plan) -> ResultOf<()> {
-    if plan.update || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
-        return Err("Для самопроверки нужен чистый тестовый профиль.".into());
-    }
     let work = PathBuf::from(std::env::var_os("RUNNER_TEMP").ok_or("RUNNER_TEMP")?)
         .join("X2AIR Setup Проверка");
     let output = std::env::current_dir()
@@ -204,8 +204,15 @@ fn self_test(mut plan: Plan) -> ResultOf<()> {
         {
             return Err("Не созданы ярлыки или запись удаления".into());
         }
+        engine::verified_client(&plan.root)?;
         let marker = plan.root.join("personal.txt");
         fs::write(&marker, b"keep").map_err(err)?;
+        {
+            let _running = lock(w!("Local\\X2AIR.Rust.Client"), "Проверка занятости клиента")?;
+            if plan.run(|_| {}).is_ok() {
+                return Err("Установка разрешена во время работы клиента.".into());
+            }
+        }
         let mut update = plan.clone();
         update.update = true;
         update.desktop = false;
@@ -229,6 +236,17 @@ fn self_test(mut plan: Plan) -> ResultOf<()> {
         if fs::read(&probe).map_err(err)? != bytes {
             return Err("Установщик не восстановил отсутствующий файл".into());
         }
+        if engine::remove(&plan.root, || Err("rollback".into()))
+            .err()
+            .as_deref()
+            != Some("rollback")
+            || !engine::installed(&plan.root)
+            || integration::options(&plan.root) != (false, true)
+            || fs::read(&marker).map_err(err)? != b"keep"
+        {
+            return Err("Не проверен откат удаления".into());
+        }
+        engine::verified_client(&plan.root)?;
         Ok(())
     }();
     plan.remove = true;
@@ -241,8 +259,26 @@ fn self_test(mut plan: Plan) -> ResultOf<()> {
     {
         return Err("Ошибка удаления".into());
     }
-    fs::remove_file(plan.root.join("personal.txt")).map_err(err)?;
-    fs::remove_dir(&plan.root).map_err(err)?;
+    plan.remove = false;
+    plan.desktop = false;
+    plan.start = false;
+    wizard::check_operation(&plan)?;
+    let reinstalled = integration::location().as_ref() == Some(&plan.root)
+        && integration::options(&plan.root) == (false, false)
+        && engine::verified_client(&plan.root).is_ok()
+        && fs::read(plan.root.join("personal.txt")).is_ok_and(|bytes| bytes == b"keep");
+    if reinstalled {
+        fs::remove_file(plan.root.join("personal.txt")).map_err(err)?;
+    }
+    plan.remove = true;
+    wizard::check_operation(&plan)?;
+    if !reinstalled || integration::location().is_some() || plan.root.exists() {
+        return Err("Не проверена повторная установка с сохранением данных".into());
+    }
     fs::remove_dir(work).map_err(err)?;
-    fs::write(output.join("ok.txt"), "install update rollback uninstall").map_err(err)
+    fs::write(
+        output.join("ok.txt"),
+        "install update rollback uninstall reinstall",
+    )
+    .map_err(err)
 }

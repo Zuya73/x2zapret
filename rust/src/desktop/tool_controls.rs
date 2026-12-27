@@ -2,30 +2,12 @@
 //! Columns fill from top to bottom so Down/Up work while typing in the EDIT.
 use super::*;
 
-fn split_page(visible: usize) -> usize {
-    visible.div_ceil(2).max(1)
-}
-fn across(index: usize, visible: usize, right: bool) -> Option<usize> {
-    let step = split_page(visible);
-    if index >= visible || right != (index < step) {
-        return None;
-    }
-    if right {
-        if step == visible {
-            None
-        } else {
-            Some((index + step).min(visible - 1))
-        }
-    } else {
-        index.checked_sub(step)
-    }
-}
 impl App {
     pub(super) fn is_grid(&self) -> bool {
         self.page == "Tools" && self.layout.dense
     }
     pub(super) fn grid_cell(&self, x: i32, y: i32, width: i32, i: usize, total: usize) -> Area {
-        let lines = split_page(self.rows().min(total.saturating_sub(self.offset)));
+        let lines = interaction::grid_lines(self.rows().min(total.saturating_sub(self.offset)));
         let col = i / lines;
         let left = (width - 8) / 2;
         let (x, width) = if col == 0 {
@@ -37,7 +19,7 @@ impl App {
     }
     pub(super) fn grid_neighbor(&self, right: bool) -> Option<usize> {
         let visible = self.rows().min(self.count().saturating_sub(self.offset));
-        across(self.cursor.checked_sub(self.offset)?, visible, right).map(|pos| pos + self.offset)
+        interaction::grid_neighbor(self.cursor, self.offset, visible, right)
     }
     pub(super) fn tool_star(&self, c: &mut Canvas, area: Area, id: &'static str) {
         let starred = self.layout.favorites.iter().any(|entry| entry == id);
@@ -94,30 +76,5 @@ impl App {
             c.text(Area(a.0 + 37, a.1, 109, a.3), "Быстрый доступ", 13, ink, 17);
             c.text(Area(a.0 + 145, a.1, 43, a.3), "Ctrl J", 12, muted, 2);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn sideways_never_skips_a_page_or_opens_a_missing_result() {
-        for n in 0..=45 {
-            let size = split_page(n);
-            for i in 0..n {
-                for right in [true, false] {
-                    if let Some(next) = across(i, n, right) {
-                        assert!(next < n);
-                        assert_ne!(i / size, next / size);
-                        assert_eq!(next > i, right);
-                    }
-                }
-            }
-            assert_eq!(across(n, n, true), None);
-            assert_eq!(across(n, n, false), None);
-        }
-        assert_eq!(across(0, 1, true), None);
-        assert_eq!(across(2, 5, true), Some(4));
-        assert_eq!(across(4, 5, false), Some(1));
     }
 }

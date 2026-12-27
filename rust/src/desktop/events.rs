@@ -180,6 +180,16 @@ impl App {
         };
         if index < count {
             self.focus = Some(index);
+            // Tab, arrows and Enter must refer to the same result. Sidebar
+            // links can share IDs with tools and are not catalog rows.
+            if self.page == "Tools"
+                && let (area, Cmd::Page(id) | Cmd::Star(id)) = &self.hits[index]
+                && area.0 >= self.side()
+                && let Some(row) = self.tool_items().iter().position(|tool| tool.id == *id)
+                && (self.offset..self.offset + self.rows()).contains(&row)
+            {
+                self.cursor = row;
+            }
             SetFocus(self.hwnd);
         } else {
             self.focus = None;

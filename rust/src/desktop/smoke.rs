@@ -81,6 +81,38 @@ impl App {
         result
     }
 
+    unsafe fn check_catalog_focus(&mut self) -> Fallible<()> {
+        self.layout.dense = true;
+        self.arrange();
+        self.smoke_frame(None)?;
+        let second = self.tool_items()[1].id;
+        let hit = self
+            .hits
+            .iter()
+            .position(|(area, cmd)| {
+                area.0 >= self.side() && matches!(cmd, Cmd::Page(id) if *id == second)
+            })
+            .ok_or("Нет второй строки в сетке")?;
+        SetFocus(self.hwnd);
+        self.focus = hit.checked_sub(1);
+        self.navigate_focus(false);
+        if self.focus != Some(hit) || self.cursor != 1 {
+            return Err("Tab не выбрал вторую строку".into());
+        }
+        let other = self.grid_neighbor(true).ok_or("Нет соседнего столбца")?;
+        if !self.keyboard(VK_RIGHT)
+            || self.cursor != other
+            || !self.keyboard(VK_LEFT)
+            || self.cursor != 1
+            || self.busy()
+        {
+            return Err("Потеря строки при переходе из Tab к стрелкам".into());
+        }
+        self.layout.dense = false;
+        self.handle(Cmd::Search)?;
+        self.arrange();
+        Ok(())
+    }
     // Navigate only. No tool operation may be launched by a search, a history
     // change, a row selection, or a return from one of the catalog destinations.
     unsafe fn check_navigation(&mut self, root: &std::path::Path) -> Fallible<Value> {
@@ -96,6 +128,7 @@ impl App {
         {
             return Err("Поиск не восстановил полный каталог".into());
         }
+        self.check_catalog_focus()?;
         let mut returns = 0;
         for (index, entry) in tools.iter().enumerate() {
             self.handle(Cmd::SelectTool(index))?;
@@ -354,6 +387,25 @@ impl App {
             for id in &pages {
                 self.goto(id);
                 self.arrange();
+                if *id == "Tools" {
+                    // Re-entrant native paints must honor both palettes, including
+                    // while the smoke harness is borrowing App exclusively.
+                    let dc = GetDC(self.field);
+                    if dc.is_null() {
+                        return Err("Нет контекста поля поиска".into());
+                    }
+                    let style = Style::new(light);
+                    let brush =
+                        SendMessageW(self.hwnd, WM_CTLCOLOREDIT, dc as usize, self.field as isize);
+                    let valid = brush != 0
+                        && GetBkColor(dc) == style.card
+                        && GetTextColor(dc) == style.ink
+                        && GetDCBrushColor(dc) == style.card;
+                    ReleaseDC(self.field, dc);
+                    if !valid {
+                        return Err("Поле поиска не соответствует теме".into());
+                    }
+                }
                 let capture = matches!(
                     *id,
                     "Home"

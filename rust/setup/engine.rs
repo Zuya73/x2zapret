@@ -13,6 +13,7 @@ const PAYLOAD: &[Entry<'_>] = include!(concat!(env!("OUT_DIR"), "/x2_payload.rs"
 const CLIENT: &str = "x2zapret-rust.exe";
 const SETUP: &str = "X2Setup.exe";
 const RECEIPT: &str = ".x2air-install.json";
+const RETAINED: &str = ".x2air-retained";
 const PRODUCT: &str = "Zuya73/x2zapret/rust/v1";
 
 #[derive(Serialize, Deserialize)]
@@ -148,6 +149,19 @@ pub fn installed(root: &Path) -> bool {
     safe_root(root).is_ok() && matches!(receipt(root), Ok(Some(_)))
 }
 
+// Re-check the installed client at launch. A different program may have
+// replaced the executable while the completion screen was visible.
+#[cfg(any(test, windows))]
+pub fn verified_client(root: &Path) -> Outcome<PathBuf> {
+    safe_root(root)?;
+    let exe = root.join(CLIENT);
+    let expected = PAYLOAD.iter().find(|f| f.0 == CLIENT).map(|f| f.2);
+    if expected.is_none() || file_hash(&exe)?.as_deref() != expected {
+        return Err("Файл X2AIR изменён или отсутствует. Повторите установку.".into());
+    }
+    Ok(exe)
+}
+
 pub fn size() -> u64 {
     if PAYLOAD.is_empty() {
         return 0;
@@ -202,6 +216,9 @@ impl Transaction {
         // Exclusive, fixed name makes concurrent installers fail closed. An
         // interrupted transaction keeps its backups for manual recovery.
         let dir = root.join(".x2air-transaction");
+        if inspect(&dir)?.is_some() {
+            return Err("Обнаружена незавершённая установка. Сохраните резервные файлы из .x2air-transaction и выберите другую папку.".into());
+        }
         fs::create_dir(&dir)
             .map_err(|_| "Папка занята. Завершите другую установку и проверьте права доступа.")?;
         Ok(Self {
@@ -333,6 +350,26 @@ fn directories(root: &Path, name: &str) -> Outcome<Vec<PathBuf>> {
     Ok(dirs)
 }
 
+// An uninstall can leave user-owned files behind. This path-bound marker
+// only permits a fresh install in a non-empty folder. It grants no ownership
+// of any file in the folder, even when a file matches our payload byte-for-byte.
+fn retained_tag(root: &Path) -> Vec<u8> {
+    let path = root.to_string_lossy().to_lowercase();
+    format!("{PRODUCT}\n{:x}\n", Sha256::digest(path.as_bytes())).into_bytes()
+}
+
+fn finish_removal(root: &Path) {
+    if safe_root(root).is_err() {
+        return;
+    }
+    if let Err(e) = fs::remove_dir(root)
+        && e.kind() == io::ErrorKind::DirectoryNotEmpty
+        && let Ok(mut marker) = File::create_new(root.join(RETAINED))
+    {
+        let _ = marker.write_all(&retained_tag(root));
+    }
+}
+
 fn deploy(
     root: &Path,
     files: &[Entry<'_>],
@@ -345,10 +382,15 @@ fn deploy(
     let result = (|| {
         safe_root(root)?;
         let prior = receipt(root)?;
-        if prior.is_none() && fs::read_dir(root).map_err(error)?.next().is_some() {
+        let reinstall = prior.is_none() && fs::read_dir(root).map_err(error)?.next().is_some();
+        let tag = format!("{:x}", Sha256::digest(retained_tag(root)));
+        if reinstall && file_hash(&root.join(RETAINED))?.as_ref() != Some(&tag) {
             return Err("Выберите пустую папку или папку, созданную установщиком X2AIR.".into());
         }
         let mut tx = Transaction::new(root)?;
+        if reinstall {
+            tx.change(root.join(RETAINED), Some(&tag), None)?;
+        }
         let mut own = Receipt {
             product: PRODUCT.into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -432,7 +474,7 @@ fn uninstall(
     for dir in dirs.into_iter().rev() {
         let _ = fs::remove_dir(dir);
     }
-    let _ = fs::remove_dir(root);
+    finish_removal(root);
     Ok(())
 }
 
@@ -588,6 +630,79 @@ mod tests {
         assert!(!overlaps_data(&target.0.join("X2Zapret/Rust2"), &target.0));
     }
 
+    #[test]
+    fn uninstall_and_reinstall_preserve_reports_and_rollback_the_marker() {
+        let target = Fixture::new();
+        let root = target.0.join("app");
+        let sum = digest(b"client");
+        let files = package(&sum);
+        deploy(&root, &files, |_| {}, || Ok(())).unwrap();
+        let personal = root.join("resources/private.txt");
+        fs::write(&personal, b"report").unwrap();
+        uninstall(&root, &files, || Ok(())).unwrap();
+        assert!(!installed(&root));
+        assert_eq!(fs::read(root.join(RETAINED)).unwrap(), retained_tag(&root));
+        assert_eq!(
+            deploy(&root, &files, |_| {}, || Err("rollback".into())).unwrap_err(),
+            "rollback"
+        );
+        assert_eq!(fs::read(root.join(RETAINED)).unwrap(), retained_tag(&root));
+        assert_eq!(fs::read(&personal).unwrap(), b"report");
+        assert!(!root.join(CLIENT).exists());
+        deploy(&root, &files, |_| {}, || Ok(())).unwrap();
+        assert!(!root.join(RETAINED).exists());
+        assert_eq!(fs::read(&personal).unwrap(), b"report");
+        fs::remove_file(personal).unwrap();
+        uninstall(&root, &files, || Ok(())).unwrap();
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn reinstall_never_replaces_foreign_or_edited_files_in_retained_folder() {
+        let target = Fixture::new();
+        let root = target.0.join("app");
+        let sum = digest(b"client");
+        let files = package(&sum);
+        deploy(&root, &files, |_| {}, || Ok(())).unwrap();
+        let edited = root.join(files[1].0);
+        fs::write(&edited, b"custom").unwrap();
+        uninstall(&root, &files, || Ok(())).unwrap();
+        for bytes in [b"custom" as &[u8], b"client"] {
+            fs::write(&edited, bytes).unwrap();
+            assert!(deploy(&root, &files, |_| {}, || panic!("collision")).is_err());
+            assert_eq!(fs::read(&edited).unwrap(), bytes);
+            assert!(!root.join(CLIENT).exists());
+            assert_eq!(fs::read(root.join(RETAINED)).unwrap(), retained_tag(&root));
+        }
+        fs::remove_file(&edited).unwrap();
+        fs::write(root.join(RETAINED), b"foreign").unwrap();
+        assert!(deploy(&root, &files, |_| {}, || panic!("foreign tag")).is_err());
+        assert_eq!(fs::read(root.join(RETAINED)).unwrap(), b"foreign");
+    }
+
+    #[test]
+    fn interrupted_install_and_invalid_receipt_are_not_overwritten() {
+        let target = Fixture::new();
+        let root = target.0.join("app");
+        let sum = digest(b"client");
+        let files = package(&sum);
+        deploy(&root, &files, |_| {}, || Ok(())).unwrap();
+        let transaction = root.join(".x2air-transaction");
+        fs::create_dir(&transaction).unwrap();
+        fs::write(transaction.join("0"), b"previous").unwrap();
+        assert!(deploy(&root, &files, |_| {}, || Ok(())).is_err());
+        assert!(uninstall(&root, &files, || Ok(())).is_err());
+        assert_eq!(fs::read(transaction.join("0")).unwrap(), b"previous");
+        fs::remove_file(transaction.join("0")).unwrap();
+        fs::remove_dir(transaction).unwrap();
+        let (mut original, _) = receipt(&root).unwrap().unwrap();
+        original.files.insert("../owner".to_string(), sum.clone());
+        fs::write(root.join(RECEIPT), serde_json::to_vec(&original).unwrap()).unwrap();
+        assert!(deploy(&root, &files, |_| {}, || Ok(())).is_err());
+        assert!(uninstall(&root, &files, || Ok(())).is_err());
+        assert_eq!(fs::read(root.join(CLIENT)).unwrap(), b"client");
+    }
+
     #[cfg(windows)]
     #[test]
     fn locked_files_prevent_unregistering_the_client() {
@@ -640,6 +755,7 @@ mod tests {
     fn package_entry_points_fail_closed_without_embedded_data() {
         let target = Fixture::new();
         let root = target.0.join("app");
+        assert!(verified_client(&root).is_err());
         if size() == 0 {
             assert!(install(&root, |_| {}, || Ok(())).is_err());
             assert!(remove(&root, || Ok(())).is_err());
@@ -647,6 +763,10 @@ mod tests {
         } else {
             install(&root, |_| {}, || Ok(())).unwrap();
             assert!(installed(&root));
+            let exe = verified_client(&root).unwrap();
+            fs::write(&exe, b"changed").unwrap();
+            assert!(verified_client(&root).is_err());
+            fs::remove_file(&exe).unwrap();
             remove(&root, || Ok(())).unwrap();
             assert!(!root.exists());
         }

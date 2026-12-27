@@ -54,11 +54,16 @@ impl Options {
 
 const CAP: usize = 1000;
 const DETAILS: usize = 32;
+#[derive(Default)]
+struct Details {
+    first: Vec<String>,
+    latest: Option<String>,
+}
 struct Log {
     start: Instant,
     limit: usize,
     count: AtomicUsize,
-    lines: Mutex<Vec<String>>,
+    lines: Mutex<Details>,
 }
 #[derive(Clone)]
 pub(crate) struct Errors(Arc<Log>);
@@ -68,7 +73,7 @@ impl Errors {
             start: Instant::now(),
             limit: if stop { 1 } else { CAP },
             count: AtomicUsize::new(0),
-            lines: Mutex::new(Vec::new()),
+            lines: Mutex::default(),
         }))
     }
     pub(crate) fn count(&self) -> usize {
@@ -85,14 +90,17 @@ impl Errors {
             .map_err(|_| "Недоступен журнал ошибок.")?;
         let n = self.count();
         if n < self.0.limit {
+            let line = format!(
+                "#{} · +{:.3} с · {}",
+                n + 1,
+                self.0.start.elapsed().as_secs_f64(),
+                detail.chars().take(400).collect::<String>()
+            );
             if n < DETAILS {
-                lines.push(format!(
-                    "#{} · +{:.3} с · {}",
-                    n + 1,
-                    self.0.start.elapsed().as_secs_f64(),
-                    detail.chars().take(400).collect::<String>()
-                ));
+                lines.first.push(line.clone());
             }
+            // The on-screen counter must not freeze on the final retained row.
+            lines.latest = Some(line);
             self.0.count.store(n + 1, Ordering::Release);
         }
         if self.stopped() {
@@ -105,8 +113,14 @@ impl Errors {
         }
         Ok(())
     }
+    pub(crate) fn snapshot(&self) -> (usize, Option<String>) {
+        // If a worker is writing, keep the count visible without blocking the UI.
+        let lines = self.0.lines.try_lock().ok();
+        (self.count(), lines.and_then(|rows| rows.latest.clone()))
+    }
+    #[cfg(test)]
     pub(crate) fn latest(&self) -> Option<String> {
-        self.0.lines.try_lock().ok()?.last().cloned()
+        self.snapshot().1
     }
     fn finish(&self, ctx: &Context, heading: &str, result: Report) -> Report {
         let n = self.count();
@@ -118,6 +132,7 @@ impl Errors {
             .lines
             .lock()
             .map_err(|_| "Недоступен журнал ошибок.")?
+            .first
             .join("\n");
         if n > DETAILS {
             rows += &format!("\nПоказаны первые {DETAILS} из {n} ошибок.")
