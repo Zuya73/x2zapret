@@ -192,6 +192,9 @@ impl Canvas<'_> {
         }
     }
     pub fn logo(&mut self, a: Area) {
+        self.artwork(a, false);
+    }
+    pub fn artwork(&mut self, a: Area, emblem: bool) {
         unsafe {
             let img = self.res.logos[self.light as usize];
             if img.is_null() {
@@ -200,7 +203,49 @@ impl Canvas<'_> {
             let mut g = null_mut();
             let r = a.rect(self.scale);
             if GdipCreateFromHDC(self.dc, &mut g) == 0 {
-                GdipDrawImageRectI(g, img, r.left, r.top, r.right - r.left, r.bottom - r.top);
+                GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+                let mut attr = null_mut();
+                let (x, y, w, h) = if emblem {
+                    (153, 33, 672, 606)
+                } else {
+                    (153, 695, 268, 120)
+                };
+                if emblem && GdipCreateImageAttributes(&mut attr) == 0 {
+                    let mut matrix = ColorMatrix::default();
+                    for i in [0, 6, 12, 24] {
+                        matrix.m[i] = 1.;
+                    }
+                    matrix.m[18] = 0.055;
+                    GdipSetImageAttributesColorMatrix(
+                        attr,
+                        ColorAdjustTypeBitmap,
+                        1,
+                        &matrix,
+                        null(),
+                        0,
+                    );
+                }
+                if !emblem || !attr.is_null() {
+                    GdipDrawImageRectRectI(
+                        g,
+                        img,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        x,
+                        y,
+                        w,
+                        h,
+                        UnitPixel,
+                        attr,
+                        0,
+                        null_mut(),
+                    );
+                }
+                if !attr.is_null() {
+                    GdipDisposeImageAttributes(attr);
+                }
                 GdipDeleteGraphics(g);
             }
         }

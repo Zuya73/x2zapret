@@ -104,9 +104,32 @@ impl App {
         if !get(self.report).contains("Проверено файлов") {
             return Err("Фоновая диагностика".into());
         }
+        let zip = PathBuf::from(std::env::args_os().nth(3).ok_or("Нет тестового ZIP")?);
+        let ctx = Context {
+            data: self.data.clone(),
+            bundle: self.bundle.clone(),
+            confirmed: false,
+            cancel: Default::default(),
+        };
+        let maintenance = maintenance::smoke(&ctx, &zip)?;
+        let live = x2zapret_rust::live::smoke(&ctx)?;
+        let mut read_only = vec![];
+        for (page, key) in [
+            ("pc", "cpu"),
+            ("pc", "memory"),
+            ("disk", "disks"),
+            ("startup-basic", "tray-status"),
+        ] {
+            let report =
+                catalog::dispatch(page, key, "", &ctx).map_err(|e| format!("{page}/{key}: {e}"))?;
+            if report.is_empty() {
+                return Err(format!("Нет отчёта {page}/{key}"));
+            }
+            read_only.push(key);
+        }
         fs::write(
             root.join("smoke.json"),
-            json!({"frames":frames,"pages":pages,"verified":verified,"version":VERSION})
+            json!({"frames":frames,"pages":pages,"verified":verified,"maintenance":maintenance,"live":live,"readOnly":read_only,"version":VERSION})
                 .to_string(),
         )
         .map_err(err)?;

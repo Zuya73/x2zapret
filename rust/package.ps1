@@ -18,8 +18,8 @@ $zip = "$out/x2zapret-rust-$v-win-x64.zip"
 [System.IO.Compression.ZipFile]::CreateFromDirectory($dir, $zip)
 Expand-Archive $zip $stage
 $exe = Join-Path $stage 'x2zapret-rust.exe'
-$p = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList @('--smoke', "`"$check`"") -PassThru
-if (!$p.WaitForExit(90000)) { $p.Kill(); throw 'Desktop smoke timeout' }
+$p = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList @('--smoke', "`"$check`"", "`"$zip`"") -PassThru
+if (!$p.WaitForExit(180000)) { $p.Kill(); throw 'Desktop smoke timeout' }
 if (Test-Path "$stage/smoke-error.txt") { Get-Content "$stage/smoke-error.txt" }
 if ($p.ExitCode -ne 0) { throw "Desktop error $($p.ExitCode)" }
 $report = Get-Content "$check/smoke.json" -Raw | ConvertFrom-Json

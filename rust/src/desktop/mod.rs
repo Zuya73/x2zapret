@@ -115,6 +115,7 @@ struct App {
     job: Option<Job>,
     cancel: Arc<AtomicBool>,
     closing: bool,
+    next_check: Instant,
     scheduled: Instant,
     tick: Instant,
     hits: Vec<(Area, Cmd)>,
@@ -199,14 +200,23 @@ impl App {
         Ok(())
     }
     fn launch(&mut self, key: &'static str, scheduled: bool) -> Fallible<()> {
-        let id = if scheduled { "updates" } else { self.page };
-        let (_, label, confirm) = if scheduled {
+        let id = if key == "watch" {
+            "Diagnostics"
+        } else if scheduled {
+            "updates"
+        } else {
+            self.page
+        };
+        let (_, label, confirm) = if key == "watch" {
+            ("watch", "Проверка доступа", false)
+        } else if scheduled {
             ("scheduled", "Проверка обновлений", false)
         } else {
             self.actions()
                 .into_iter()
                 .chain([
                     ("start", "Включить обход", false),
+                    ("telegram","Скачать с GitHub и запустить стороннюю программу TG WS Proxy v1.12.0 для Telegram",true),
                     ("stop", "Отключить обход", false),
                     ("check", "Проверить доступ", false),
                 ])
@@ -246,7 +256,10 @@ impl App {
         let worker = thread::Builder::new()
             .name(id.into())
             .spawn(move || {
-                if scheduled {
+                if key == "telegram" {
+                    return maintenance::open_telegram(&ctx);
+                }
+                if key == "scheduled" {
                     return maintenance::run(id, key, "", &ctx);
                 }
                 if catalog::module(id).is_some() {
@@ -293,7 +306,7 @@ impl App {
             if job.id == "backups" {
                 self.layout = Layout::load(&self.data)
             }
-            if !job.scheduled || self.page == "updates" {
+            if !job.scheduled || self.page == job.id {
                 self.output()
             }
             if self.closing {
@@ -316,7 +329,16 @@ impl App {
         let active = self.engine.try_lock().ok().and_then(|mut e| e.active());
         if active != self.active {
             self.active = active;
+            self.next_check = Instant::now() + Duration::from_secs(45);
             self.dirty()
+        }
+        if self.active.is_some()
+            && self.opts["monitorConnection"] == true
+            && Instant::now() >= self.next_check
+        {
+            self.next_check = Instant::now() + Duration::from_secs(45);
+            let _ = self.launch("watch", true);
+            return;
         }
         if Instant::now() >= self.scheduled {
             self.scheduled = Instant::now() + Duration::from_secs(21600);
@@ -447,6 +469,22 @@ impl App {
                 unsafe { self.resize_compact() }
             }
             Cmd::Option(key) => match key {
+                "monitorConnection" | "autoReconnect" => {
+                    let enable = self.opts[key] != true;
+                    if key == "autoReconnect" && enable {
+                        if unsafe {
+                            MessageBoxW(self.hwnd,wide("При повторных сбоях клиент сможет перезапустить подключение и сменить профиль. Включить?").as_ptr(),wide("Автопереподключение").as_ptr(),MB_YESNO|MB_DEFBUTTON2)
+                        } != IDYES
+                        {
+                            return Ok(());
+                        }
+                        self.update("monitorConnection", json!(true))?;
+                    }
+                    if key == "monitorConnection" && !enable {
+                        self.update("autoReconnect", json!(false))?
+                    }
+                    self.update(key, json!(enable))?
+                }
                 "minimizeToTray" => self.update(key, json!(self.opts[key] != true))?,
                 "ipSet" | "gameFilter" => {
                     let values: &[&str] = if key == "ipSet" {

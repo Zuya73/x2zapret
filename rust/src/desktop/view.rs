@@ -276,6 +276,7 @@ impl App {
                     0,
                 );
                 c.panel(a, 21, card, line);
+                c.artwork(Area(x + width / 2 - 145, y + 9, 255, 230), true);
                 c.text(
                     Area(x + 28, y + 30, width - 288, 23),
                     "СОСТОЯНИЕ ПОДКЛЮЧЕНИЯ",
@@ -469,7 +470,23 @@ impl App {
                     ("Автозагрузка", Cmd::Page("startup-basic")),
                     ("Открыть папку данных", Cmd::Folder),
                     ("Настроить обзор", Cmd::Page("dashboard")),
-                    ("Мини-окно", Cmd::Compact),
+                    ("TG WS Proxy · Telegram", Cmd::Run("telegram")),
+                    (
+                        if self.opts["monitorConnection"] == true {
+                            "Проверка доступа · Вкл."
+                        } else {
+                            "Проверка доступа · Выкл."
+                        },
+                        Cmd::Option("monitorConnection"),
+                    ),
+                    (
+                        if self.opts["autoReconnect"] == true {
+                            "Переподключение · Вкл."
+                        } else {
+                            "Переподключение · Выкл."
+                        },
+                        Cmd::Option("autoReconnect"),
+                    ),
                     ("Свернуть в трей", Cmd::Tray),
                     ("Завершить работу", Cmd::Exit),
                 ];
@@ -477,7 +494,7 @@ impl App {
                     c.button(
                         Area(
                             x + i as i32 % 2 * (col + 12),
-                            93 + i as i32 / 2 * 60,
+                            85 + i as i32 / 2 * 54,
                             col,
                             49,
                         ),

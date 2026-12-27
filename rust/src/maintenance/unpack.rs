@@ -30,7 +30,7 @@ try {
       if($name -notmatch '^(x2zapret-rust\.exe|[^/]+\.(txt|md)|(?:vendor|resources|licenses|docs)/.*)$'){throw 'Unexpected entry'}
       $parts=$name.TrimEnd('/').Split('/')
       foreach($p in $parts){
-        if(!$p -or $p -match '[. ]$|[\x00-\x1f<>:"|?*]|^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\.|$)'){throw 'Invalid entry'}
+        if(!$p -or $p -match '[. ]$|[\x00-\x1f<>:\x22|?*]|^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\.|$)'){throw 'Invalid entry'}
       }
       $path=[IO.Path]::GetFullPath([IO.Path]::Combine($root,$name))
       if(!$path.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -or $seen.ContainsKey($path)){throw 'Invalid path'}
@@ -39,7 +39,7 @@ try {
       $total+=$entry.Length
       if($entry.Length -gt 536870912 -or $total -gt 1073741824){throw 'Size'}
       $parent=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-      while($parent -and $parent.FullName.Length -ge $root.Length-1){
+      while($parent -and $parent.FullName.Length -ge ($root.Length - 1)){
         if($parent.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Link'}
         $parent=$parent.Parent
       }

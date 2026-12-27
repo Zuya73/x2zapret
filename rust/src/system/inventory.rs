@@ -1,3 +1,4 @@
+mod monitor;
 use super::{Context, Report, check, command::ps, files, filtered, io, stamp, storage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -106,16 +107,13 @@ fn save<T: Serialize>(id: &str, items: &T, ctx: &Context) -> Result<(), String> 
 }
 fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
     let mut lines = Vec::new();
-    let mut export = if csv {
-        let file = reports(ctx)?.join(format!("sensors-{}.csv", stamp()));
-        let mut f = File::create_new(&file).map_err(io)?;
-        writeln!(f, "\u{feff}Время;Датчик;Значение;Единица").map_err(io)?;
-        Some((f, file))
-    } else {
-        None
-    };
-    let mut count = 0;
-    for path in history_files(id, ctx)?.iter().take(30) {
+    let mut export = Vec::new();
+    let mut paths = history_files(id, ctx)?;
+    paths.truncate(30);
+    if csv {
+        paths.reverse();
+    }
+    for path in &paths {
         check(ctx)?;
         files::verified_path(path)?;
         if path.metadata().map_err(io)?.len() > 4 * 1024 * 1024 {
@@ -127,26 +125,15 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
                 lines.push(snapshot)
             }
         } else if let Ok(series) = json::<Vec<Metric>>(&data) {
-            if let Some((file, _)) = export.as_mut() {
-                for m in series {
-                    writeln!(
-                        file,
-                        "{};{};{};{}",
-                        field(&m.time),
-                        field(&m.name),
-                        m.value,
-                        field(&m.unit)
-                    )
-                    .map_err(io)?;
-                    count += 1;
-                }
+            if csv {
+                export.extend(series);
             } else {
-                lines.push(metrics(&series))
+                lines.push(monitor::display(&series, ctx))
             }
         }
     }
-    if let Some((_, path)) = export {
-        return Ok(format!("Сохранено строк: {count}\n{}", path.display()));
+    if csv {
+        return monitor::export(export.iter(), ctx);
     }
     if lines.is_empty() {
         return Ok("Снимков пока нет.".into());
@@ -161,7 +148,7 @@ fn field(value: &str) -> String {
     };
     format!("\"{prefix}{}\"", value.replace('"', "\"\""))
 }
-fn metrics(series: &[Metric]) -> String {
+fn metrics(series: &[Metric], limits: &monitor::Limits) -> String {
     let mut groups = BTreeMap::<(&str, &str), Vec<f64>>::new();
     for item in series {
         groups
@@ -169,7 +156,11 @@ fn metrics(series: &[Metric]) -> String {
             .or_default()
             .push(item.value)
     }
-    let mut rows = vec![series.first().map(|m| m.time.clone()).unwrap_or_default()];
+    let mut rows = vec![match (series.first(), series.last()) {
+        (Some(a), Some(b)) if a.time != b.time => format!("{} → {}", a.time, b.time),
+        (Some(a), _) => a.time.clone(),
+        _ => String::new(),
+    }];
     for ((name, unit), values) in groups {
         let (min, max) = values
             .iter()
@@ -178,11 +169,13 @@ fn metrics(series: &[Metric]) -> String {
             });
         let n = values.len();
         let last = values[n - 1];
-        let mut row = format!("{name} · {last:.1} {unit}");
+        let id = monitor::code(name, unit);
+        let mut row = format!("[{id}] {name} · {last:.1} {unit}");
         if n > 1 {
             let graph = values
-                .iter()
-                .map(|&v| {
+                .chunks(n.div_ceil(48))
+                .map(|slice| {
+                    let v = slice.iter().sum::<f64>() / slice.len() as f64;
                     let index = if max == min {
                         3
                     } else {
@@ -195,6 +188,16 @@ fn metrics(series: &[Metric]) -> String {
                 "  {graph}  мин. {min:.1} · сред. {:.1} · макс. {max:.1}",
                 values.iter().sum::<f64>() / n as f64
             ));
+        }
+        if let Some(rule) = limits.get(&id) {
+            let exceeded = values.iter().filter(|v| rule.triggered(**v)).count();
+            row.push_str(&format!(
+                " · порог {} · нарушений: {exceeded}/{n}",
+                rule.label()
+            ));
+            if exceeded > 0 {
+                row.insert_str(0, "Внимание · ");
+            }
         }
         if unit == "°C" && max >= 90.0 && !name.starts_with("ACPI") {
             row.push_str(" · зафиксировано 90 °C или выше")
@@ -223,11 +226,17 @@ fn sample(count: usize, ctx: &Context) -> Result<Vec<Metric>, String> {
 }
 
 pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
+    if matches!(action, "limits" | "set-limit" | "unset-limit") {
+        return monitor::configure(action, input, ctx);
+    }
+    if action == "trend" {
+        return monitor::trends(input, ctx);
+    }
     if action == "history" || action == "csv" {
         return history(id, action == "csv", input, ctx);
     }
-    if action == "sample" || action == "sensors" {
-        let count = if action == "sample" {
+    if matches!(action, "sample" | "observe" | "sensors") {
+        let count = if action != "sensors" {
             if input.is_empty() {
                 5
             } else {
@@ -241,9 +250,14 @@ pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report 
             1
         };
         let series = sample(count, ctx)?;
-        let mut text = metrics(&series);
+        let mut text = monitor::display(&series, ctx);
         if let Err(e) = save("sensors", &series, ctx) {
             text.push_str(&format!("\nИстория недоступна: {e}"))
+        }
+        if action == "observe" {
+            let report = monitor::export(series.iter(), ctx)
+                .unwrap_or_else(|e| format!("Экспорт не выполнен: {e}"));
+            text.push_str(&format!("\n{report}"));
         }
         return Ok(text);
     }
@@ -297,7 +311,7 @@ pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report 
     }
     if action == "health" {
         match sample(1, ctx) {
-            Ok(s) => lines.push(metrics(&s)),
+            Ok(s) => lines.push(monitor::display(&s, ctx)),
             Err(e) => lines.push(format!("Датчики недоступны: {e}")),
         }
         check(ctx)?;
@@ -337,7 +351,7 @@ mod tests {
                 value: 95.0,
             })
             .collect::<Vec<_>>();
-        let output = metrics(&values);
+        let output = metrics(&values, &monitor::Limits::new());
         assert!(
             output.contains("сред. 95.0") && output.contains("90 °C") && !output.contains("NaN")
         )

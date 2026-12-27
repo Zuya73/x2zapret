@@ -59,6 +59,7 @@ pub fn check_running() -> Fallible<()> {
 
 #[derive(Default)]
 pub struct Engine {
+    watch: super::watch::Watch,
     child: Option<(Child, OwnedHandle, String)>,
 }
 impl Engine {
@@ -249,7 +250,7 @@ fn auto(engine: &mut Engine, ctx: &Context, opts: &Value, count: usize) -> Repor
 }
 pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
     let opts = settings::load(&ctx.data)?;
-    if !ctx.confirmed && !matches!(key, "check" | "verify" | "result") {
+    if !ctx.confirmed && !matches!(key, "check" | "verify" | "result" | "watch") {
         return Err("Требуется подтверждение".into());
     }
     match key {
@@ -268,6 +269,7 @@ pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
             Ok("Обход отключён.".into())
         }
         "check" => Ok(services().2),
+        "watch" => watch(engine, ctx, &opts),
         "verify" => Ok(format!(
             "Проверено файлов движка: {}. Профилей: {}.\n{}",
             verify(&ctx.bundle)?,
@@ -281,4 +283,61 @@ pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
         "result" => fs::read_to_string(ctx.data.join("last-test.txt")).map_err(err),
         _ => Err("Неизвестное действие".into()),
     }
+}
+
+fn watch(engine: &mut Engine, ctx: &Context, opts: &Value) -> Report {
+    let Some(id) = engine.active() else {
+        return Ok(String::new());
+    };
+    let (n, _, line) = services();
+    let online = n == 2
+        || probe("https://www.google.com/generate_204").is_ok()
+        || probe("https://www.cloudflare.com").is_ok();
+    if !engine
+        .watch
+        .should_retry(n == 2, online, opts["autoReconnect"] == true)
+        || ctx.cancelled()
+    {
+        return if n == 2 { Ok(String::new()) } else { Err(line) };
+    }
+    let previous = profiles()
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Неизвестный активный профиль")?;
+    if engine.active().as_deref() != Some(&id) {
+        return Err("Профиль изменён".into());
+    }
+    engine.stop();
+    let attempts =
+        std::iter::once(previous).chain(profiles().iter().filter(|p| p.id != id).take(3));
+    for p in attempts {
+        if ctx.cancelled() {
+            break;
+        }
+        if engine.start(ctx, p, opts).is_err() {
+            continue;
+        }
+        if services().0 == 2
+            && !ctx.cancelled()
+            && services().0 == 2
+            && engine.active().is_some()
+            && !ctx.cancelled()
+        {
+            if let Err(e) = settings::change(&ctx.data, "strategyId", serde_json::json!(p.id)) {
+                engine.stop();
+                engine.start(ctx, previous, opts)?;
+                return Err(e);
+            }
+            return Ok(format!("Доступ восстановлен · {}", p.name));
+        }
+        engine.stop();
+    }
+    let restore = Context {
+        data: ctx.data.clone(),
+        bundle: ctx.bundle.clone(),
+        confirmed: true,
+        cancel: Default::default(),
+    };
+    engine.start(&restore, previous, opts)?;
+    Err(format!("Вернули прежний профиль · {line}"))
 }

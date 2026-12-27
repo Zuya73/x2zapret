@@ -6,6 +6,10 @@ mod audio;
 mod devices;
 mod frames;
 #[cfg(any(windows, test))]
+mod smoke;
+#[cfg(windows)]
+pub use smoke::smoke;
+#[cfg(any(windows, test))]
 mod metrics;
 #[cfg(windows)]
 mod net;

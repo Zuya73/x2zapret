@@ -183,3 +183,5 @@ mod tests {
         fs::remove_dir_all(data).unwrap();
     }
 }
+#[cfg(any(test, windows))]
+mod watch;

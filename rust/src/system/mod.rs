@@ -37,8 +37,13 @@ pub fn actions(id: &str) -> Vec<Action> {
         "sensors" => vec![
             ("sensors", "Показания", false),
             ("sample", "Запись серии", false),
+            ("observe", "Серия и CSV", true),
+            ("trend", "Графики за 30 серий", false),
             ("history", "История", false),
             ("csv", "Экспорт CSV", true),
+            ("limits", "Мои пороги", false),
+            ("set-limit", "Задать порог", true),
+            ("unset-limit", "Снять порог", true),
         ],
         "disk" => vec![
             ("disks", "Доступные диски", false),
@@ -142,7 +147,7 @@ pub fn hint(id: &str) -> &'static str {
             "Счётчики Windows и SMART NVMe при поддержке контроллера. Локальная история последних 30 проверок. Поиск по модели или показателю."
         }
         "sensors" => {
-            "Данные Windows и доступных WMI-датчиков LibreHardwareMonitor / OpenHardwareMonitor. Для серии укажите 2–30 замеров. Интервал 2 секунды. CSV сохраняется в папке данных."
+            "Серия — 2–30 замеров с паузой 2 с. Порог задайте после замера, например Загрузка CPU > 85 или код < 20. Для снятия введите код. Графики можно искать по имени. Оповещения выводятся в отчёте."
         }
         "space" => {
             "Абсолютный путь к локальной папке или корню диска. Показаны 100 крупнейших элементов. Ссылки и облачные файлы пропускаются."
@@ -209,7 +214,8 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
             maintenance::startup(action, input, ctx)
         }
         ("drivers", "backup" | "install") => maintenance::drivers(action, input, ctx),
-        (_, _) if change && action != "csv" => maintenance::utility(id, action, ctx),
+        ("sensors", _) => inventory::run(id, action, input, ctx),
+        (_, _) if change => maintenance::utility(id, action, ctx),
         _ => inventory::run(id, action, input, ctx),
     }
 }

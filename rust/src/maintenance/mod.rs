@@ -103,3 +103,115 @@ fn cancelled(ctx: &Context) -> ResultOf<()> {
 
 #[cfg(test)]
 mod tests;
+
+/// Exercise the distribution archive and backup flows offline, under a fresh smoke-only data directory.
+#[cfg(windows)]
+pub fn smoke(ctx: &Context, zip: &std::path::Path) -> Report {
+    use sha2::{Digest, Sha256};
+    use std::{fs, io::Read};
+    fn digest(path: &std::path::Path) -> Report {
+        files::check(path)?;
+        let mut input = fs::File::open(path).map_err(files::error)?;
+        if !(4096..=512 * 1024 * 1024).contains(&input.metadata().map_err(files::error)?.len()) {
+            return Err("Unexpected test package size".into());
+        }
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0; 65536];
+        loop {
+            let count = input.read(&mut buffer).map_err(files::error)?;
+            if count == 0 {
+                break;
+            }
+            hash.update(&buffer[..count]);
+        }
+        Ok(format!("{:X}", hash.finalize()))
+    }
+    cancelled(ctx)?;
+    let checksum = digest(zip)?;
+    let root = ctx.data.join(format!("maintenance-{}", files::nonce()));
+    files::check(&root)?;
+    fs::create_dir(&root).map_err(files::error)?;
+    let result = (|| -> Report {
+        let local = Context {
+            data: root.join("data"),
+            bundle: root.join("package"),
+            cancel: ctx.cancel.clone(),
+            confirmed: true,
+        };
+        fs::create_dir(&local.bundle).map_err(files::error)?;
+        unpack::extract(&local, zip, &checksum, &local.bundle)?;
+        let exe = "x2zapret-rust.exe";
+        if digest(&local.bundle.join(exe))? != digest(&ctx.bundle.join(exe))? {
+            return Err("Extracted Rust executable differs from the one under test".into());
+        }
+        let settings = local.data.join("settings.json");
+        files::write(
+            &settings,
+            br#"{"strategyId":"general","theme":"Dark","startup":"Disabled"}"#,
+            false,
+        )?;
+        let lists = [
+            ("list-general-user.txt", "# Проверка\nexample.org\n"),
+            ("list-exclude-user.txt", "exclude.example.org"),
+            ("ipset-exclude-user.txt", "192.0.2.1"),
+            ("ipset-include-user.txt", "2001:db8::/32"),
+        ];
+        for (name, value) in lists {
+            files::write(
+                &local.data.join("lists").join(name),
+                value.as_bytes(),
+                false,
+            )?;
+        }
+        let execute = |key: &str, arg: &str| run("backups", key, arg, &local);
+        execute("create", "")?;
+        let exported = root.join("export.json");
+        let path = exported.to_str().ok_or("Non-UTF8 smoke path")?;
+        execute("export", path)?;
+        files::write(
+            &settings,
+            br#"{"strategyId":"general","theme":"Light","startup":"Disabled"}"#,
+            true,
+        )?;
+        for (name, _) in lists {
+            files::write(&local.data.join("lists").join(name), b"", true)?;
+        }
+        let imported = execute("import", path)?;
+        let name = imported
+            .lines()
+            .last()
+            .ok_or("Missing imported snapshot name")?;
+        let diff = execute("compare", name)?;
+        if !diff.contains("Dark")
+            || !diff.contains("Light")
+            || !diff.contains("example.org")
+            || backup::settings(&local)?["theme"] != "Light"
+        {
+            return Err("Backup comparison or import isolation failed".into());
+        }
+        execute("restore", name)?;
+        if backup::settings(&local)?["theme"] != "Dark"
+            || !execute("history", "")?.contains("BeforeRestore")
+        {
+            return Err("Settings or safety snapshot not restored".into());
+        }
+        for (name, value) in lists {
+            if fs::read(local.data.join("lists").join(name)).map_err(files::error)?
+                != value.as_bytes()
+            {
+                return Err(format!("Restored list mismatch: {name}"));
+            }
+        }
+        Ok(format!(
+            "Portable ZIP verified, backup roundtrip passed. SHA256 {checksum}"
+        ))
+    })();
+    let _ = fs::remove_dir_all(&root);
+    result
+}
+#[cfg(windows)]
+mod telegram;
+#[cfg(windows)]
+pub fn open_telegram(ctx: &Context) -> Report {
+    telegram::launch(ctx)
+}

@@ -385,6 +385,7 @@ pub fn start() -> Fallible<()> {
             job: None,
             cancel: Arc::default(),
             closing: false,
+            next_check: Instant::now() + Duration::from_secs(45),
             scheduled: Instant::now() + Duration::from_secs(8),
             tick: Instant::now(),
             hits: vec![],
