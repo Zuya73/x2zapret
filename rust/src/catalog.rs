@@ -122,14 +122,14 @@ pub const ALL: &[Entry] = &[
         title: "Нагрузочные тесты CPU и RAM",
         category: "Диагностика",
         host: Host::LoadTest,
-        terms: "процессор DDR3 DDR4 DDR5 оперативная память озу цп стресс тест стабильность ошибки нагрузка",
+        terms: "процессор TM5 TestMem5 тестмем OCCT ошибки DDR3 DDR4 DDR5 оперативная память озу цп стресс тест стабильность ошибки нагрузка",
     },
     Entry {
         id: "gpu-test",
         title: "Проверка видеокарты GPU",
         category: "Диагностика",
         host: Host::Gpu,
-        terms: "блок питания CPU GPU VRAM видеопамять графика гпу видеочип стресс тест нагрузка стабильность вычисления direct3d",
+        terms: "FurMark фурмарк 3D FPS стресс блок питания CPU GPU VRAM видеопамять графика гпу видеочип стресс тест нагрузка стабильность вычисления direct3d",
     },
     Entry {
         id: "miner",
@@ -449,6 +449,15 @@ pub fn module(id: &str) -> Option<Module> {
     }
 }
 pub fn dispatch(id: &str, key: &str, input: &str, ctx: &Context) -> Report {
+    dispatch_with(id, key, input, ctx, &crate::stress::Options::default())
+}
+pub fn dispatch_with(
+    id: &str,
+    key: &str,
+    input: &str,
+    ctx: &Context,
+    options: &crate::stress::Options,
+) -> Report {
     let module = module(id).ok_or("Неизвестный раздел")?;
     let (_, _, confirm) = (module.actions)(id)
         .into_iter()
@@ -459,6 +468,9 @@ pub fn dispatch(id: &str, key: &str, input: &str, ctx: &Context) -> Report {
     }
     if ctx.cancelled() {
         return Err("Отменено".into());
+    }
+    if matches!(id, "gpu-test" | "loadtest") && confirm {
+        return crate::stress::run(id, key, input, ctx, options);
     }
     (module.run)(id, key, input, ctx)
 }

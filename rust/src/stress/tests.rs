@@ -1,0 +1,90 @@
+use super::*;
+const SOURCE: &str = "[Main Section]\r\nTests=4\nCycles=3\nTest Sequence=2,0,1,3,2\n[Test0]\nEnable=0\n[Test1]\nEnable=1\nFunction=MirrorMove128\n[Test2]\nEnable=1\nFunction=SimpleTest\nPattern Mode=2\nDLL Name=UNTRUSTED.dll\n[Test3]\nEnable=1\nFunction=RefreshStable";
+#[test]
+fn config_uses_only_active_steps_and_retains_repetitions() {
+    let seq = Sequence::parse(SOURCE.as_bytes()).unwrap();
+    assert_eq!(seq.patterns, [7, 13, 18, 7]);
+    assert_eq!(seq.cycles, 3);
+    assert!(!seq.description().contains("UNTRUSTED"));
+    for malformed in [
+        SOURCE.replace("MirrorMove128", "other"),
+        SOURCE.replace("Tests=4", "Tests=9999"),
+        SOURCE.replace("Cycles=3", "Cycles=1001"),
+        SOURCE.replace("2,0,1,3,2", "0"),
+        SOURCE.replace("Tests=4", "Tests=4\nTests=4"),
+        SOURCE.replace("Tests=4", "Tests=4\0"),
+    ] {
+        assert!(Sequence::parse(malformed.as_bytes()).is_err())
+    }
+    assert!(Sequence::parse(&vec![1; 128 * 1024 + 1]).is_err());
+}
+fn temp() -> Context {
+    Context {
+        confirmed: true,
+        cancel: Default::default(),
+        bundle: Default::default(),
+        data: std::env::temp_dir().join(files::nonce()),
+    }
+}
+#[test]
+fn stop_first_vs_continue_and_never_report_success_on_mismatch() {
+    let ctx = temp();
+    let fail = Errors::new(true);
+    assert!(fail.mismatch("expected 123".into()).is_err());
+    assert!(fail.stopped());
+    assert!(fail.finish(&ctx, "DDR5", Err("stop".into())).is_err());
+    let observe = Errors::new(false);
+    for i in 0..5 {
+        observe.mismatch(format!("offset {i}")).unwrap();
+    }
+    assert!(!observe.stopped());
+    let report = observe.finish(&ctx, "DDR3", Ok("done".into())).unwrap_err();
+    assert!(report.contains("Ошибок · 5"));
+    let saved = history(&ctx).unwrap();
+    assert!(
+        saved.find("DDR3").unwrap() < saved.find("DDR5").unwrap()
+            && saved.contains("offset 4")
+            && saved.contains("expected 123")
+    );
+    assert!(!ctx.data.join("bench-v1.json").exists());
+    std::fs::remove_dir_all(ctx.data).unwrap();
+}
+#[test]
+fn simultaneous_faults_are_bounded_and_keep_first_details() {
+    for stop in [false, true] {
+        let errors = Errors::new(stop);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..200 {
+                        let _ = errors.mismatch("fault".into());
+                    }
+                });
+            }
+        });
+        assert!(errors.stopped());
+        assert_eq!(errors.count(), if stop { 1 } else { CAP });
+        assert_eq!(
+            errors.0.lines.lock().unwrap().len(),
+            if stop { 1 } else { DETAILS }
+        );
+    }
+}
+#[test]
+fn driver_errors_always_abort_and_never_create_a_success() {
+    let ctx = temp();
+    for stop in [true, false] {
+        let errors = Errors::new(stop);
+        assert_eq!(
+            errors.finish(&ctx, "GPU", Err("device lost".into())),
+            Err("device lost".into())
+        );
+        assert!(
+            errors
+                .finish(&ctx, "RAM", Ok("verified".into()))
+                .unwrap()
+                .contains("Ошибок проверки · 0")
+        );
+        assert!(!ctx.data.exists());
+    }
+}

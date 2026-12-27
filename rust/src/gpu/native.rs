@@ -1,4 +1,6 @@
 //! Direct3D objects stay on the worker thread and are released through their COM wrappers.
+mod scene;
+mod window;
 use super::*;
 use std::time::{Duration, Instant};
 use windows::{
@@ -54,32 +56,76 @@ fn adapters() -> ResultOf<Vec<(String, IDXGIAdapter)>> {
     }
 }
 const MIB: u32 = 1 << 20;
-fn compile(device: &ID3D11Device, source: &[u8], entry: PCSTR) -> ResultOf<ID3D11ComputeShader> {
-    // SAFETY: source and entry are embedded literals. The bytecode is retained until shader creation.
+fn bytecode(source: &[u8], entry: PCSTR, profile: PCSTR) -> ResultOf<Vec<u8>> {
+    // SAFETY: shader sources and entry points are embedded. Copy both bytecode
+    // and diagnostics before their owning blobs go out of scope.
     unsafe {
-        let mut blob = None;
-        D3DCompile(
+        let (mut output, mut diagnostics) = (None, None);
+        if let Err(e) = D3DCompile(
             source.as_ptr().cast(),
             source.len(),
             PCSTR::null(),
             None,
             None,
             entry,
-            s!("cs_5_0"),
+            profile,
             0,
             0,
-            &mut blob,
+            &mut output,
+            Some(&mut diagnostics),
+        ) {
+            let message = diagnostics
+                .map(|blob| {
+                    let len = blob.GetBufferSize().min(1024);
+                    String::from_utf8_lossy(std::slice::from_raw_parts(
+                        blob.GetBufferPointer().cast::<u8>(),
+                        len,
+                    ))
+                    .trim_end_matches('\0')
+                    .to_owned()
+                })
+                .unwrap_or_else(|| detail(e));
+            return Err(format!("Ошибка шейдера Direct3D · {message}"));
+        }
+        let blob = required(output)?;
+        Ok(
+            std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
+                .to_vec(),
+        )
+    }
+}
+fn compile(device: &ID3D11Device, source: &[u8], entry: PCSTR) -> ResultOf<ID3D11ComputeShader> {
+    let code = bytecode(source, entry, s!("cs_5_0"))?;
+    let mut shader = None;
+    unsafe {
+        device
+            .CreateComputeShader(&code, None, Some(&mut shader))
+            .map_err(detail)?;
+    }
+    required(shader)
+}
+fn new_device(adapter: Option<&IDXGIAdapter>) -> ResultOf<(ID3D11Device, ID3D11DeviceContext)> {
+    let driver = if adapter.is_some() {
+        D3D_DRIVER_TYPE_UNKNOWN
+    } else {
+        D3D_DRIVER_TYPE_WARP
+    };
+    // SAFETY: the adapter and all out-pointers remain alive during device creation.
+    unsafe {
+        let (mut device, mut context) = (None, None);
+        D3D11CreateDevice(
+            adapter,
+            driver,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_FLAG(0),
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
             None,
+            Some(&mut context),
         )
         .map_err(detail)?;
-        let blob = required(blob)?;
-        let code =
-            std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        let mut shader = None;
-        device
-            .CreateComputeShader(code, None, Some(&mut shader))
-            .map_err(detail)?;
-        required(shader)
+        Ok((required(device)?, required(context)?))
     }
 }
 struct Session {
@@ -101,29 +147,9 @@ impl Session {
         } else {
             1024
         };
-        let driver = if adapter.is_some() {
-            D3D_DRIVER_TYPE_UNKNOWN
-        } else {
-            D3D_DRIVER_TYPE_WARP
-        };
-        // SAFETY: all out-pointers live for the duration of their calls. Shader source is an
-        // embedded literal and the code blob stays alive until CreateComputeShader returns.
+        let (device, context) = new_device(adapter)?;
+        // SAFETY: all interface out-pointers point to local Options.
         unsafe {
-            let (mut device, mut context) = (None, None);
-            D3D11CreateDevice(
-                adapter,
-                driver,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_FLAG(0),
-                Some(&[D3D_FEATURE_LEVEL_11_0]),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )
-            .map_err(detail)?;
-            let device = required(device)?;
-            let context = required(context)?;
             let shaders = if mib == 0 {
                 vec![compile(&device, include_bytes!("check.hlsl"), s!("main"))?]
             } else {
@@ -195,7 +221,7 @@ impl Session {
             })
         }
     }
-    fn pass(&self, ctx: &Context, pass: u64) -> ResultOf<()> {
+    fn pass(&self, ctx: &Context, pass: u64, errors: &Errors) -> ResultOf<()> {
         if ctx.cancelled() {
             return Err("Отменено".into());
         }
@@ -221,11 +247,17 @@ impl Session {
             if ctx.cancelled() {
                 return Err("Отменено".into());
             }
-            self.read_chunk(ctx, chunk, inverse)?;
+            self.read_chunk(ctx, chunk, inverse, errors)?;
         }
         Ok(())
     }
-    fn read_chunk(&self, ctx: &Context, chunk: u32, inverse: bool) -> ResultOf<()> {
+    fn read_chunk(
+        &self,
+        ctx: &Context,
+        chunk: u32,
+        inverse: bool,
+        errors: &Errors,
+    ) -> ResultOf<()> {
         // SAFETY: readback holds one MiB or all compute results, whichever is
         // smaller. Unmap occurs before the next copy even on comparison failure.
         unsafe {
@@ -282,11 +314,13 @@ impl Session {
                     chunk * MIB / 4,
                     inverse,
                     std::slice::from_raw_parts(data.pData.cast::<u32>(), (MIB / 4) as usize),
+                    errors,
                 )
             } else {
                 compare(
                     &self.expected,
                     std::slice::from_raw_parts(data.pData.cast::<u32>(), self.expected.len()),
+                    errors,
                 )
             };
             self.context.Unmap(&self.readback, 0);
@@ -296,7 +330,7 @@ impl Session {
     }
 }
 
-pub(super) fn run(action: &str, input: &str, ctx: &Context) -> Report {
+pub(super) fn run(action: &str, input: &str, ctx: &Context, errors: &Errors) -> Report {
     let cards = adapters()?;
     if cards.is_empty() {
         return Err(
@@ -311,11 +345,40 @@ pub(super) fn run(action: &str, input: &str, ctx: &Context) -> Report {
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    let (params, policy) = crate::loadtest::thermal::parameters(input, action == "combined")?;
-    let (index, seconds, mib) = config(action, params)?;
+    let (index, seconds, amount) = config(action, input.split_once('@').map_or(input, |v| v.0))?;
+    let (_, policy) = crate::loadtest::thermal::parameters(input, strict(action, seconds))?;
     let (name, adapter) = cards
         .get(index)
         .ok_or("Адаптер не найден. Обновите список.")?;
+    let profile = name.split(" · ").next().unwrap_or(name);
+    if action == "3d" {
+        let scene = scene::Scene::new(Some(adapter))?;
+        let mut frames = 0;
+        let mut result = crate::loadtest::thermal::guarded(
+            ctx,
+            &["GPU"],
+            cards.len(),
+            policy,
+            |local, _, temp| {
+                crate::loadtest::graphics(local, action, seconds, temp, errors, |load| {
+                    let (summary, count) = scene.play(adapter, load, seconds, amount)?;
+                    frames = count;
+                    Ok(format!("{name}\n{summary}"))
+                })
+            },
+        )?;
+        result.push_str(&crate::bench::record(
+            ctx,
+            "GPU",
+            &format!("3D #{amount} · {profile}"),
+            seconds,
+            1,
+            0,
+            frames,
+        ));
+        return Ok(result);
+    }
+    let mib = amount;
     if mib > 0 {
         check_budget(adapter, mib)?
     }
@@ -332,29 +395,33 @@ pub(super) fn run(action: &str, input: &str, ctx: &Context) -> Report {
         cards.len(),
         policy,
         |local, _, temp| {
-            crate::loadtest::graphics(local, action, seconds, temp, |load| {
+            crate::loadtest::graphics(local, action, seconds, temp, errors, |load| {
                 let start = Instant::now();
                 while start.elapsed() < Duration::from_secs(seconds) {
-                    session.pass(load, passes)?;
+                    session.pass(load, passes, errors)?;
                     passes += 1;
                 }
                 let elapsed = start.elapsed().as_secs_f64();
+                let verdict = if errors.count() == 0 {
+                    "Расхождений нет."
+                } else {
+                    "Есть расхождения, проверьте журнал."
+                };
                 if mib > 0 {
                     let verified = passes * u64::from(mib);
                     let patterns = passes.min(2);
                     return Ok(format!(
-                        "{name}\nVRAM · {elapsed:.2} с · {mib} МиБ · проходов {passes} · шаблонов {patterns} из 2. Сверено блоков по 1 МиБ · {verified}. Расхождений нет.\nПроверен буфер Direct3D. Windows управляет его размещением. Тест не проверяет все физические ячейки."
+                        "{name}\nVRAM · {elapsed:.2} с · {mib} МиБ · проходов {passes} · шаблонов {patterns} из 2. Сверено блоков по 1 МиБ · {verified}. {verdict}\nПроверен буфер Direct3D. Windows управляет его размещением. Тест не проверяет все физические ячейки."
                     ));
                 }
                 Ok(format!(
-                    "{name}\nDirectCompute · {elapsed:.2} с · {passes} проходов\nСверено {} значений. Расхождений нет.\nПроверены целочисленные вычисления и возврат буфера. Тест не проверяет всю видеопамять или стабильность в играх.",
+                    "{name}\nDirectCompute · {elapsed:.2} с · {passes} проходов\nСверено {} значений. {verdict}\nПроверены целочисленные вычисления и возврат буфера. Тест не проверяет всю видеопамять или стабильность в играх.",
                     passes * session.expected.len() as u64
                 ))
             })
         },
     )?;
-    if action != "combined" {
-        let profile = name.split(" · ").next().unwrap_or(name);
+    if action != "combined" && errors.count() == 0 {
         let kind = if mib > 0 { "VRAM" } else { "GPU" };
         result.push_str(&crate::bench::record(
             ctx,
@@ -383,14 +450,19 @@ fn check_budget(adapter: &IDXGIAdapter, mib: u32) -> ResultOf<()> {
     }
     Ok(())
 }
+pub(super) fn preview() -> ResultOf<Vec<u8>> {
+    scene::preview()
+}
 pub(super) fn smoke(ctx: &Context) -> Report {
+    let errors = Errors::new(true);
     let session = Session::new(None, 0)?;
     for pass in 0..2 {
-        session.pass(ctx, pass)?
+        session.pass(ctx, pass, &errors)?
     }
     let memory = Session::new(None, 2)?;
     for pass in 0..2 {
-        memory.pass(ctx, pass)?
+        memory.pass(ctx, pass, &errors)?
     }
-    Ok("Direct3D 11 WARP · 2 × 1024 значения сверены с CPU. Буфер VRAM · два шаблона по 2 МиБ. Физическая видеокарта не задействована.".into())
+    scene::smoke()?;
+    Ok("Direct3D 11 WARP · 2 × 1024 значения сверены с CPU. Буфер VRAM · два шаблона по 2 МиБ. 3D Flux · проверены два разных кадра WARP, Esc и закрытие скрытого окна. Физическая видеокарта не задействована.".into())
 }

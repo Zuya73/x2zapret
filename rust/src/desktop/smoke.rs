@@ -207,6 +207,29 @@ impl App {
         let offline_profiles = connection::dry_run(&ctx)?;
         let guards = catalog::verify_contract(&ctx)?;
         let hardware = check_diagnostics(&ctx)?;
+        fs::write(root.join("Flux-3D.bmp"), x2zapret_rust::gpu::preview()?).map_err(err)?;
+        use presets::Control::*;
+        self.goto("loadtest");
+        if !self.stress.stop {
+            return Err("Нет автоостановки по умолчанию".into());
+        }
+        for action in [Errors, Cpu(3), Ram(2), Time(300)] {
+            self.handle(Cmd::Preset(action))?;
+        }
+        if self.stress.stop
+            || self.stress.cpu != 3
+            || self.stress.ram != 2
+            || !get(self.field).starts_with("300")
+        {
+            return Err("Сбой выбора режима нагрузки".into());
+        }
+        for action in [Errors, Cpu(0), Ram(0), Time(10)] {
+            self.handle(Cmd::Preset(action))?;
+        }
+        if !self.stress.stop {
+            return Err("Сбой повторного включения остановки".into());
+        }
+        self.goto("Home");
         let mut engine = Engine::default();
         for key in [
             "service-on",
@@ -265,9 +288,72 @@ fn check_diagnostics(ctx: &Context) -> Fallible<Value> {
     let vectors = loadtest::smoke(ctx)?;
     let cpu = catalog::dispatch("loadtest", "cpu", "1|1", &small)?;
     let ram = catalog::dispatch("loadtest", "ram", "1|16", &small)?;
+    use x2zapret_rust::stress::{Options, Sequence};
+    let mut cpu_plans = vec![cpu.clone()];
+    for cpu in 1..5 {
+        cpu_plans.push(catalog::dispatch_with(
+            "loadtest",
+            "cpu",
+            "1|1",
+            &small,
+            &Options {
+                cpu,
+                ..Default::default()
+            },
+        )?);
+    }
+    let mut ram_plans = vec![ram.clone()];
+    for ram in 1..4 {
+        ram_plans.push(catalog::dispatch_with(
+            "loadtest",
+            "ram",
+            "2|16",
+            &small,
+            &Options {
+                ram,
+                ..Default::default()
+            },
+        )?);
+    }
+    let sequence=Sequence::parse(b"[Main Section]\nTests=1\nCycles=2\nTest Sequence=0\n[Test0]\nEnable=1\nFunction=SimpleTest\nPattern Mode=1")?;
+    let cfg = catalog::dispatch_with(
+        "loadtest",
+        "ddr5",
+        "2|16",
+        &small,
+        &Options {
+            custom: Some(sequence),
+            stop: false,
+            ..Default::default()
+        },
+    )?;
+    if !cfg.contains("2 из 2") {
+        return Err(format!("Сбой загрузки последовательности. {cfg}"));
+    }
     let mut memory = vec![];
+    let mut combinations = vec![];
     for key in ["ddr3", "ddr4", "ddr5"] {
-        memory.push(catalog::dispatch("loadtest", key, "1|16", &small)?);
+        let quick = catalog::dispatch("loadtest", key, "1|16", &small)?;
+        memory.push(quick.clone());
+        combinations.push(quick);
+        for ram in 1..4 {
+            let output = catalog::dispatch_with(
+                "loadtest",
+                key,
+                "1|16",
+                &small,
+                &Options {
+                    ram,
+                    stop: false,
+                    ..Default::default()
+                },
+            )?;
+            if !output.contains(&key.to_uppercase()) || !output.contains("Ошибок проверки · 0")
+            {
+                return Err(output);
+            }
+            combinations.push(output);
+        }
     }
     let history = catalog::dispatch("bench", "history", "", ctx)?;
     if !history.contains("CPU") || !history.contains("RAM") {
@@ -281,6 +367,7 @@ fn check_diagnostics(ctx: &Context) -> Fallible<Value> {
         ("loadtest", "cpu"),
         ("loadtest", "ram"),
         ("gpu-test", "gpu"),
+        ("gpu-test", "3d"),
         ("gpu-test", "vram"),
         ("gpu-test", "combined"),
         ("timeline", "record"),
@@ -296,6 +383,6 @@ fn check_diagnostics(ctx: &Context) -> Fallible<Value> {
         }
     }
     Ok(
-        json!({"health":health,"timeline":timeline,"memoryProfiles":memory,"cpu":cpu,"ram":ram,"vectors":vectors,"gpu":compute,"observation":observation}),
+        json!({"combinations":combinations,"cpuPlans":cpu_plans,"ramPlans":ram_plans,"config":cfg,"health":health,"timeline":timeline,"memoryProfiles":memory,"cpu":cpu,"ram":ram,"vectors":vectors,"gpu":compute,"observation":observation}),
     )
 }

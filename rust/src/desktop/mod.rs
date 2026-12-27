@@ -38,7 +38,7 @@ fn wide(s: &str) -> Vec<u16> {
 enum Cmd {
     Page(&'static str),
     Run(&'static str),
-    Preset(u8),
+    Preset(presets::Control),
     Category(&'static str),
     Star(&'static str),
     Profile(usize),
@@ -149,6 +149,8 @@ struct App {
     reduce_motion: bool,
     press: Option<usize>,
     system_light: bool,
+    stress: x2zapret_rust::stress::Options,
+    gpu_level: u8,
     params: BTreeMap<&'static str, String>,
     notices: Vec<(Instant, &'static str, String)>,
     unread: usize,
@@ -303,14 +305,7 @@ impl App {
                 }
             }
             Cmd::Run(key) => self.launch(key, false)?,
-            Cmd::Preset(n) => {
-                if self.has_presets() {
-                    set(
-                        self.field,
-                        &presets::preset(&get(self.field), self.page == "gpu-test", n),
-                    );
-                }
-            }
+            Cmd::Preset(control) => self.select_preset(control)?,
             Cmd::Star(id) => {
                 toggle(&mut self.layout.favorites, id);
                 self.layout.save(&self.data)?;

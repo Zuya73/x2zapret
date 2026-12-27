@@ -66,6 +66,7 @@ impl App {
         let y = match self.page {
             "Tools" | "Logs" | "notifications" | "ports" => 88,
             "miner" | "health" | "bench" => return None,
+            "loadtest" | "gpu-test" => return Some(Area(x, 116, w - 343, 42)),
             id if catalog::module(id).is_some() => 138,
             _ => return None,
         };
@@ -79,9 +80,9 @@ impl App {
             "lists" => 183,
             "Tests" => 274,
             "Diagnostics" => 235,
+            "loadtest" | "gpu-test" => self.stress_top() + 92,
             id if catalog::module(id).is_some() => {
                 (if self.input_box().is_some() { 200 } else { 147 })
-                    + if self.has_presets() { 42 } else { 0 }
                     + 42 * self.actions().len().div_ceil(3) as i32
             }
             _ => return None,
@@ -143,9 +144,9 @@ impl App {
                             "Tools" => "Найти инструмент",
                             "Logs" => "Поиск в журнале",
                             "notifications" => "Поиск в уведомлениях",
-                            "gpu-test" => "Номер GPU | секунды | МиБ для VRAM",
+                            "gpu-test" => "Карта | секунды | МиБ VRAM",
                             "timeline" => "Адрес для пинга или путь к CSV для разбора кадров",
-                            "loadtest" => "Секунды | потоки CPU или объём RAM в МиБ",
+                            "loadtest" => "Секунды | потоки или МиБ",
                             _ => "",
                         };
                         SendMessageW(
@@ -414,30 +415,23 @@ impl App {
                 } else {
                     &status
                 };
-                c.text(
-                    Area(x + 18, center - 40, width - 36, 30),
-                    job.label,
-                    17,
-                    ink,
-                    19,
-                );
-                c.text(
-                    Area(x + 24, center - 5, width - 48, 48),
-                    detail,
-                    14,
-                    muted,
-                    6,
-                );
-                if self.has_presets()
-                    && let Some(part) = x2zapret_rust::loadtest::fraction()
-                {
-                    let span = (width - 82).min(390);
-                    let left = x + (width - span) / 2;
-                    let done = (span as f32 * part) as i32;
-                    c.panel(Area(left, center + 49, span, 5), 2, raised, raised);
-                    if done >= 5 {
-                        c.panel(Area(left, center + 49, done, 5), 2, ink, ink);
-                    }
+                if self.has_presets() {
+                    self.load_card(c, area, job, detail);
+                } else {
+                    c.text(
+                        Area(x + 18, center - 40, width - 36, 30),
+                        job.label,
+                        17,
+                        ink,
+                        19,
+                    );
+                    c.text(
+                        Area(x + 24, center - 5, width - 48, 48),
+                        detail,
+                        14,
+                        muted,
+                        6,
+                    );
                 }
             } else if !self.has_report && self.page != "lists" {
                 let center = area.1 + area.3 / 2;
@@ -451,8 +445,8 @@ impl App {
                 c.text(
                     Area(x + 24, center + 2, width - 48, 52),
                     match self.page{
-                        "loadtest"=>"Выберите время, затем CPU, автоопределение RAM или профиль DDR. Строгий режим требует датчик температуры.",
-                        "gpu-test"=>"Выберите видеокарту и тест. Для совместной нагрузки нужны датчики CPU и GPU.",
+                        "loadtest"=>"Для CPU выберите нагрузку и нажмите «Старт CPU». Для RAM выберите программу или CFG, затем автоопределение или тип DDR.",
+                        "gpu-test"=>"Flux откроет окно с 3D-сценой и FPS. Для автоматической сверки данных запустите GPU или VRAM.",
                         "miner"=>"Для первого отчёта запустите короткий замер нагрузки.",
                         _=>self.empty_report_hint(),
                     },
@@ -833,12 +827,18 @@ impl App {
                 } else {
                     "Служба запускает текущий профиль при загрузке Windows и работает после выхода. Для смены профиля отключите её. Требуются права администратора."
                 };
-                c.text(Area(x, 72, width, 64), hint, 13, muted, 4);
+                c.text(
+                    Area(x, 72, width, if self.has_presets() { 42 } else { 64 }),
+                    hint,
+                    13,
+                    muted,
+                    4,
+                );
                 let actions = self.actions();
                 let n = actions.len();
                 let top = if self.has_presets() {
                     self.preset_row(c, x, width);
-                    234
+                    self.stress_top()
                 } else if self.input_box().is_some() {
                     192
                 } else {
@@ -850,6 +850,7 @@ impl App {
                     let (label, primary) = match (self.page, key) {
                         ("loadtest", "cpu") => ("Старт CPU", true),
                         ("loadtest", "ram") => ("Старт RAM · авто", true),
+                        ("gpu-test", "3d") => ("3D · Flux", true),
                         ("gpu-test", "gpu") => ("Старт GPU", true),
                         ("gpu-test", "adapters") | ("loadtest", "info") => (label, false),
                         _ => (label, i == 0),

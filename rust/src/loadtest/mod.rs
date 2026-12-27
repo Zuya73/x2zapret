@@ -8,11 +8,12 @@ mod cpu;
 mod ram;
 
 use crate::api::{Action, Context, Report};
+use crate::stress::{Errors, Sequence};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const DEFAULT_SECONDS: u64 = 10;
-const MAX_SECONDS: u64 = 60;
+const MAX_SECONDS: u64 = 900;
 const CAUTION: &str = "Нагрузка увеличивает нагрев и расход энергии. Сохраните документы. Порог 85 °C по доступным датчикам WMI LibreHardwareMonitor или OpenHardwareMonitor. Без датчика автостоп по нагреву недоступен. Строгий режим @80! требует датчик и задаёт порог 80 °C. Допустимо 50–95 °C. Следите за нагревом, остановка по Esc.";
 type Checked<T> = Result<T, String>;
 
@@ -34,7 +35,7 @@ pub fn hint(id: &str) -> &'static str {
     if id != "loadtest" {
         return "";
     }
-    "1–60 с | потоки CPU или МиБ RAM. Пример 10|128@80! требует датчик. По умолчанию 10 с, автостоп при 85 °C, если есть датчик."
+    "Секунды | потоки CPU или МиБ RAM. Например 30|128@75! для RAM. Свыше 60 с нужен датчик."
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +66,7 @@ fn parse(input: &str) -> Checked<Options> {
     };
     let seconds = number(time)
         .filter(|n| (1..=MAX_SECONDS as usize).contains(n))
-        .ok_or("Укажите длительность от 1 до 60 секунд.")? as u64;
+        .ok_or("Укажите длительность от 1 до 900 секунд.")? as u64;
     let limit = amount
         .map(|n| {
             number(n)
@@ -85,11 +86,13 @@ fn check(ctx: &Context) -> Checked<()> {
 }
 
 struct Status {
+    errors: Errors,
     label: String,
     start: Instant,
     duration: Duration,
     phase: &'static str,
     pass: usize,
+    steps: usize,
     temperature: thermal::Display,
 }
 static ACTIVE: Mutex<Option<Status>> = Mutex::new(None);
@@ -100,12 +103,26 @@ pub fn fraction() -> Option<f32> {
     let status = guard.as_ref()?;
     Some((status.start.elapsed().as_secs_f32() / status.duration.as_secs_f32()).min(1.))
 }
+pub fn error_status() -> Option<(usize, Option<String>)> {
+    let guard = ACTIVE.try_lock().ok()?;
+    let status = guard.as_ref()?;
+    Some((status.errors.count(), status.errors.latest()))
+}
 pub fn progress() -> Option<String> {
     let guard = ACTIVE.try_lock().ok()?;
     let status = guard.as_ref()?;
     let elapsed = status.start.elapsed().min(status.duration);
     let pct = elapsed.as_millis() * 100 / status.duration.as_millis();
-    let phase = if status.pass > 0 {
+    let phase = if status.pass > 0 && status.steps > 0 {
+        let index = status.pass - 1;
+        format!(
+            " · цикл {} · тест {}/{} · {}",
+            index / status.steps + 1,
+            index % status.steps + 1,
+            status.steps,
+            status.phase
+        )
+    } else if status.pass > 0 {
         format!(" · проход {} · {}", status.pass, status.phase)
     } else {
         String::new()
@@ -123,11 +140,22 @@ pub fn progress() -> Option<String> {
 
 // Holding a reservation rather than a mutex across the test keeps UI reads non-blocking.
 struct Session {
+    errors: Errors,
+    custom: Option<Sequence>,
     start: Instant,
     deadline: Instant,
 }
 impl Session {
     fn new(label: String, seconds: u64, temperature: thermal::Display) -> Checked<Self> {
+        Self::configured(label, seconds, temperature, &Errors::new(true), None)
+    }
+    fn configured(
+        label: String,
+        seconds: u64,
+        temperature: thermal::Display,
+        errors: &Errors,
+        custom: Option<Sequence>,
+    ) -> Checked<Self> {
         let mut current = ACTIVE
             .lock()
             .map_err(|_| "Состояние проверки недоступно.")?;
@@ -137,14 +165,18 @@ impl Session {
         let start = Instant::now();
         let duration = Duration::from_secs(seconds);
         *current = Some(Status {
+            errors: errors.clone(),
             label,
             start,
             duration,
             phase: "",
             pass: 0,
+            steps: 0,
             temperature,
         });
         Ok(Self {
+            errors: errors.clone(),
+            custom,
             start,
             deadline: start + duration,
         })
@@ -175,11 +207,28 @@ fn info(ctx: &Context) -> Report {
     let (default, maximum) = cpu::limits(cpu::available());
     let memory = ram::memory().map(|m| m.summary()).unwrap_or_else(|e| e);
     Ok(format!(
-        "Длительность 1–60 с, по умолчанию 10 с.\nCPU · по умолчанию {default} потоков, доступно до {maximum}. При нескольких логических процессорах один оставляется системе.\nRAM · SMBIOS · {kind}. Авто выбирает профиль по типу модулей, при неизвестном типе до 128 МиБ. DDR3 до 64, DDR4 до 128, DDR5 до 256 МиБ. Вручную задайте 16–1024 МиБ в любом профиле. Те же шесть шаблонов, тайминги и частоты не меняются. Пример 10|128@80!. Используется не более четверти доступной памяти. {memory}\n{CAUTION}\nКороткая проверка выявляет лишь воспроизведённые расхождения. Она не доказывает исправность оборудования."
+        "Длительность 1–900 с, по умолчанию 10 с. Дольше 60 с нужен температурный датчик проверяемого компонента.\nCPU · по умолчанию {default} потоков, доступно до {maximum}. При нескольких логических процессорах один оставляется системе.\nRAM · SMBIOS · {kind}. Авто выбирает профиль по типу модулей, при неизвестном типе до 128 МиБ. DDR3 до 64, DDR4 до 128, DDR5 до 256 МиБ. Это начальные объёмы быстрого режима. Частоты и тайминги не меняются.\nБыстрый · 6 проверок, 16–1024 МиБ. Баланс · 12 проверок, до половины свободной памяти. Экстрим · 18, до 75%. Выдержка · 20, до двух третей. Во всех трёх вручную до 32 ГиБ с резервом. Для ручного выбора введите секунды и МиБ, например 30|512.\nВ профиле CFG импортируется порядок шагов и число циклов. X2 подбирает собственные проверки, не загружает DLL или настройки Windows. Результаты не эквивалентны TM5.\nСтоп при ошибке относится только к несовпадениям. При отключении предел равен 1000, журнал сохраняет первые 32 записи. {memory}\n{CAUTION}\nКороткая проверка выявляет лишь воспроизведённые расхождения. Она не доказывает исправность оборудования."
     ))
 }
 
 pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
+    run_with(
+        id,
+        action,
+        input,
+        ctx,
+        &Default::default(),
+        &Errors::new(true),
+    )
+}
+pub(crate) fn run_with(
+    id: &str,
+    action: &str,
+    input: &str,
+    ctx: &Context,
+    settings: &crate::stress::Options,
+    errors: &Errors,
+) -> Report {
     let (_, _, change) = actions(id)
         .into_iter()
         .find(|a| a.0 == action)
@@ -191,36 +240,76 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
     if action == "info" {
         return info(ctx);
     }
-    let (params, policy) = thermal::parameters(input, false)?;
+    let (params, mut policy) = thermal::parameters(input, false)?;
     let options = parse(params)?;
+    if options.seconds > 60 {
+        policy.require_sensor();
+    }
+    let mut profile_key = String::new();
     let mut metric = None;
     let mut report = match action {
         "cpu" => {
+            use cpu::Plan::*;
+            let plan = [Steady, Variable, Cycle, Cache, Math]
+                .into_iter()
+                .nth(settings.cpu)
+                .ok_or("Недопустимый профиль CPU.")?;
+            profile_key = if settings.cpu == 0 {
+                "cpu".to_owned()
+            } else {
+                format!("CPU · {}", plan.name())
+            };
             let count = cpu::count(options.limit, cpu::available())?;
             thermal::guarded(ctx, &["CPU"], 0, policy, |local, _, temp| {
-                let session =
-                    Session::new(format!("CPU · потоков {count}"), options.seconds, temp)?;
-                let (text, blocks) = cpu::run(count, &session, local)?;
+                let session = Session::configured(
+                    format!("CPU · {} · потоков {count}", plan.name()),
+                    options.seconds,
+                    temp,
+                    errors,
+                    None,
+                )?;
+                let (text, blocks) = cpu::run_plan(count, &session, local, plan)?;
                 metric = Some(("CPU", count as u64, 0, blocks));
                 Ok(text)
             })
         }
         "ram" | "ddr3" | "ddr4" | "ddr5" => {
-            ram::validate(options.limit)?;
+            use ram::Plan::*;
+            let plan = if settings.custom.is_some() {
+                Balanced
+            } else {
+                [Quick, Balanced, Extreme, Long]
+                    .into_iter()
+                    .nth(settings.ram)
+                    .ok_or("Недопустимый профиль памяти.")?
+            };
+            ram::validate(options.limit, plan)?;
             thermal::guarded(ctx, &["RAM"], 0, policy, |local, types, temp| {
                 let detected = Profile::detect(types);
                 let profile = Profile::select(action, detected);
                 let memory = ram::memory()?;
-                let mib = memory.choose_preset(options.limit, profile.preset())?;
+                let mib = memory.choose_plan(options.limit, profile.preset(), plan)?;
                 let label = if profile == Profile::Auto {
                     "Авто"
                 } else {
                     profile.name()
                 };
-                let session =
-                    Session::new(format!("RAM · {label} · {mib} МиБ"), options.seconds, temp)?;
-                let (text, passes) = ram::run(mib, memory, &session, local)?;
-                metric = Some(("RAM", 1, mib as u64, passes));
+                let session = Session::configured(
+                    format!("RAM · {label} · {mib} МиБ"),
+                    options.seconds,
+                    temp,
+                    errors,
+                    settings.custom.clone(),
+                )?;
+                let (text, passes, workers) = ram::run(mib, memory, &session, local, plan)?;
+                profile_key = format!(
+                    "{label} · {}",
+                    settings
+                        .custom
+                        .as_ref()
+                        .map_or_else(|| plan.name().to_owned(), |s| format!("CFG {}", s.code))
+                );
+                metric = Some(("RAM", workers as u64, mib as u64, passes));
                 Ok(format!(
                     "Профиль {label} · SMBIOS · {}. Частоты и тайминги не менялись.\n{text}",
                     detected.name()
@@ -229,11 +318,13 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
         }
         _ => Err("Неизвестная проверка.".into()),
     }?;
-    if let Some((kind, workers, mib, count)) = metric {
+    if errors.count() == 0
+        && let Some((kind, workers, mib, count)) = metric
+    {
         report.push_str(&crate::bench::record(
             ctx,
             kind,
-            action,
+            &profile_key,
             options.seconds,
             workers,
             mib,
@@ -249,15 +340,17 @@ pub(crate) fn graphics(
     action: &str,
     seconds: u64,
     temperature: thermal::Display,
+    errors: &Errors,
     render: impl FnOnce(&Context) -> Report,
 ) -> Report {
     use std::sync::atomic::Ordering;
     let label = match action {
         "combined" => "CPU + GPU",
         "vram" => "VRAM",
+        "3d" => "GPU · 3D",
         _ => "GPU",
     };
-    let session = Session::new(label.into(), seconds, temperature)?;
+    let session = Session::configured(label.into(), seconds, temperature, errors, None)?;
     if action != "combined" {
         return render(ctx);
     }
@@ -329,7 +422,7 @@ mod tests {
         assert_eq!(parse("1").unwrap().seconds, 1);
         for bad in [
             "0",
-            "61",
+            "901",
             "1|0",
             "1|",
             "|2",

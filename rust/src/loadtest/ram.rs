@@ -1,15 +1,59 @@
+//! Timed RAM checks. Profiles describe workload and sizing only. DDR generation
+//! never changes test coverage, controller settings or memory timings.
+mod engine;
+mod patterns;
+#[cfg(test)]
+mod tests;
+
 use super::{Checked, Context, Session, check};
-use std::time::{Duration, Instant};
+use engine::Control;
+use patterns::{Fault, Pattern, SUITE, Test};
 
 const MIB: usize = 1024 * 1024;
-const WORD: usize = std::mem::size_of::<u64>();
+const WORD: usize = size_of::<u64>();
 const CHUNK: usize = 64 * 1024 / WORD;
 const MIN: usize = 16;
-const MAX: usize = 1024;
-const DEFAULT: usize = 128;
+const MAX: usize = 32 * 1024;
 const COMMIT_RESERVE: u64 = 512;
 
-// Values are rounded down to whole MiB. Windows reports both system and process limits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Plan {
+    Quick,
+    Balanced,
+    Extreme,
+    Long,
+}
+
+impl Plan {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Quick => "Quick",
+            Self::Balanced => "Balanced",
+            Self::Extreme => "Extreme",
+            Self::Long => "Long",
+        }
+    }
+    fn suite(self) -> &'static [Pattern] {
+        &SUITE[..match self {
+            Self::Quick => 6,
+            Self::Balanced => 12,
+            Self::Extreme => 18,
+            Self::Long => 20,
+        }]
+    }
+    fn threads(self, logical: usize, mib: usize) -> usize {
+        let cap = match self {
+            Self::Quick => 2,
+            Self::Balanced => 4,
+            Self::Extreme | Self::Long => 8,
+        };
+        logical.saturating_sub(1).min(mib / 8).clamp(1, cap)
+    }
+    fn maximum(self) -> usize {
+        if self == Self::Quick { 1024 } else { MAX }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Memory {
     total: u64,
@@ -21,51 +65,69 @@ impl Memory {
     fn reserve(self) -> u64 {
         (self.total / 8).max(1024)
     }
-    fn maximum(self) -> usize {
-        (self.free / 4)
-            .min(self.free.saturating_sub(self.reserve()))
+    fn maximum(self, plan: Plan) -> usize {
+        let cap = if plan == Plan::Quick {
+            self.free / 4
+        } else {
+            self.free
+        };
+        cap.min(self.free.saturating_sub(self.reserve()))
             .min(self.commit.saturating_sub(COMMIT_RESERVE))
             .min(self.virtual_free.saturating_sub(COMMIT_RESERVE))
-            .min(MAX as u64) as usize
+            .min(plan.maximum() as u64) as usize
     }
     fn safe(self) -> bool {
         self.free >= self.reserve()
             && self.commit >= COMMIT_RESERVE
             && self.virtual_free >= COMMIT_RESERVE
     }
-    pub(super) fn choose(self, requested: Option<usize>) -> Checked<usize> {
-        self.choose_preset(requested, DEFAULT)
-    }
-    pub(super) fn choose_preset(self, requested: Option<usize>, preset: usize) -> Checked<usize> {
-        validate(requested)?;
-        let limit = self.maximum();
+    pub(super) fn choose_plan(
+        self,
+        requested: Option<usize>,
+        preset: usize,
+        plan: Plan,
+    ) -> Checked<usize> {
+        validate(requested, plan)?;
+        let limit = self.maximum(plan);
         if limit < MIN {
             return Err(format!(
                 "Недостаточно свободной памяти. {} Закройте лишние программы и повторите.",
                 self.summary()
             ));
         }
-        let mib = requested.unwrap_or(preset.min(limit));
+        let default = match plan {
+            Plan::Quick => preset as u64,
+            Plan::Balanced => self.free / 2,
+            Plan::Extreme => self.free.saturating_mul(3) / 4,
+            Plan::Long => self.free.saturating_mul(2) / 3,
+        };
+        let mib = requested.unwrap_or(default.clamp(MIN as u64, limit as u64) as usize);
         if mib > limit {
             return Err(format!(
-                "Указано {mib} МиБ. {} Уменьшите объём.",
-                self.summary()
+                "Указано {mib} МиБ. Для {} сейчас доступно до {limit} МиБ. Уменьшите объём.",
+                plan.name()
             ));
         }
         Ok(mib)
     }
     pub(super) fn summary(self) -> String {
         format!(
-            "Доступно {} МиБ физической памяти. Резерв {} МиБ. Текущий предел теста {} МиБ.",
+            "Доступно {} МиБ физической памяти. Резерв {} МиБ. Текущий предел Quick {} МиБ, остальных профилей {} МиБ.",
             self.free,
             self.reserve(),
-            self.maximum()
+            self.maximum(Plan::Quick),
+            self.maximum(Plan::Extreme)
         )
     }
 }
-pub(super) fn validate(request: Option<usize>) -> Checked<()> {
-    if request.is_some_and(|n| !(MIN..=MAX).contains(&n)) {
-        return Err("Выберите от 16 до 1024 МиБ RAM.".into());
+
+pub(super) fn validate(request: Option<usize>, plan: Plan) -> Checked<()> {
+    if request.is_some_and(|n| !(MIN..=plan.maximum()).contains(&n)) {
+        return Err(format!(
+            "Для {} выберите от {MIN} до {} МиБ RAM.",
+            plan.name(),
+            plan.maximum()
+        ));
     }
     Ok(())
 }
@@ -113,75 +175,63 @@ pub(super) fn memory() -> Checked<Memory> {
     Err("Проверка доступной памяти поддерживается только в Windows.".into())
 }
 
-const PATTERNS: usize = 6;
-fn pattern(pass: usize, index: usize) -> u64 {
-    let seed = (pass / PATTERNS) as u64;
-    let address = || {
-        (index as u64)
-            .wrapping_mul(0x9e3779b97f4a7c15)
-            .rotate_left(17)
-            ^ seed
-    };
-    match pass % PATTERNS {
-        0 => address(),
-        1 => !address(),
-        2 => 0xaaaaaaaaaaaaaaaa,
-        3 => 0x5555555555555555,
-        4 => 0,
-        _ => u64::MAX,
-    }
-}
-
-fn write_chunk(chunk: &mut [u64], pass: usize, base: usize) {
-    if pass % PATTERNS >= 2 {
-        chunk.fill(pattern(pass, 0));
-    } else {
-        for (i, word) in chunk.iter_mut().enumerate() {
-            *word = pattern(pass, base + i);
-        }
-    }
-}
-
-fn verify_chunk(chunk: &[u64], pass: usize, base: usize) -> Checked<()> {
-    for (i, word) in chunk.iter().enumerate() {
-        // SAFETY: word references an initialized element of the owned buffer. A volatile
-        // read prevents optimization of a complete write/read cycle, but cannot bypass caches.
-        let actual = unsafe { std::ptr::read_volatile(word) };
-        let expected = pattern(pass, base + i);
-        if actual != expected {
-            return Err(format!(
-                "RAM · проход {}, смещение {} байт внутри тестового буфера. Отличающихся битов: {}. Обнаружено расхождение, проверка остановлена. Повторите при штатных частотах и проверьте память средствами Windows. По этой ошибке нельзя определить неисправный модуль.",
-                pass + 1,
-                (base + i) * WORD,
-                (actual ^ expected).count_ones()
-            ));
-        }
-    }
-    Ok(())
-}
-
-struct Guard<'a> {
+struct Live<'a> {
     ctx: &'a Context,
     session: &'a Session,
-    last: Instant,
 }
-impl Guard<'_> {
-    fn proceed(&mut self, growing: bool) -> Checked<bool> {
+impl Control for Live<'_> {
+    fn active(&self) -> Checked<bool> {
         check(self.ctx)?;
-        if self.session.expired() {
-            return Ok(false);
-        }
-        if growing || self.last.elapsed() >= Duration::from_millis(150) {
-            if !memory()?.safe() {
-                return Err(
-                    "Проверка RAM остановлена из-за нехватки свободной памяти. Буфер освобождён."
-                        .into(),
-                );
-            }
-            self.last = Instant::now();
-        }
-        Ok(true)
+        Ok(!self.session.expired() && !self.session.errors.stopped())
     }
+    fn headroom(&self) -> Checked<()> {
+        if !memory()?.safe() {
+            return Err(
+                "Проверка RAM остановлена из-за нехватки свободной памяти. Буфер освобождён."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+    fn phase(&self, pass: usize, name: &'static str) {
+        self.session.phase(pass, name);
+    }
+    fn mismatch(&self, fault: Fault, test: Test, number: usize) -> Checked<()> {
+        self.session.errors.mismatch(fault.message(test, number))
+    }
+}
+
+fn allocate(mib: usize, live: &impl Control) -> Checked<Vec<u64>> {
+    let len = mib.checked_mul(MIB).ok_or("Недопустимый размер RAM.")? / WORD;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| format!("Не удалось выделить {mib} МиБ RAM. Уменьшите объём."))?;
+    // Commit may already have changed at reservation. Check physical headroom
+    // repeatedly during first touch, before entering the parallel phases.
+    while data.len() < len {
+        if !live.active()? {
+            return Err("Время истекло при подготовке памяти. Сверено 0 МиБ. Уменьшите буфер или увеличьте время.".into());
+        }
+        live.headroom()?;
+        data.resize((data.len() + 8 * MIB / WORD).min(len), 0);
+    }
+    live.headroom()?;
+    Ok(data)
+}
+
+fn translate(indices: &[usize]) -> Checked<Vec<Pattern>> {
+    if indices.is_empty() {
+        return Err("Пустая последовательность тестов RAM.".into());
+    }
+    indices
+        .iter()
+        .map(|&index| {
+            SUITE
+                .get(index)
+                .copied()
+                .ok_or_else(|| "Неизвестный тест RAM.".to_owned())
+        })
+        .collect()
 }
 
 pub(super) fn run(
@@ -189,146 +239,94 @@ pub(super) fn run(
     initial: Memory,
     session: &Session,
     ctx: &Context,
-) -> Checked<(String, u64)> {
+    plan: Plan,
+) -> Checked<(String, u64, usize)> {
     check(ctx)?;
-    // Recheck headroom just before reserving; the UI's earlier estimate may be stale.
-    memory()?.choose(Some(mib))?;
-    let len = mib * MIB / WORD;
-    let mut buf = Vec::<u64>::new();
-    buf.try_reserve_exact(len)
-        .map_err(|_| format!("Не удалось выделить {mib} МиБ для проверки RAM."))?;
-    if !memory()?.safe() {
-        return Err("После выделения недостаточно резерва. Проверка RAM остановлена.".into());
-    }
-    let mut guard = Guard {
-        ctx,
-        session,
-        last: Instant::now(),
+    let custom;
+    let (plan, label, suite, cycles) = if let Some(seq) = session.custom.as_ref() {
+        custom = translate(&seq.patterns)?;
+        (
+            Plan::Balanced,
+            "Пользовательская последовательность",
+            custom.as_slice(),
+            seq.cycles,
+        )
+    } else {
+        (plan, plan.name(), plan.suite(), 0)
     };
-    let mut pass = 0usize;
-    let mut checked = 0u64;
-    'passes: loop {
-        session.phase(pass + 1, "запись");
-        for base in (0..len).step_by(CHUNK) {
-            // Touching new pages can consume physical memory much faster than the periodic poll.
-            let growing = pass == 0 && base % (16 * MIB / WORD) == 0;
-            if !guard.proceed(growing)? {
-                break 'passes;
-            }
-            let end = (base + CHUNK).min(len);
-            if buf.len() < end {
-                buf.resize(end, 0);
-            }
-            write_chunk(&mut buf[base..end], pass, base);
-        }
-        session.phase(pass + 1, "сверка");
-        for (i, chunk) in buf.chunks(CHUNK).enumerate() {
-            if !guard.proceed(false)? {
-                break 'passes;
-            }
-            verify_chunk(chunk, pass, i * CHUNK)?;
-            checked += (chunk.len() * WORD) as u64;
-        }
-        pass += 1;
+    memory()?.choose_plan(Some(mib), mib, plan)?;
+    let count = plan.threads(super::cpu::available(), mib);
+    let live = Live { ctx, session };
+    let mut data = allocate(mib, &live)?;
+    if let Ok(mut active) = super::ACTIVE.lock()
+        && let Some(s) = active.as_mut()
+    {
+        s.steps = suite.len();
     }
-    drop(buf);
+    let progress = engine::exercise(&mut data, suite, cycles, count, &live)?;
+    drop(data);
     check(ctx)?;
-    let checked = checked / MIB as u64;
-    let text = format!(
-        "RAM · {:.2} с · буфер {mib} МиБ · полных проходов {pass}\nПроверено с учётом повторений: {checked} МиБ. Шаблонов полностью проверено: {} из {PATTERNS}. Резерв {} МиБ.",
+    let checked = progress.words as f64 * WORD as f64 / MIB as f64;
+    let passes = progress.passes;
+    let total = suite.len();
+    let mut text = format!(
+        "RAM · {} · {:.2} с · буфер {mib} МиБ · потоков {count}\nПолных циклов {} · полных проходов {passes} · тестов в цикле {total}\nПроверено с учётом повторений {checked:.2} МиБ · резерв {} МиБ.",
+        label,
         session.start.elapsed().as_secs_f64(),
-        pass.min(PATTERNS),
+        passes / total,
         initial.reserve()
     );
-    if pass == 0 {
+    if cycles > 0 {
+        text.push_str(&format!(
+            "\nЗавершено циклов по настройкам · {} из {cycles}.",
+            passes / total
+        ));
+    }
+    let partial = progress.words % (mib as u64 * (MIB / WORD) as u64);
+    if passes == 0 || !passes.is_multiple_of(total) || partial > 0 {
+        text.push_str(&format!(
+            "\nНезавершённый цикл · пройдено {} из {total}.",
+            passes % total
+        ));
+        if partial > 0 {
+            text.push_str(&format!(
+                " Следующий тест · {} · сверено {:.2} из {mib} МиБ.",
+                suite[passes % total].name(),
+                partial as f64 * WORD as f64 / MIB as f64
+            ));
+        }
+    }
+    if passes == 0 {
         return Err(format!(
             "{text}\nПолный проход не завершён. Уменьшите буфер или увеличьте время."
         ));
     }
-    Ok((
-        format!(
-            "{text}\nВ проверенных данных расхождений нет. Измеряется только выделенный буфер процесса. Windows может использовать кэш и подкачку. Для проверки всей физической памяти нужна отдельная диагностика."
-        ),
-        pass as u64,
-    ))
+    if let Some(seq) = &session.custom {
+        text += &format!("\n{}", seq.description());
+    }
+    let errors = session.errors.count();
+    if errors == 0 {
+        text.push_str("\nВ проверенных данных расхождений нет.");
+    } else {
+        text.push_str(&format!("\nОбнаружены расхождения · {errors}. Повторите при штатных частотах. По смещению нельзя определить неисправный модуль."));
+    }
+    text.push_str(" Проверен выделенный буфер процесса. Windows может использовать кэш и подкачку. Для проверки всей физической памяти нужна отдельная диагностика.");
+    Ok((text, passes as u64, count))
 }
 
 pub(super) fn smoke(ctx: &Context, session: &Session) -> Checked<()> {
     let mut data = vec![0u64; CHUNK];
-    for pass in 0..PATTERNS {
+    for (n, pattern) in SUITE.into_iter().enumerate() {
         check(ctx)?;
         if session.expired() {
             return Err("Время самопроверки RAM истекло.".into());
         }
-        write_chunk(&mut data, pass, 0);
-        verify_chunk(&data, pass, 0)?;
+        let test = Test { pattern, cycle: 0 };
+        test.fill(&mut data, 0);
+        if pattern.modifies() {
+            test.transform(&mut data, 0);
+        }
+        test.verify(&data, 0, |fault| Err(fault.message(test, n + 1)))?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn memory_reserves_and_explicit_limits() {
-        let plenty = Memory {
-            total: 16384,
-            free: 8192,
-            commit: 8192,
-            virtual_free: 8192,
-        };
-        assert_eq!(plenty.reserve(), 2048);
-        assert_eq!(plenty.choose(None), Ok(128));
-        assert_eq!(plenty.choose(Some(1024)), Ok(1024));
-        for n in [0, 15, 1025, usize::MAX] {
-            assert!(plenty.choose(Some(n)).is_err());
-        }
-        let near = Memory {
-            free: 2080,
-            ..plenty
-        };
-        assert_eq!(near.choose(None), Ok(32));
-        for preset in [64, 128, 256] {
-            assert_eq!(near.choose_preset(None, preset), Ok(32));
-            assert_eq!(plenty.choose_preset(None, preset), Ok(preset));
-            assert_eq!(plenty.choose_preset(Some(512), preset), Ok(512));
-        }
-        assert!(near.choose(Some(33)).is_err());
-        let quarter = Memory {
-            total: 4096,
-            free: 2000,
-            ..plenty
-        };
-        assert_eq!(quarter.maximum(), 500);
-        for low in [
-            Memory {
-                free: 512,
-                ..plenty
-            },
-            Memory {
-                commit: 511,
-                ..plenty
-            },
-            Memory {
-                virtual_free: 511,
-                ..plenty
-            },
-        ] {
-            assert!(!low.safe() && low.choose(None).is_err());
-        }
-    }
-    #[test]
-    fn detects_corrupted_bits_and_swapped_words() {
-        let mut data = [0; 32];
-        for pass in 0..PATTERNS {
-            write_chunk(&mut data, pass, CHUNK);
-            verify_chunk(&data, pass, CHUNK).unwrap();
-            data[7] ^= 1 << 31;
-            let error = verify_chunk(&data, pass, CHUNK).unwrap_err();
-            assert!(error.contains("65592") && error.contains("битов: 1"));
-        }
-        write_chunk(&mut data, 0, 0);
-        data.swap(0, 1);
-        assert!(verify_chunk(&data, 0, 0).is_err());
-    }
 }

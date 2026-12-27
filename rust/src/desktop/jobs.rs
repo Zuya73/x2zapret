@@ -30,8 +30,17 @@ impl App {
         } else {
             get(self.field)
         };
+        let stress = self.stress.clone();
+        let input = if id == "gpu-test" {
+            presets::gpu_input(&input, key, self.gpu_level)
+        } else {
+            input
+        };
         if confirm {
             let details = match key {
+                "3d" if id == "gpu-test" => {
+                    "Сохраните работу. Нагрузка Direct3D 11 откроется в отдельном окне. Проверяйте артефакты визуально. Следите за нагревом. Свыше 30 с нужен датчик. Для остановки нажмите Esc или закройте сцену."
+                }
                 "combined" if id == "gpu-test" => {
                     "Одновременная нагрузка CPU и GPU требует датчики обоих компонентов. Сохраните работу. Это косвенная проверка стабильности. Для остановки нажмите «Стоп» или Esc."
                 }
@@ -82,13 +91,28 @@ impl App {
                 }
                 _ => &input,
             };
-            let params = if !input.is_empty()
+            let mut params = if !input.is_empty()
                 && matches!(id, "disk" | "gpu-test" | "loadtest" | "timeline")
             {
                 format!("\n\nПараметры · {input}")
             } else {
                 String::new()
             };
+            if matches!(id, "gpu-test" | "loadtest") && key != "3d" {
+                params += &format!(
+                    "\n\n{} · {}",
+                    stress.label(key),
+                    if stress.stop {
+                        "Стоп при первой ошибке"
+                    } else {
+                        "Продолжать до 1000 ошибок"
+                    }
+                );
+                if id == "loadtest" && key != "cpu" && (stress.ram > 0 || stress.custom.is_some()) {
+                    params += "\nПри автоматическом выборе объёма тест может занять до 75% доступной памяти.";
+                }
+                params += "\nДатчик обязателен свыше 60 с для CPU и RAM, свыше 30 с для GPU.";
+            }
             let msg = format!("{label}?\n\n{}\n\n{}{params}", self.title(), details);
             if unsafe {
                 MessageBoxW(
@@ -123,7 +147,7 @@ impl App {
                     return maintenance::run(id, key, "", &ctx);
                 }
                 if catalog::module(id).is_some() {
-                    catalog::dispatch(id, key, &input, &ctx)
+                    catalog::dispatch_with(id, key, &input, &ctx, &stress)
                 } else {
                     let mut e = engine.lock().map_err(|_| "Ошибка модуля подключения")?;
                     connection::run(&mut e, key, &ctx)
@@ -158,12 +182,16 @@ impl App {
             if job.id == "Diagnostics" {
                 self.background = connection::background_running();
             }
-            let cancelled = self.cancel.load(Ordering::Relaxed)
-                && result.as_ref().err().is_some_and(|e| {
-                    e.starts_with("Отменено")
-                        || e.starts_with("Проверка отменена")
-                        || e.starts_with("Проверка остановлена пользователем")
-                });
+            let cancelled = (job.key == "3d"
+                && result
+                    .as_ref()
+                    .is_err_and(|e| e == "Проверка 3D остановлена."))
+                || self.cancel.load(Ordering::Relaxed)
+                    && result.as_ref().err().is_some_and(|e| {
+                        e.starts_with("Отменено")
+                            || e.starts_with("Проверка отменена")
+                            || e.starts_with("Проверка остановлена пользователем")
+                    });
             let bad = result.is_err() && !cancelled;
             if bad && job.id == "Home" && unsafe { IsWindowVisible(self.hwnd) == 0 } {
                 unsafe {

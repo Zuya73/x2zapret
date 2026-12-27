@@ -10,6 +10,7 @@ pub mod loadtest;
 pub mod maintenance;
 pub mod miner;
 pub mod settings;
+pub mod stress;
 pub mod system;
 pub mod timeline;
 

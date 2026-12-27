@@ -25,9 +25,9 @@ impl Sample {
     fn valid(&self) -> bool {
         let s = &self.setup;
         matches!(s.kind.as_str(), "CPU" | "RAM" | "GPU" | "VRAM")
-            && (1..=60).contains(&s.seconds)
+            && (1..=900).contains(&s.seconds)
             && s.workers <= 128
-            && s.mib <= 4096
+            && s.mib <= 32768
             && s.profile.len() <= 512
             && !s.profile.chars().any(char::is_control)
             && self.at <= 253402300799
@@ -44,8 +44,14 @@ impl Sample {
         if s.mib > 0 {
             line += &format!(" · {} МиБ", s.mib);
         }
-        let unit = if s.kind == "CPU" {
-            "наборов"
+        let unit = if s.kind == "GPU" && s.profile.starts_with("3D ") {
+            "кадров"
+        } else if s.kind == "CPU" {
+            match s.profile.as_str() {
+                "CPU · кэш и ОЗУ" => "блоков",
+                "CPU · матрицы FP64" => "матриц",
+                _ => "наборов",
+            }
         } else {
             "проходов"
         };
@@ -139,12 +145,16 @@ pub fn actions(_: &str) -> Vec<Action> {
         ("ram", "Сравнить RAM", false),
         ("gpu", "Сравнить GPU", false),
         ("vram", "Сравнить VRAM", false),
+        ("errors", "Ошибки тестов", false),
     ]
 }
 pub fn hint(_: &str) -> &'static str {
     "Последние 120 замеров на этом ПК. «Для поддержки» покажет сводку без путей, имён и адресов. Перед сохранением проверьте текст."
 }
 pub fn run(_: &str, action: &str, _: &str, ctx: &Context) -> Report {
+    if action == "errors" {
+        return crate::stress::history(ctx);
+    }
     let mut rows = read(ctx)?;
     match action {
         "history" if rows.is_empty() => {

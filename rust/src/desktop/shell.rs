@@ -473,6 +473,8 @@ pub fn start() -> Fallible<()> {
             system_light: events::windows_light(),
             metrics: Default::default(),
             params: Default::default(),
+            stress: Default::default(),
+            gpu_level: 2,
             notices: vec![],
             unread: 0,
             normal_size: (1050, 758),

@@ -4,7 +4,7 @@ $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $types=@(Get-CimInstance Win32_PhysicalMemory -OperationTimeoutSec 2 | ForEach-Object {[int]$_.SMBIOSMemoryType})
 $sources=@('LibreHardwareMonitor','OpenHardwareMonitor')
-for($i=0; $i -lt 200; $i++) {
+for($i=0; $i -lt 2000; $i++) {
     $rows=[Collections.Generic.List[object]]::new()
     foreach($ns in $sources) {
         $items=Get-CimInstance -Namespace "root/$ns" -ClassName Sensor -OperationTimeoutSec 2

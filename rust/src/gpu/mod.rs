@@ -1,5 +1,6 @@
-//! A bounded DirectCompute check. Only smoke() may select the CPU-backed WARP device.
+//! Bounded hardware checks. Only the preview and CI functions use software WARP.
 use crate::api::{Action, Context, Report};
+use crate::stress::Errors;
 
 #[cfg(windows)]
 mod native;
@@ -11,12 +12,13 @@ pub fn actions(id: &str) -> Vec<Action> {
     vec![
         ("adapters", "Видеокарты", false),
         ("gpu", "Проверить GPU", true),
+        ("3d", "3D · Flux", true),
         ("vram", "Тест VRAM", true),
         ("combined", "CPU + GPU", true),
     ]
 }
 pub fn hint(_: &str) -> &'static str {
-    "Карта|секунды (1–30). VRAM 1|10|64 (16–128 МиБ). Пример 1|10@80! требует датчик. Для CPU + GPU датчики обязательны."
+    "Карта | секунды | МиБ VRAM (16–128). Пример для VRAM 1|10|64@80! Свыше 30 с и для CPU + GPU нужны датчики."
 }
 #[cfg(any(test, windows))]
 fn options(s: &str) -> Result<(usize, u64), String> {
@@ -34,35 +36,57 @@ fn options(s: &str) -> Result<(usize, u64), String> {
         .trim()
         .parse::<u64>()
         .ok()
-        .filter(|v| (1..=30).contains(v))
-        .ok_or("Укажите время от 1 до 30 секунд.")?;
+        .filter(|v| (1..=900).contains(v))
+        .ok_or("Укажите время от 1 до 900 секунд. Дольше 30 секунд только с датчиками.")?;
     Ok((card - 1, secs))
 }
 
 #[cfg(any(test, windows))]
-fn config(action: &str, s: &str) -> Result<(usize, u64, u32), String> {
-    let (main, mib) = if action == "vram" {
-        if s.matches('|').count() == 2 {
-            let (params, amount) = s.rsplit_once('|').ok_or("Укажите карту|секунды|МиБ.")?;
-            let n = amount
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|n| (16..=128).contains(n))
-                .ok_or("Выберите от 16 до 128 МиБ видеопамяти.")?;
-            (params, n)
-        } else {
-            (s, 64)
-        }
-    } else {
-        (s, 0)
-    };
-    let (index, seconds) = options(main)?;
-    Ok((index, seconds, mib))
+fn preset(level: u32) -> Result<(u32, u32, f32), String> {
+    match level {
+        1 => Ok((960, 540, 48.)),
+        2 => Ok((1280, 720, 72.)),
+        3 => Ok((1920, 1080, 96.)),
+        _ => Err("Выберите уровень 3D от 1 до 3.".into()),
+    }
+}
+#[cfg(any(test, windows))]
+fn strict(action: &str, seconds: u64) -> bool {
+    action == "combined" || seconds > 30
 }
 
 #[cfg(any(test, windows))]
-fn check_memory(start: u32, inverse: bool, words: &[u32]) -> Result<(), String> {
+fn config(action: &str, s: &str) -> Result<(usize, u64, u32), String> {
+    let (main, value) = if matches!(action, "3d" | "vram") && s.matches('|').count() == 2 {
+        let (params, amount) = s
+            .rsplit_once('|')
+            .ok_or("Укажите карту|секунды|уровень или МиБ.")?;
+        let n = amount
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| "Укажите целое число.")?;
+        if action == "3d" {
+            preset(n)?;
+        } else if !(16..=128).contains(&n) {
+            return Err("Выберите от 16 до 128 МиБ видеопамяти.".into());
+        }
+        (params, n)
+    } else {
+        (
+            s,
+            match action {
+                "3d" => 2,
+                "vram" => 64,
+                _ => 0,
+            },
+        )
+    };
+    let (index, seconds) = options(main)?;
+    Ok((index, seconds, value))
+}
+
+#[cfg(any(test, windows))]
+fn check_memory(start: u32, inverse: bool, words: &[u32], errors: &Errors) -> Result<(), String> {
     if words.is_empty() {
         return Err("Пустой ответ VRAM.".into());
     }
@@ -71,10 +95,10 @@ fn check_memory(start: u32, inverse: bool, words: &[u32]) -> Result<(), String> 
         let v = index.wrapping_mul(0x9e3779b9).wrapping_add(0x55aa55aa);
         let expected = if inverse { !v } else { v };
         if word != expected {
-            return Err(format!(
+            errors.mismatch(format!(
                 "VRAM · несовпадение по смещению {} байт в буфере. Повторите на штатных настройках. Возможны проблемы с драйвером.",
                 index * 4
-            ));
+            ))?;
         }
     }
     Ok(())
@@ -91,19 +115,28 @@ fn reference(index: u32) -> u32 {
 }
 
 #[cfg(any(test, windows))]
-fn compare(expected: &[u32], actual: &[u32]) -> Result<(), String> {
+fn compare(expected: &[u32], actual: &[u32], errors: &Errors) -> Result<(), String> {
     if expected.is_empty() || actual.len() != expected.len() {
         return Err("GPU вернул неполные данные.".into());
     }
-    if let Some(i) = expected.iter().zip(actual).position(|(a, b)| a != b) {
-        return Err(format!(
-            "Результат GPU расходится с эталоном в позиции {i}. Проверка остановлена. Повторите после охлаждения на штатных настройках. Причина может быть и в драйвере."
-        ));
+    for (i, (a, b)) in expected.iter().zip(actual).enumerate() {
+        if a != b {
+            errors.mismatch(format!("Результат GPU расходится с эталоном в позиции {i}. Повторите после охлаждения на штатных настройках. Причина может быть и в драйвере."))?;
+        }
     }
     Ok(())
 }
 pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
-    if id != "gpu-test" || !matches!(action, "adapters" | "gpu" | "vram" | "combined") {
+    run_with_errors(id, action, input, ctx, &Errors::new(true))
+}
+pub(crate) fn run_with_errors(
+    id: &str,
+    action: &str,
+    input: &str,
+    ctx: &Context,
+    errors: &Errors,
+) -> Report {
+    if id != "gpu-test" || !matches!(action, "adapters" | "gpu" | "vram" | "combined" | "3d") {
         return Err("Неизвестная проверка GPU.".into());
     }
     if action != "adapters" && !ctx.confirmed {
@@ -114,17 +147,22 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
     }
     #[cfg(windows)]
     {
-        native::run(action, input, ctx)
+        native::run(action, input, ctx, errors)
     }
     #[cfg(not(windows))]
     {
-        let _ = input;
+        let _ = (input, errors);
         Err("Нужна Windows с Direct3D 11.".into())
     }
 }
 #[cfg(windows)]
 pub fn smoke(ctx: &Context) -> Report {
     native::smoke(ctx)
+}
+
+#[cfg(windows)]
+pub fn preview() -> Result<Vec<u8>, String> {
+    native::preview()
 }
 
 #[cfg(test)]
@@ -139,16 +177,42 @@ mod tests {
         }
         assert!(config("gpu", "1|10|16").is_err());
         let data = [0x55aa55aa, 0xf3e1cf63];
-        assert!(check_memory(0, false, &data).is_ok());
-        assert!(check_memory(1, true, &[!data[1]]).is_ok());
-        assert!(check_memory(1, true, &[!data[1] ^ 1]).is_err());
-        assert!(check_memory(0, false, &[]).is_err());
+        assert!(check_memory(0, false, &data, &Errors::new(true)).is_ok());
+        assert!(check_memory(1, true, &[!data[1]], &Errors::new(true)).is_ok());
+        assert!(check_memory(1, true, &[!data[1] ^ 1], &Errors::new(true)).is_err());
+        assert!(check_memory(0, false, &[], &Errors::new(true)).is_err());
+    }
+    #[test]
+    fn bounded_3d_and_strict_duration() {
+        assert_eq!(config("3d", "").unwrap(), (0, 10, 2));
+        for n in 1..=3 {
+            let (_, secs, q) = config("3d", &format!("2|900|{n}")).unwrap();
+            assert!(strict("3d", secs));
+            let (w, h, _) = preset(q).unwrap();
+            assert_eq!(w * 9, h * 16);
+        }
+        for invalid in ["1|30|4", "1|10|0", "1|10|1|1", "1|901|1", "1|5|", "1|0|1"] {
+            assert!(config("3d", invalid).is_err())
+        }
+        for action in ["3d", "gpu", "vram", "combined"] {
+            assert!(strict(action, 31));
+            assert_eq!(strict(action, 30), action == "combined");
+        }
+    }
+    #[test]
+    fn count_all_faults_if_requested_but_never_continue_on_invalid_buffers() {
+        let errors = Errors::new(false);
+        compare(&[0, 1, 2], &[0, 4, 8], &errors).unwrap();
+        check_memory(0, false, &[0, 0], &errors).unwrap();
+        assert_eq!(errors.count(), 4);
+        assert!(compare(&[0], &[], &errors).is_err());
+        assert_eq!(errors.count(), 4);
     }
     #[test]
     fn adapter_limits() {
         assert_eq!(options("").unwrap(), (0, 10));
         assert_eq!(options(" 2 | 30 ").unwrap(), (1, 30));
-        for v in ["0", "-1|1", "1|31", "2|0", "1|2|3", "65", "1|", "a"] {
+        for v in ["0", "-1|1", "1|901", "2|0", "1|2|3", "65", "1|", "a"] {
             assert!(options(v).is_err());
         }
     }
@@ -156,12 +220,12 @@ mod tests {
     fn bad_output_never_passes() {
         let values = (0..128).map(reference).collect::<Vec<_>>();
         assert_ne!(values[0], values[1]);
-        assert!(compare(&values, &values).is_ok());
+        assert!(compare(&values, &values, &Errors::new(true)).is_ok());
         let mut bad = values.clone();
         bad[127] ^= 1;
-        assert!(compare(&values, &bad).is_err());
-        assert!(compare(&values, &bad[..126]).is_err());
-        assert!(compare(&[], &[]).is_err());
+        assert!(compare(&values, &bad, &Errors::new(true)).is_err());
+        assert!(compare(&values, &bad[..126], &Errors::new(true)).is_err());
+        assert!(compare(&[], &[], &Errors::new(true)).is_err());
     }
     #[test]
     fn confirmation_and_cancel() {
@@ -175,6 +239,7 @@ mod tests {
             run("gpu-test", "gpu", "", &c).unwrap_err(),
             "Требуется подтверждение"
         );
+        assert!(run("gpu-test", "3d", "1|900|3", &c).is_err());
         c.confirmed = true;
         c.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(run("gpu-test", "gpu", "", &c).unwrap_err(), "Отменено");

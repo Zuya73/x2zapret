@@ -27,6 +27,11 @@ pub(crate) struct Policy {
     cutoff: u8,
     strict: bool,
 }
+impl Policy {
+    pub(super) fn require_sensor(&mut self) {
+        self.strict = true;
+    }
+}
 pub(crate) fn parameters(input: &str, combined: bool) -> Checked<(&str, Policy)> {
     let (params, limit) = input.split_once('@').unwrap_or((input, "85"));
     let trimmed = limit.trim();
