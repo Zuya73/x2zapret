@@ -205,50 +205,12 @@ fn services() -> (usize, u64, String) {
     }
     (n, total, lines.join("   /   "))
 }
-fn auto(engine: &mut Engine, ctx: &Context, opts: &Value, count: usize) -> Report {
-    if engine.active().is_some() {
-        return Err("Перед сравнением отключите текущий профиль. Это сохраняет состояние предыдущего подключения.".into());
-    }
-    check_running()?;
-    prepare(ctx, opts)?;
-    let mut report = vec![format!("Без модуля   {}", services().2)];
-    let mut best = None;
-    for profile in profiles().iter().take(count) {
-        if ctx.cancelled() {
-            return Err("Подбор отменён.".into());
-        }
-        engine.start(ctx, profile, opts)?;
-        let (n, ms, line) = services();
-        let alive = engine.active().is_some();
-        engine.stop();
-        if !alive {
-            return Err("Модуль завершился во время проверки".into());
-        }
-        if n == 2 && best.is_none_or(|(v, _)| ms < v) {
-            best = Some((ms, profile))
-        }
-        report.push(format!("{}   {line}", profile.name));
-    }
-    if let Some((_, p)) = best {
-        engine.start(ctx, p, opts)?;
-        let (n, _, _) = services();
-        engine.stop();
-        if n == 2 && !ctx.cancelled() {
-            report.insert(0, format!("Рекомендуемый профиль · {} ({})", p.name, p.id));
-        } else {
-            report.insert(0, "Результат не подтвердился.".into());
-        }
-    } else {
-        report.insert(
-            0,
-            "Оба сайта одновременно не ответили ни на одном профиле.".into(),
-        );
-    }
-    let text = report.join("\n");
-    save(&ctx.data.join("last-test.txt"), text.as_bytes())?;
-    Ok(text)
-}
+mod tests_run;
+pub use tests_run::progress;
 pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
+    if ctx.cancelled() {
+        return Err("Отменено".into());
+    }
     let opts = settings::load(&ctx.data)?;
     if !ctx.confirmed
         && !matches!(
@@ -267,6 +229,7 @@ pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
             prepare(ctx, &opts)?;
             let p = selected(&opts);
             engine.start(ctx, p, &opts)?;
+            let _ = fs::remove_file(ctx.data.join("restore-profile.txt"));
             Ok(format!("Включён профиль «{}».", p.name))
         }
         "stop" => {
@@ -284,8 +247,9 @@ pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
                 .err()
                 .unwrap_or_else(|| "Других запущенных модулей нет.".into())
         )),
-        "quick" => auto(engine, ctx, &opts, 5),
-        "full" => auto(engine, ctx, &opts, profiles().len()),
+        "apply" => tests_run::apply(engine, ctx, &opts),
+        "quick" | "selected" | "full" => tests_run::auto(engine, ctx, &opts, key),
+
         "result" => fs::read_to_string(ctx.data.join("last-test.txt")).map_err(err),
         _ => Err("Неизвестное действие".into()),
     }

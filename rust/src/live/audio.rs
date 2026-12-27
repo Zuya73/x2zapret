@@ -109,9 +109,7 @@ impl Mic {
                 }
                 let n = ((*h).dwBytesRecorded as usize / 2).min(N);
                 let samples = &(*block).data;
-                for value in &samples[..n] {
-                    peak = Some(peak.unwrap_or(0u16).max(value.unsigned_abs()));
-                }
+                peak = peak.max(super::metrics::pcm_peak(&samples[..n]));
                 self.samples += n;
                 check(waveInAddBuffer(self.input, h, HEADER))?;
             }

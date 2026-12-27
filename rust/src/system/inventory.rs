@@ -107,11 +107,14 @@ fn save<T: Serialize>(id: &str, items: &T, ctx: &Context) -> Result<(), String> 
 }
 fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
     let mut lines = Vec::new();
-    let mut export = Vec::new();
     let mut paths = history_files(id, ctx)?;
     paths.truncate(30);
     if csv {
-        paths.reverse();
+        // Decode one snapshot at a time instead of retaining 30 complete series.
+        return monitor::export(
+            paths.iter().rev().map(|path| monitor::read_series(path)),
+            ctx,
+        );
     }
     for path in &paths {
         check(ctx)?;
@@ -125,15 +128,8 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
                 lines.push(snapshot)
             }
         } else if let Ok(series) = json::<Vec<Metric>>(&data) {
-            if csv {
-                export.extend(series);
-            } else {
-                lines.push(monitor::display(&series, ctx))
-            }
+            lines.push(monitor::display(&series, ctx))
         }
-    }
-    if csv {
-        return monitor::export(export.iter(), ctx);
     }
     if lines.is_empty() {
         return Ok("Снимков пока нет.".into());
@@ -148,6 +144,83 @@ fn field(value: &str) -> String {
     };
     format!("\"{prefix}{}\"", value.replace('"', "\"\""))
 }
+fn csv_row(output: &mut String, columns: [&str; 4]) {
+    output.push_str(&columns.map(field).join(";"));
+    output.push_str("\r\n");
+}
+fn pc_csv(output: &mut String, label: &str, section: Section) -> usize {
+    let count = section.warnings.len();
+    for row in section.rows.into_iter().filter(|r| !r.sensitive) {
+        csv_row(output, [label, &row.device, &row.property, &row.value]);
+    }
+    for message in section.warnings {
+        csv_row(output, [label, "Предупреждение", "", &message]);
+    }
+    count
+}
+fn save_csv(id: &str, data: &str, ctx: &Context) -> Report {
+    if !ctx.confirmed {
+        return Err("Подтвердите экспорт.".into());
+    }
+    check(ctx)?;
+    let path = reports(ctx)?.join(format!("{id}-{}.csv", stamp()));
+    let mut file = File::create_new(&path).map_err(io)?;
+    let saved = file
+        .write_all(data.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(e) = saved {
+        let _ = fs::remove_file(&path);
+        return Err(io(e));
+    }
+    Ok(format!("Отчёт CSV сохранён.\n{}", path.display()))
+}
+pub(super) fn export_report(id: &str, ctx: &Context) -> Report {
+    if !ctx.confirmed {
+        return Err("Подтвердите экспорт.".into());
+    }
+    let mut data = String::from("\u{feff}");
+    let mut warnings = 0;
+    if id == "pc-health" {
+        csv_row(&mut data, ["Раздел", "Устройство", "Свойство", "Значение"]);
+        for (action, label, _) in super::actions("pc") {
+            check(ctx)?;
+            let raw = ps(include_str!("queries/pc.ps1"), action, "", false, ctx)?;
+            warnings += pc_csv(&mut data, label, json(&raw)?);
+        }
+    } else {
+        let (kind, header) = match id {
+            "software" => (
+                "software",
+                ["Программа", "Версия", "Размер и дата", "Издатель"],
+            ),
+            "drivers" => (
+                "drivers",
+                [
+                    "Устройство",
+                    "Версия",
+                    "Поставщик, производитель, дата и INF",
+                    "Состояние",
+                ],
+            ),
+            "recovery" => ("errors", ["Событие", "Код", "Сообщение", "Дата"]),
+            _ => return Err("Неизвестный тип отчёта.".into()),
+        };
+        csv_row(&mut data, header);
+        for row in records(kind, ctx)? {
+            check(ctx)?;
+            csv_row(&mut data, [&row.name, &row.value, &row.detail, &row.status]);
+        }
+    }
+    let report = save_csv(id, &data, ctx)?;
+    if warnings > 0 {
+        return Ok(format!(
+            "{report}\nПредупреждений поставщиков данных: {warnings}. Подробности в отчёте."
+        ));
+    }
+    Ok(report)
+}
+
 fn metrics(series: &[Metric], limits: &monitor::Limits) -> String {
     let mut groups = BTreeMap::<(&str, &str), Vec<f64>>::new();
     for item in series {
@@ -255,8 +328,8 @@ pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report 
             text.push_str(&format!("\nИстория недоступна: {e}"))
         }
         if action == "observe" {
-            let report = monitor::export(series.iter(), ctx)
-                .unwrap_or_else(|e| format!("Экспорт не выполнен: {e}"));
+            let report = monitor::export(std::iter::once(Ok(&series)), ctx)
+                .map_err(|e| format!("{text}\nЭкспорт не выполнен: {e}"))?;
             text.push_str(&format!("\n{report}"));
         }
         return Ok(text);
@@ -335,6 +408,31 @@ mod tests {
         assert!(
             output.contains("5600") && output.contains("warning") && !output.contains("personal")
         );
+    }
+    #[test]
+    fn csv_omits_private_fields_and_cannot_write_without_consent() {
+        let section:Section=json(r#"{"rows":[{"Device":"CPU","Property":"Тип","Value":"=bad","Sensitive":false},{"Device":"SSD","Property":"Серия","Value":"secret","Sensitive":true}],"warnings":["partial"]}"#).unwrap();
+        let mut output = String::new();
+        assert_eq!(pc_csv(&mut output, "ПК", section), 1);
+        assert!(
+            output.contains("'=bad") && output.contains("partial") && !output.contains("secret")
+        );
+        let dir = std::env::temp_dir().join(format!("x2-csv-{}-{}", std::process::id(), stamp()));
+        let mut ctx = Context {
+            data: dir.clone(),
+            bundle: dir.clone(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        assert!(save_csv("pc-health", &output, &ctx).is_err());
+        assert!(!dir.exists());
+        ctx.confirmed = true;
+        let result = save_csv("pc-health", &output, &ctx).unwrap();
+        assert_eq!(
+            fs::read_to_string(result.lines().last().unwrap()).unwrap(),
+            output
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn escape_csv_formula_and_quotes() {

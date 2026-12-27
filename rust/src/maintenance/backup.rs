@@ -33,10 +33,12 @@ fn parse_settings(raw: Option<&[u8]>) -> ResultOf<Value> {
     let Some(bytes) = raw else {
         return Ok(json!({}));
     };
-    serde_json::from_str::<Value>(files::text(bytes)?)
+    let mut value = serde_json::from_str::<Value>(files::text(bytes)?)
         .ok()
         .filter(Value::is_object)
-        .ok_or_else(|| "Файл настроек повреждён. Его содержимое не изменено.".into())
+        .ok_or("Файл настроек повреждён. Его содержимое не изменено.")?;
+    crate::settings::canonical_fields(&mut value);
+    Ok(value)
 }
 
 fn capture(ctx: &Context) -> ResultOf<(Snapshot, Original)> {

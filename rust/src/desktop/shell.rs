@@ -1,6 +1,7 @@
 use super::*;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 const TRAY: u32 = WM_APP + 10;
 
@@ -22,7 +23,7 @@ impl App {
     }
     unsafe fn tray(&self, op: u32) -> bool {
         let mut tip = [0u16; 128];
-        let s = wide("x2zapret  ·  ЛКМ открыть  ·  ПКМ выход");
+        let s = wide("x2zapret  ·  ЛКМ открыть  ·  ПКМ меню");
         tip[..s.len()].copy_from_slice(&s);
         let data = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -36,25 +37,37 @@ impl App {
         };
         Shell_NotifyIconW(op, &data) != 0
     }
-    pub(super) unsafe fn resize_compact(&self) {
+    pub(super) unsafe fn resize_compact(&mut self) {
         let small = self.page == "compact";
         let top = if small && self.layout.pinned {
             HWND_TOPMOST
         } else {
             HWND_NOTOPMOST
         };
+        if small {
+            self.maximized = IsZoomed(self.hwnd) != 0;
+        }
         if IsZoomed(self.hwnd) != 0 {
             ShowWindow(self.hwnd, SW_RESTORE);
+        }
+        if small {
+            let mut rect = RECT::default();
+            if GetWindowRect(self.hwnd, &mut rect) != 0 {
+                self.normal_size = (rect.right - rect.left, rect.bottom - rect.top);
+            }
         }
         SetWindowPos(
             self.hwnd,
             top,
             0,
             0,
-            if small { 408 } else { 1050 },
-            if small { 225 } else { 758 },
+            if small { 408 } else { self.normal_size.0 },
+            if small { 225 } else { self.normal_size.1 },
             SWP_NOMOVE,
         );
+        if !small && self.maximized {
+            ShowWindow(self.hwnd, SW_MAXIMIZE);
+        }
         let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32;
         SetWindowLongW(
             self.hwnd,
@@ -74,14 +87,14 @@ impl App {
             );
         }
     }
-    fn at(&self, p: (i32, i32)) -> Option<usize> {
+    pub(super) fn at(&self, p: (i32, i32)) -> Option<usize> {
         self.hits.iter().position(|(a, _)| a.contains(p.0, p.1))
     }
     unsafe fn keyboard(&mut self, v: u16) -> bool {
         let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
         if ctrl && (v == VK_K || v == VK_F) {
             self.click(Cmd::Page(if v == VK_K { "Tools" } else { "Logs" }));
-            if !self.busy() {
+            if matches!(self.page, "Tools" | "Logs") {
                 SetFocus(self.field);
             }
             return true;
@@ -92,33 +105,11 @@ impl App {
             } else {
                 Cmd::Page("Home")
             }),
-            VK_TAB => {
-                let len = self.hits.len();
-                if len == 0 {
-                    return false;
-                }
-                let rev = GetKeyState(VK_SHIFT as i32) < 0;
-                if let Some(i) = self.focus {
-                    if (rev && i == 0) || (!rev && i + 1 >= len) {
-                        for ctrl in [self.field, self.report] {
-                            if IsWindowVisible(ctrl) != 0 {
-                                SetFocus(ctrl);
-                                self.focus = None;
-                                self.dirty();
-                                return true;
-                            }
-                        }
-                    }
-                }
-                self.focus = Some(match (self.focus, rev) {
-                    (None, false) => 0,
-                    (None, true) => len - 1,
-                    (Some(i), true) => (i + len - 1) % len,
-                    (Some(i), false) => (i + 1) % len,
-                });
-                SetFocus(self.hwnd);
-                self.dirty()
+            VK_TAB => self.navigate_focus(GetKeyState(VK_SHIFT as i32) < 0),
+            VK_NEXT | VK_PRIOR if matches!(self.page, "Tools" | "Strategies" | "Home") => {
+                self.click(Cmd::Next(if v == VK_NEXT { 1 } else { -1 }))
             }
+            VK_S if ctrl && matches!(self.page, "ports" | "lists") => self.click(Cmd::Save),
             VK_RETURN if GetFocus() == self.field && self.page == "Tools" => {
                 if let Some(e) =
                     catalog::search(&self.query, self.category, &self.layout.favorites).first()
@@ -138,25 +129,35 @@ impl App {
     unsafe fn screen(&mut self) {
         let mut paint = PAINTSTRUCT::default();
         let dc = BeginPaint(self.hwnd, &mut paint);
-        let back = CreateCompatibleDC(dc);
-        let bmp = CreateCompatibleBitmap(dc, self.w, self.h);
-        if !back.is_null() && !bmp.is_null() {
-            let old = SelectObject(back, bmp);
-            self.paint(back);
-            BitBlt(dc, 0, 0, self.w, self.h, back, 0, 0, SRCCOPY);
-            SelectObject(back, old);
+        let mut back = self
+            .back
+            .take()
+            .filter(|b| b.w == self.w && b.h == self.h)
+            .or_else(|| draw::Surface::new(dc, self.w, self.h));
+        if let Some(b) = &mut back {
+            let r = paint.rcPaint;
+            let saved = SaveDC(b.dc);
+            IntersectClipRect(b.dc, r.left, r.top, r.right, r.bottom);
+            self.paint(b.dc);
+            RestoreDC(b.dc, saved);
+            BitBlt(
+                dc,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                b.dc,
+                r.left,
+                r.top,
+                SRCCOPY,
+            );
         } else {
             self.paint(dc)
         }
-        if !bmp.is_null() {
-            DeleteObject(bmp);
-        }
-        if !back.is_null() {
-            DeleteDC(back);
-        }
+        self.back = back;
         EndPaint(self.hwnd, &paint);
     }
-    unsafe fn process(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe fn process(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let p = (l as i16 as i32, (l >> 16) as i16 as i32);
         match msg {
             WM_PAINT => self.screen(),
@@ -174,24 +175,39 @@ impl App {
                     POINT { x: 930, y: 678 }
                 };
             }
-            WM_MOUSEMOVE => {
-                if self.at(self.pointer) != self.at(p) {
-                    self.dirty()
-                }
-                self.pointer = p;
-                if self.at(p).is_some() {
-                    SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+            WM_MOUSEMOVE => self.point(p),
+            WM_MOUSELEAVE => self.point((-1, -1)),
+            WM_LBUTTONDOWN => {
+                self.press = self.at(p);
+                if self.press.is_some() {
+                    SetCapture(self.hwnd);
                 }
             }
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
+                self.press = None;
+            }
             WM_LBUTTONUP => {
-                if let Some(i) = self.at(p) {
+                let pressed = self.press.take();
+                if GetCapture() == self.hwnd {
+                    ReleaseCapture();
+                }
+                if let Some(i) = pressed.filter(|&i| Some(i) == self.at(p)) {
                     let cmd = self.hits[i].1.clone();
                     SetFocus(self.hwnd);
                     self.click(cmd)
                 }
             }
-            WM_MOUSEWHEEL if matches!(self.page, "Tools" | "Strategies") => {
-                self.click(Cmd::Next(if (w >> 16) as i16 > 0 { -1 } else { 1 }))
+            WM_MOUSEWHEEL if matches!(self.page, "Tools" | "Strategies" | "Home") => {
+                let steps = interaction::wheel(&mut self.wheel, (w >> 16) as i16);
+                if steps != 0 {
+                    self.click(Cmd::Next(steps))
+                }
+            }
+            WM_SETTINGCHANGE => {
+                self.system_light = events::windows_light();
+                self.reduce_motion = events::reduced_motion();
+                self.arrange();
+                self.dirty()
             }
             WM_COMMAND if l as HWND == self.field && (w >> 16) as u32 == EN_CHANGE => {
                 if matches!(self.page, "Tools" | "Logs" | "notifications") {
@@ -207,36 +223,32 @@ impl App {
                 let style = Style::new(self.light());
                 SetTextColor(w as HDC, style.ink);
                 SetBkColor(w as HDC, style.card);
-                return self.icons.as_ref().map_or(0, |r| r.brush as isize);
+                return Some(self.icons.as_ref().map_or(0, |r| r.brush as isize));
             }
             WM_CLOSE => self.click(if self.opts["minimizeToTray"] == true && self.tray {
                 Cmd::Tray
             } else {
                 Cmd::Exit
             }),
-            WM_TIMER => self.poll(),
+            WM_TIMER if w == 2 => self.motion_tick(),
+            WM_TIMER if w == 1 => self.poll(),
+            id if id == self.taskbar_message && id != 0 => {
+                self.tray = self.tray(NIM_ADD);
+                if !self.tray {
+                    ShowWindow(self.hwnd, SW_RESTORE);
+                }
+            }
             TRAY => match l as u32 {
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
                     ShowWindow(self.hwnd, SW_RESTORE);
                     SetForegroundWindow(self.hwnd);
                 }
-                WM_RBUTTONUP => {
-                    if MessageBoxW(
-                        self.hwnd,
-                        wide("Завершить работу клиента и остановить активное подключение?")
-                            .as_ptr(),
-                        wide("x2zapret").as_ptr(),
-                        MB_YESNO | MB_DEFBUTTON2,
-                    ) == IDYES
-                    {
-                        self.click(Cmd::Exit)
-                    }
-                }
+                WM_RBUTTONUP => self.menu(),
                 _ => (),
             },
-            _ => return DefWindowProcW(self.hwnd, msg, w, l),
+            _ => return None,
         }
-        0
+        Some(0)
     }
 }
 unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -247,14 +259,8 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if msg == WM_ERASEBKGND {
         return 1;
     }
-    APP.with(|cell| {
-        if let Ok(mut slot) = cell.try_borrow_mut() {
-            if let Some(app) = slot.as_mut() {
-                return app.process(msg, w, l);
-            }
-        }
-        DefWindowProcW(hwnd, msg, w, l)
-    })
+    let handled = APP.with(|cell| cell.try_borrow_mut().ok()?.as_mut()?.process(msg, w, l));
+    handled.unwrap_or_else(|| DefWindowProcW(hwnd, msg, w, l))
 }
 pub fn start() -> Fallible<()> {
     unsafe {
@@ -300,7 +306,7 @@ pub fn start() -> Fallible<()> {
         };
         settings::initialize(&data, &old, &bundle)?;
         let opts = settings::load(&data)?;
-        let layout = Layout::load(&data);
+        let layout = workspace::load(&data);
         let h = GetModuleHandleW(null());
         let icon = LoadIconW(h, 1 as _);
         let wc = WNDCLASSW {
@@ -395,6 +401,20 @@ pub fn start() -> Fallible<()> {
             tick: Instant::now(),
             hits: vec![],
             pointer: (-1, -1),
+            wheel: 0,
+            back: None,
+            previous: None,
+            press: None,
+            motion: None,
+            reduce_motion: events::reduced_motion(),
+            system_light: events::windows_light(),
+            metrics: Default::default(),
+            params: Default::default(),
+            notices: vec![],
+            unread: 0,
+            normal_size: (1050, 758),
+            maximized: false,
+            taskbar_message: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             focus: None,
             w: 0,
             h: 0,
@@ -423,6 +443,7 @@ pub fn start() -> Fallible<()> {
                     .ok_or_else(|| format!("Нет перехода к {id}"))?;
                 let x = target.0 + target.2 / 2;
                 let y = target.1 + target.3 / 2;
+                SendMessageW(hwnd, WM_LBUTTONDOWN, 1, ((y << 16) | x) as isize);
                 SendMessageW(hwnd, WM_LBUTTONUP, 0, ((y << 16) | x) as isize);
                 UpdateWindow(hwnd);
                 if !APP.with(|cell| cell.borrow().as_ref().unwrap().page == id) {
@@ -448,8 +469,19 @@ pub fn start() -> Fallible<()> {
         }
         app.tray = app.tray(NIM_ADD);
         let hidden = app.tray && args.iter().any(|a| a == "--tray");
+        let interrupted = app.data.join("restore-profile.txt").exists();
+        if interrupted {
+            app.say(true,"Предыдущая проверка была прервана. Нажмите «Включить обход», чтобы вернуть выбранный профиль.".into());
+        } else if hidden && !app.background && app.opts["rustTrayConnect"] == true {
+            if let Err(e) = app.launch("start", false) {
+                app.say(true, e);
+            }
+        } else if !hidden && !app.layout.welcomed && !app.data.join("workspace.json").exists() {
+            app.goto("welcome");
+            app.arrange();
+        }
         APP.with(|cell| *cell.borrow_mut() = Some(app));
-        if !hidden {
+        if !hidden || interrupted {
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
         }

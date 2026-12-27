@@ -9,8 +9,42 @@ use std::fmt::Write;
 pub struct Snapshot {
     pub created: String,
     pub version: String,
+    #[serde(deserialize_with = "unique_settings")]
     pub settings: Value,
     pub lists: [String; 4],
+}
+
+// serde_json::Value normally keeps the last duplicate property. The WPF reader rejects
+// duplicates. Check the original spelling and case variants before normalizing enum names.
+fn unique_settings<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+    struct Fields;
+    #[derive(Deserialize)]
+    struct Alert(#[serde(deserialize_with = "unique_settings")] Value);
+    impl<'de> Visitor<'de> for Fields {
+        type Value = Value;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("settings object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Value, A::Error> {
+            let mut fields = serde_json::Map::new();
+            let mut seen = std::collections::BTreeSet::new();
+            while let Some(key) = input.next_key::<String>()? {
+                if !seen.insert(key.to_ascii_lowercase()) {
+                    return Err(A::Error::custom("Duplicate setting"));
+                }
+                let value = if key.eq_ignore_ascii_case("sensorAlerts") {
+                    let alerts = input.next_value::<Vec<Alert>>()?;
+                    Value::Array(alerts.into_iter().map(|alert| alert.0).collect())
+                } else {
+                    input.next_value::<Value>()?
+                };
+                fields.insert(key, value);
+            }
+            Ok(Value::Object(fields))
+        }
+    }
+    input.deserialize_map(Fields)
 }
 
 #[derive(Deserialize)]
@@ -84,8 +118,11 @@ pub fn encode(snapshot: &Snapshot) -> Report {
 }
 
 pub fn decode(bytes: &[u8]) -> ResultOf<Snapshot> {
+    if bytes.len() as u64 > files::LIMIT {
+        return Err("Размер копии больше 16 МиБ.".into());
+    }
     let text = files::text(bytes)?;
-    let archive: Envelope =
+    let mut archive: Envelope =
         serde_json::from_str(text).map_err(|_| "Неверная структура резервной копии.")?;
     if archive.format != 1 {
         return Err("Неизвестная версия резервной копии.".into());
@@ -102,43 +139,9 @@ pub fn decode(bytes: &[u8]) -> ResultOf<Snapshot> {
     if !archive.sha256.eq_ignore_ascii_case(&format!("{digest:X}")) {
         return Err("SHA-256 не совпадает. Копия отклонена.".into());
     }
+    crate::settings::canonical_fields(&mut archive.data.settings);
     validate(&archive.data)?;
     Ok(archive.data)
-}
-
-fn ports(text: &str) -> bool {
-    text.split(',').all(|part| {
-        let mut bounds = part.split('-').map(|s| s.trim().parse::<u16>());
-        let Some(Ok(start)) = bounds.next() else {
-            return false;
-        };
-        let end = bounds.next().unwrap_or(Ok(start));
-        start != 0 && end.is_ok_and(|n| n >= start) && bounds.next().is_none()
-    })
-}
-
-fn address(text: &str, ip: bool) -> bool {
-    if ip {
-        let (host, prefix) = text
-            .split_once('/')
-            .map_or((text, None), |(a, b)| (a, Some(b)));
-        let Ok(addr) = host.parse::<std::net::IpAddr>() else {
-            return false;
-        };
-        return prefix.is_none_or(|p| {
-            p.parse::<u8>()
-                .is_ok_and(|v| v <= if addr.is_ipv4() { 32 } else { 128 })
-        });
-    }
-    let domain = text.trim_start_matches('^').trim_end_matches('.');
-    domain.len() <= 253
-        && domain.contains('.')
-        && domain.split('.').all(|s| {
-            !s.is_empty()
-                && s.len() <= 63
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-        })
 }
 
 // V1 is shared with the WPF client. Machine-local extensions stay in settings.json.
@@ -176,7 +179,7 @@ fn valid_setting(key: &str, value: &Value) -> bool {
         "startup" => matches!(text, "Disabled" | "Tray" | "TrayAndConnect"),
         "ipSet" => matches!(text, "None" | "Loaded" | "Any"),
         "gameFilter" => matches!(text, "Disabled" | "TcpAndUdp" | "Tcp" | "Udp"),
-        "tcpPorts" | "udpPorts" => ports(text),
+        "tcpPorts" | "udpPorts" => crate::settings::valid_ports(text),
         "discordFake" | "gameFake" => {
             text.ends_with(".bin")
                 && text.len() <= 255
@@ -189,7 +192,8 @@ fn valid_setting(key: &str, value: &Value) -> bool {
         | "advancedTools" | "overheatAlert" => value.is_boolean(),
         "sensorAlerts" => value.as_array().is_some_and(|alerts| {
             alerts.iter().all(|v| {
-                v["sensorId"].as_str().is_some_and(|s| !s.trim().is_empty())
+                v.as_object().is_some_and(|o| o.len() == 2)
+                    && v["sensorId"].as_str().is_some_and(|s| !s.trim().is_empty())
                     && v["above"]
                         .as_f64()
                         .is_some_and(|n| n.abs() <= 1_000_000_000.0)
@@ -205,7 +209,7 @@ pub fn validate(snapshot: &Snapshot) -> ResultOf<()> {
         || !snapshot
             .version
             .split('.')
-            .all(|s| s.parse::<u32>().is_ok())
+            .all(|s| s.bytes().all(|c| c.is_ascii_digit()) && s.parse::<i32>().is_ok())
     {
         return Err("Неверная дата или версия резервной копии.".into());
     }
@@ -219,14 +223,7 @@ pub fn validate(snapshot: &Snapshot) -> ResultOf<()> {
         }
     }
     for (i, content) in snapshot.lists.iter().enumerate() {
-        if content.contains('\0')
-            || content
-                .lines()
-                .map(str::trim)
-                .any(|s| !s.is_empty() && !s.starts_with('#') && !address(s, i >= 2))
-        {
-            return Err(format!("Проверьте адреса в списке №{}.", i + 1));
-        }
+        crate::settings::validate_list_content(i, content)?;
     }
     Ok(())
 }

@@ -180,6 +180,12 @@ fn measurement(xml: &str, expected: &str, block: u64, write: bool) -> Report {
         .split("<TimeSpan>")
         .find(|s| s.contains("<TestTimeSeconds>"))
         .ok_or("Нет измерений DiskSpd.")?;
+    if span.matches("<Thread>").count() != 1
+        || span.matches("<Target>").count() != 1
+        || xml.matches("<TestTimeSeconds>").count() != 1
+    {
+        return Err("Неоднозначный результат DiskSpd.".into());
+    }
     let duration = value(span, "TestTimeSeconds")?
         .parse::<f64>()
         .map_err(|_| "Некорректное время.")?;
@@ -188,8 +194,8 @@ fn measurement(xml: &str, expected: &str, block: u64, write: bool) -> Report {
     }
     let target = value(value(span, "Thread")?, "Target")?;
     let path = value(target, "Path")?
-        .replace("&amp;", "&")
-        .replace("&apos;", "'");
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
     if !path.eq_ignore_ascii_case(expected) {
         return Err("Отчёт получен для другого файла.".into());
     }
@@ -214,35 +220,85 @@ fn measurement(xml: &str, expected: &str, block: u64, write: bool) -> Report {
     if !latency.is_finite() || latency < 0.0 {
         return Err("Некорректная задержка.".into());
     }
+    let mut p95 = String::new();
+    for bucket in value(span, "Latency")?.split("<Bucket>").skip(1) {
+        if value(bucket, "Percentile")?.parse::<f64>() == Ok(95.0) {
+            let time = value(bucket, &format!("{mode}Milliseconds"))?
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or("Недостоверная задержка P95.")?;
+            p95 = format!(" · P95 {time:.3} мс");
+            break;
+        }
+    }
     Ok(format!(
-        "{label}: {:.1} МиБ/с · {:.0} IOPS · {:.3} мс",
+        "{label}: {:.1} МиБ/с · {:.0} IOPS · {:.3} мс{p95}",
         bytes as f64 / 1048576.0 / duration,
         ops as f64 / duration,
         latency
     ))
 }
+fn options(input: &str) -> Result<(&Path, u64, u32, u32), String> {
+    let parts: Vec<_> = input.split('|').map(str::trim).collect();
+    let path = Path::new(parts[0].trim_matches('"'));
+    match parts.as_slice() {
+        [_] => Ok((path, 256, 5, 1)),
+        [_, size, seconds, repeats] => {
+            let size = size
+                .parse()
+                .ok()
+                .filter(|n| matches!(n, 256 | 1024 | 4096))
+                .ok_or("Размер файла — 256, 1024 или 4096 МиБ.")?;
+            let seconds = seconds
+                .parse()
+                .ok()
+                .filter(|n| (1..=10).contains(n))
+                .ok_or("Укажите 1–10 секунд.")?;
+            let repeats = repeats
+                .parse()
+                .ok()
+                .filter(|n| (1..=3).contains(n))
+                .ok_or("Укажите 1–3 прохода.")?;
+            Ok((path, size, seconds, repeats))
+        }
+        _ => Err(r"Введите путь или путь|МиБ|секунды|проходы.".into()),
+    }
+}
 pub(super) fn benchmark(action: &str, input: &str, ctx: &Context) -> Report {
-    let root = Path::new(input.trim_matches('"'));
+    let (root, size, seconds, repeats) = options(input)?;
     files::folder(root, false)?;
-    if free_space(root)? < 1280 * 1024 * 1024 {
-        return Err("Требуется не менее 1,25 ГиБ свободного места.".into());
+    if free_space(root)? < (size + 1024) * 1024 * 1024 {
+        return Err(format!(
+            "Требуется не менее {} МиБ свободного места.",
+            size + 1024
+        ));
     }
     let (_lock, binary) = verified_binary(ctx)?;
     let path = root.join(format!("x2-test-{}-{}.tmp", std::process::id(), stamp()));
-    let mut f = File::create_new(&path).map_err(io)?;
+    let mut open = OpenOptions::new();
+    open.create_new(true).read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Allow DiskSpd to read/write the owned file but prevent renames throughout the run.
+        open.share_mode(3);
+    }
+    let mut f = open.open(&path).map_err(io)?;
     let cleanup = TestFile(path.clone());
     let mut block = vec![0u8; 1048576];
     for (i, b) in block.iter_mut().enumerate() {
         *b = (i.wrapping_mul(1337) ^ (i >> 6)) as u8;
     }
     let result = (|| -> Report {
-        for _ in 0..256 {
+        for _ in 0..size {
             check(ctx)?;
             f.write_all(&block).map_err(io)?;
         }
         f.sync_all().map_err(io)?;
-        let mut report =
-            vec!["DiskSpd 2.3 · временный файл 256 МиБ · прямой ввод-вывод".to_owned()];
+        let mut report = vec![format!(
+            "DiskSpd 2.3 · {size} МиБ · {seconds} с на замер · прямой ввод-вывод"
+        )];
         for (profile, bytes, queue) in [
             ("seq", 1048576, 1),
             ("seq", 1048576, 8),
@@ -261,27 +317,33 @@ pub(super) fn benchmark(action: &str, input: &str, ctx: &Context) -> Report {
                 },
                 files::bytes(bytes)
             ));
-            for write in [false, true] {
-                check(ctx)?;
-                if free_space(root)? < 128 * 1024 * 1024 {
-                    return Err("На диске заканчивается место.".into());
+            for pass in 1..=repeats {
+                if repeats > 1 {
+                    report.push(format!("Проход {pass}/{repeats}"));
                 }
-                files::verified_path(&path)?;
-                let mut cmd = Command::new(&binary);
-                cmd.current_dir(command::system_dir()?)
-                    .arg(format!("-b{bytes}"))
-                    .arg(format!("-o{queue}"))
-                    .args(["-t1", "-d5", "-W0", "-C0", "-Su", "-L", "-Rxml", "-n"]);
-                if profile == "random" {
-                    cmd.arg("-r4K");
+                for write in [false, true] {
+                    check(ctx)?;
+                    if free_space(root)? < 128 * 1024 * 1024 {
+                        return Err("На диске заканчивается место.".into());
+                    }
+                    files::verified_path(&path)?;
+                    let mut cmd = Command::new(&binary);
+                    cmd.current_dir(command::system_dir()?)
+                        .arg(format!("-b{bytes}"))
+                        .arg(format!("-o{queue}"))
+                        .arg(format!("-d{seconds}"))
+                        .args(["-t1", "-W0", "-C0", "-Su", "-L", "-Rxml", "-n"]);
+                    if profile == "random" {
+                        cmd.arg("-r4K");
+                    }
+                    if write {
+                        cmd.args(["-w100", "-Z16M"]);
+                    } else {
+                        cmd.arg("-w0");
+                    }
+                    let xml = command::execute(cmd.arg(&path), ctx, 30, false)?;
+                    report.push(measurement(&xml, &path.to_string_lossy(), bytes, write)?);
                 }
-                if write {
-                    cmd.args(["-w100", "-Z16M"]);
-                } else {
-                    cmd.arg("-w0");
-                }
-                let xml = command::execute(cmd.arg(&path), ctx, 30, false)?;
-                report.push(measurement(&xml, &path.to_string_lossy(), bytes, write)?);
             }
         }
         Ok(report.join("\n"))
@@ -312,9 +374,34 @@ mod tests {
         assert!(nvme_report(&page[..120]).is_none());
     }
     #[test]
+    fn disk_options_are_bounded() {
+        assert_eq!(options("folder").unwrap(), (Path::new("folder"), 256, 5, 1));
+        assert_eq!(
+            options("folder | 4096 | 10 | 3").unwrap(),
+            (Path::new("folder"), 4096, 10, 3)
+        );
+        for value in [
+            "a|128|1|1",
+            "a|256|0|1",
+            "a|256|1|4",
+            "a|256|1|1|more",
+            "a|256|11|1",
+        ] {
+            assert!(options(value).is_err());
+        }
+    }
+    #[test]
     fn diskspd_rejects_mixed_and_foreign_results() {
         let data = "<TimeSpan><TestTimeSeconds>5</TestTimeSeconds><Thread><Target><Path>disk</Path><ReadBytes>40960</ReadBytes><ReadCount>10</ReadCount><WriteCount>0</WriteCount></Target></Thread><Latency><AverageReadMilliseconds>0.15</AverageReadMilliseconds></Latency></TimeSpan>";
         assert!(measurement(data, "disk", 4096, false).is_ok());
+        let p=data.replace("</Latency>","<Bucket><Percentile>95.0</Percentile><ReadMilliseconds>0.431</ReadMilliseconds></Bucket></Latency>");
+        assert!(
+            measurement(&p, "disk", 4096, false)
+                .unwrap()
+                .contains("P95 0.431")
+        );
+        assert!(measurement(&p.replace("0.431", "NaN"), "disk", 4096, false).is_err());
+        assert!(measurement(&data.repeat(2), "disk", 4096, false).is_err());
         assert!(measurement(data, "file", 4096, false).is_err());
         assert!(measurement(data, "disk", 8192, false).is_err());
         assert!(measurement(&data.replace("Count>0", "Count>2"), "disk", 4096, false).is_err());

@@ -90,6 +90,15 @@ pub(super) fn drivers(action: &str, input: &str, ctx: &Context) -> Report {
         {
             return Err("Выберите один локальный файл INF из резервной копии.".into());
         }
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(1);
+        }
+        let _inf = options.open(path).map_err(io)?;
+        files::verified_path(path)?;
         command::execute(
             cmd.arg("/add-driver").arg(path).arg("/install"),
             ctx,
@@ -245,7 +254,7 @@ pub(super) fn packages(action: &str, input: &str, ctx: &Context) -> Report {
     for id in ids {
         if ctx.cancelled() {
             results.push("Очередь остановлена.".into());
-            break;
+            return Err(results.join("\n"));
         }
         let mut cmd = make();
         cmd.args([
@@ -264,7 +273,7 @@ pub(super) fn packages(action: &str, input: &str, ctx: &Context) -> Report {
                 results.push(format!(
                     "{id} · ошибка: {e}\nОставшиеся пакеты не изменены."
                 ));
-                break;
+                return Err(results.join("\n"));
             }
         }
     }
@@ -388,13 +397,40 @@ pub(super) fn tray(action: &str, ctx: &Context) -> Report {
             .to_str()
             .ok_or("Не удалось определить путь программы.")?,
     )?;
-    command::ps(
+    let output = command::ps(
         include_str!("queries/tray.ps1"),
-        action,
+        if action == "tray-connect" {
+            "tray-on"
+        } else {
+            action
+        },
         &command,
         action != "tray-status",
         ctx,
-    )
+    )?;
+    if action == "tray-status" {
+        let mode = crate::settings::load(&ctx.data)
+            .ok()
+            .is_some_and(|v| v["rustTrayConnect"] == true);
+        return Ok(format!(
+            "{output}\nПодключение при запуске в трее · {}",
+            if mode {
+                "включено"
+            } else {
+                "выключено"
+            }
+        ));
+    }
+    crate::settings::change(
+        &ctx.data,
+        "rustTrayConnect",
+        serde_json::json!(action == "tray-connect"),
+    )?;
+    if action == "tray-connect" {
+        Ok("Клиент запустится в трее и попробует подключить текущий профиль. Для работы драйвера требуются права администратора.".into())
+    } else {
+        Ok(output)
+    }
 }
 
 #[cfg(test)]

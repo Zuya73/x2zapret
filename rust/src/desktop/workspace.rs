@@ -1,0 +1,285 @@
+use super::*;
+use windows_sys::Win32::{
+    Storage::FileSystem::GetDiskFreeSpaceExW,
+    System::{
+        SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX},
+        Threading::GetSystemTimes,
+    },
+};
+pub(super) const CARDS: [(&str, &str, &str, &str); 6] = [
+    ("quick", "Автоподбор профиля", "Tests", "\u{e945}"),
+    (
+        "profile",
+        "Диагностика подключения",
+        "Diagnostics",
+        "\u{e9d9}",
+    ),
+    ("telegram", "Telegram Desktop", "Settings", "\u{e724}"),
+    ("live", "Мониторинг ПК", "sensors", "\u{e9d2}"),
+    ("drives", "Свободное место", "disk", "\u{eda2}"),
+    ("favorites", "Избранные инструменты", "Tools", "\u{e734}"),
+];
+pub(super) const CHANNELS: [&str; 6] = [
+    "Ошибки",
+    "Обновления",
+    "Датчики",
+    "Накопители",
+    "Инструменты",
+    "Резервные копии",
+];
+pub(super) fn clock() -> String {
+    let mut t = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut t) };
+    format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond)
+}
+pub(super) fn load(data: &std::path::Path) -> Layout {
+    let mut l = Layout::load(data);
+    let mut seen = std::collections::BTreeSet::new();
+    l.visible_cards
+        .retain(|v| CARDS.iter().any(|c| c.0 == v) && seen.insert(v.clone()));
+    if l.visible_cards.is_empty() {
+        l.visible_cards = vec!["quick".into(), "profile".into(), "telegram".into()];
+    }
+    l
+}
+#[derive(Default)]
+pub(super) struct Metrics {
+    prev: Option<(u64, u64)>,
+    stamp: Option<Instant>,
+    live: String,
+    storage: String,
+}
+impl Metrics {
+    fn sample(&mut self, drives: bool) {
+        unsafe {
+            if drives
+                && self
+                    .stamp
+                    .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
+            {
+                self.stamp = Some(Instant::now());
+                let mut free = 0;
+                let mut total = 0;
+                let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+                if GetDiskFreeSpaceExW(
+                    wide(&format!("{drive}\\")).as_ptr(),
+                    &mut free,
+                    &mut total,
+                    null_mut(),
+                ) != 0
+                {
+                    self.storage =
+                        format!("{drive}  ·  свободно {} из {} ГиБ", free >> 30, total >> 30)
+                } else {
+                    self.storage = "Нет данных о системном диске".into()
+                }
+            }
+            let mut mem = MEMORYSTATUSEX {
+                dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+                ..Default::default()
+            };
+            let mut idle = FILETIME::default();
+            let mut kernel = idle;
+            let mut user = idle;
+            let value = |v: FILETIME| ((v.dwHighDateTime as u64) << 32) | v.dwLowDateTime as u64;
+            if GetSystemTimes(&mut idle, &mut kernel, &mut user) != 0
+                && GlobalMemoryStatusEx(&mut mem) != 0
+            {
+                let total = value(kernel) + value(user);
+                let cpu = self.prev.and_then(|(old, i)| {
+                    let delta = total.checked_sub(old)?;
+                    let busy = delta.saturating_sub(value(idle).saturating_sub(i));
+                    (delta > 0).then(|| format!("{}%", (100. * busy as f64 / delta as f64).round()))
+                });
+                self.prev = Some((total, value(idle)));
+                self.live = format!(
+                    "CPU  {}     ·     ОЗУ  {}%\nОткрыть датчики и графики",
+                    cpu.unwrap_or_else(|| "…".into()),
+                    mem.dwMemoryLoad
+                );
+            }
+        }
+    }
+}
+impl App {
+    pub(super) fn refresh_metrics(&mut self) {
+        let relevant = self.page == "Home"
+            && self
+                .layout
+                .visible_cards
+                .iter()
+                .skip(self.offset)
+                .take(2)
+                .any(|s| matches!(s.as_str(), "live" | "drives"));
+        if relevant && unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(self.hwnd) == 0 } {
+            self.metrics
+                .sample(self.layout.visible_cards.iter().any(|v| v == "drives"));
+            self.dirty();
+        }
+    }
+    pub(super) fn cards(&self, c: &mut Canvas, x: i32, col: i32, h: i32) {
+        let Style {
+            card,
+            line,
+            raised,
+            ink,
+            muted,
+            ..
+        } = c.style;
+        let keys = &self.layout.visible_cards;
+        let pages = keys.len().div_ceil(2);
+        let y = 382;
+        for (i, key) in keys.iter().skip(self.offset).take(2).enumerate() {
+            let Some(&(id, title, page, icon)) = CARDS.iter().find(|c| c.0 == key) else {
+                continue;
+            };
+            let b = x + (col + 12) * i as i32;
+            let a = Area(
+                b,
+                y,
+                col,
+                (h - y - if pages > 1 { 102 } else { 61 }).min(193),
+            );
+            c.hit(
+                a,
+                match id {
+                    "telegram" => Cmd::Run("telegram"),
+                    "favorites" => Cmd::Favorites,
+                    _ => Cmd::Page(page),
+                },
+            );
+            c.panel(a, 16, draw::blend(card, raised, c.heat), line);
+            let inset = if a.3 < 165 { 12 } else { 20 };
+            c.panel(Area(b + inset, y + inset, 34, 34), 9, card, line);
+            c.text(Area(b + inset, y + inset, 34, 34), icon, 17, ink, 10);
+            c.text(
+                Area(b + col - 49, y + inset, 34, 34),
+                "\u{e72a}",
+                14,
+                muted,
+                10,
+            );
+            c.text(
+                Area(b + inset, y + inset + 41, col - 2 * inset, 26),
+                title,
+                17,
+                ink,
+                1,
+            );
+            let sub = match id {
+                "profile" => format!(
+                    "{}  ·  Проверка файлов и службы",
+                    connection::selected(&self.opts).name
+                ),
+                "telegram" => "Запустить TG WS Proxy для Telegram Desktop.".into(),
+                "live" => self.metrics.live.clone(),
+                "drives" => self.metrics.storage.clone(),
+                "favorites" => {
+                    if self.layout.favorites.is_empty() {
+                        "Выберите звёздочку рядом с инструментом.".into()
+                    } else {
+                        self.layout
+                            .favorites
+                            .iter()
+                            .filter_map(|s| catalog::find(s))
+                            .map(|e| e.title)
+                            .collect::<Vec<_>>()
+                            .join("   ·   ")
+                    }
+                }
+                _ => "Сравните профили и выберите подходящий для своей сети.".into(),
+            };
+            c.text(
+                Area(b + inset, y + inset + 73, col - 2 * inset, a.3 - inset - 80),
+                &sub,
+                14,
+                muted,
+                4,
+            );
+        }
+        if pages > 1 {
+            let mid = x + col + 6;
+            let y = (y + 205).min(h - 89);
+            c.button(Area(mid - 101, y, 52, 30), "←", Cmd::Next(-1), false);
+            c.text(
+                Area(mid - 46, y, 92, 30),
+                &format!("{}  /  {pages}", self.offset / 2 + 1),
+                13,
+                muted,
+                2,
+            );
+            c.button(Area(mid + 49, y, 52, 30), "→", Cmd::Next(1), false);
+        }
+    }
+    pub(super) fn edit_cards(&self, c: &mut Canvas, x: i32, width: i32) {
+        c.text(
+            Area(x, 80, width, 38),
+            "Выберите карточки и задайте их порядок на главной странице.",
+            14,
+            c.style.muted,
+            0,
+        );
+        let list = &self.layout.visible_cards;
+        for (i, (id, title, _, _)) in CARDS.iter().enumerate() {
+            let position = list.iter().position(|v| v == id);
+            let y = 130 + i as i32 * 58;
+            let prefix = position.map_or("Выкл.".into(), |pos| format!("{:02}", pos + 1));
+            c.button(
+                Area(x, y, width - 110, 46),
+                &format!("{prefix}   ·   {title}"),
+                Cmd::Card(id),
+                position.is_some(),
+            );
+            if let Some(pos) = position {
+                if pos > 0 {
+                    c.button(
+                        Area(x + width - 100, y, 46, 46),
+                        "↑",
+                        Cmd::MoveCard(pos, pos - 1),
+                        false,
+                    )
+                }
+                if pos + 1 < list.len() {
+                    c.button(
+                        Area(x + width - 48, y, 46, 46),
+                        "↓",
+                        Cmd::MoveCard(pos, pos + 1),
+                        false,
+                    )
+                }
+            }
+        }
+    }
+    pub(super) fn notice(&mut self, id: &str, bad: bool, text: &str) {
+        let category = if bad {
+            CHANNELS[0]
+        } else {
+            match id {
+                "updates" => CHANNELS[1],
+                "sensors" => CHANNELS[2],
+                "disk" | "smart" | "space" => CHANNELS[3],
+                "backups" => CHANNELS[5],
+                _ => CHANNELS[4],
+            }
+        };
+        let msg: String = text.chars().take(800).collect();
+        if self.layout.muted.iter().any(|k| k == category)
+            || self
+                .notices
+                .iter()
+                .rev()
+                .take_while(|r| r.0.elapsed() < Duration::from_secs(120))
+                .any(|r| r.1 == category && r.2.get(9..) == Some(msg.as_str()))
+        {
+            return;
+        }
+        if self.notices.len() >= 100 {
+            self.notices.remove(0);
+        }
+        self.notices
+            .push((Instant::now(), category, format!("{} {msg}", clock())));
+        if self.page != "notifications" {
+            self.unread = (self.unread + 1).min(100);
+        }
+    }
+}

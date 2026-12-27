@@ -1,4 +1,5 @@
 use crate::api::{Context, Report};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
@@ -31,9 +32,18 @@ pub(super) fn read(input: &str, ctx: &Context) -> Report {
 }
 
 // PresentMon writes one frame per line. Quoted commas and doubled quotes may occur in application names.
-fn fields(line: &str, sep: char) -> Result<Vec<String>, String> {
+fn fields(line: &str, sep: char) -> Result<Vec<Cow<'_, str>>, String> {
     if line.len() > 65536 {
         return Err("Слишком длинная строка CSV.".into());
+    }
+    // Ordinary unquoted captures have millions of cells. Borrow them from the input.
+    if !line.contains('"') {
+        let row: Vec<_> = line.split(sep).take(257).map(Cow::Borrowed).collect();
+        return if row.len() <= 256 {
+            Ok(row)
+        } else {
+            Err("Слишком много столбцов CSV.".into())
+        };
     }
     let mut quoted = false;
     let mut chars = line.chars().peekable();
@@ -48,8 +58,8 @@ fn fields(line: &str, sep: char) -> Result<Vec<String>, String> {
                 quoted = !quoted;
             }
         } else if c == sep && !quoted {
-            row.push(std::mem::take(&mut field));
-            if row.len() > 256 {
+            row.push(Cow::Owned(std::mem::take(&mut field)));
+            if row.len() >= 256 {
                 return Err("Слишком много столбцов CSV.".into());
             }
         } else {
@@ -59,11 +69,11 @@ fn fields(line: &str, sep: char) -> Result<Vec<String>, String> {
     if quoted {
         return Err("Незакрытые кавычки в CSV.".into());
     }
-    row.push(field);
+    row.push(Cow::Owned(field));
     Ok(row)
 }
 
-fn parse(text: &str, ctx: &Context) -> Report {
+pub(super) fn parse(text: &str, ctx: &Context) -> Report {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let first = lines.next().ok_or("Пустая таблица.")?;
     let sep = if first.contains(';') { ';' } else { ',' };
@@ -81,7 +91,7 @@ fn parse(text: &str, ctx: &Context) -> Report {
         index("ProcessID"),
         index("SwapChainAddress"),
     ];
-    let mut groups = BTreeMap::<[String; 3], Vec<f64>>::new();
+    let mut groups = BTreeMap::<[Cow<'_, str>; 3], Vec<f64>>::new();
     let mut skipped = 0;
     for (i, line) in lines.enumerate() {
         if ctx.cancelled() {
@@ -95,7 +105,12 @@ fn parse(text: &str, ctx: &Context) -> Report {
             skipped += 1;
             continue;
         }
-        let value = cells[duration].trim().replace(',', ".");
+        let value = cells[duration].trim();
+        let value = if sep == ';' && value.contains(',') {
+            Cow::Owned(value.replace(',', "."))
+        } else {
+            Cow::Borrowed(value)
+        };
         let Some(ms) = value
             .parse::<f64>()
             .ok()
@@ -104,16 +119,8 @@ fn parse(text: &str, ctx: &Context) -> Report {
             skipped += 1;
             continue;
         };
-        let key = keys.map(|i| {
-            i.map(|idx| {
-                cells[idx]
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(256)
-                    .collect()
-            })
-            .unwrap_or_default()
-        });
+        // Never truncate stream identity. Shorten only the label for display.
+        let key = keys.map(|index| index.map(|i| cells[i].clone()).unwrap_or_default());
         groups.entry(key).or_default().push(ms);
         if groups.len() > 512 {
             return Err("Слишком много потоков. Выберите запись одной игры.".into());
@@ -133,15 +140,30 @@ fn parse(text: &str, ctx: &Context) -> Report {
             return Err("Импорт отменён.".into());
         }
         let short = name.rsplit(['\\', '/']).next().unwrap_or("");
-        let label = [short, pid.as_str(), chain.as_str()]
+        let label = [short, pid.as_ref(), chain.as_ref()]
             .into_iter()
+            .map(|s| {
+                s.chars()
+                    .filter(|c| !c.is_control())
+                    .take(256)
+                    .collect::<String>()
+            })
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
         let count = times.len();
         let slow = times.iter().filter(|&&v| v > 1000. / 30.).count();
-        let graph = if i < 8 { peaks(&times) } else { String::new() };
-        times.sort_unstable_by(|a, b| b.total_cmp(a));
+        let graph = peaks(&times);
+        // Only the slowest 1% and 0.1% need partitioning. Avoid sorting all frames.
+        let maximum = times.iter().copied().fold(0., f64::max);
+        if count >= 100 {
+            let one = count.div_ceil(100);
+            times.select_nth_unstable_by(one - 1, |a, b| b.total_cmp(a));
+            if count >= 1000 {
+                times[..one]
+                    .select_nth_unstable_by(count.div_ceil(1000) - 1, |a, b| b.total_cmp(a));
+            }
+        }
         let fps = |n: usize| 1000. * n as f64 / times[..n].iter().sum::<f64>();
         let low = |scale| {
             if count >= scale {
@@ -151,10 +173,8 @@ fn parse(text: &str, ctx: &Context) -> Report {
             }
         };
         let avg = fps(count);
-        result.push_str(&format!("\nПоток {}  {label}\n{count} кадров · средний FPS {avg:.1} · 1% low {} · 0,1% low {}\nМаксимум {:.2} мс · дольше 33,3 мс — {slow}\n",i+1,low(100),low(1000),times[0]));
-        if i < 8 {
-            result.push_str(&format!("Пики времени кадра по порядку\n{graph}\n"));
-        }
+        result.push_str(&format!("\nПоток {}  {label}\n{count} кадров · средний FPS {avg:.1} · 1% low {} · 0,1% low {}\nМаксимум {:.2} мс · дольше 33,3 мс — {slow}\n",i+1,low(100),low(1000),maximum));
+        result.push_str(&format!("Пики времени кадра по порядку\n{graph}\n"));
         if count >= 100 && fps(count.div_ceil(100)) < avg * 0.65 {
             result.push_str(
                 "Есть просадки. Сравните с нагрузкой CPU/GPU и повторите без фоновых загрузок.\n",
@@ -200,6 +220,17 @@ mod tests {
         let s = parse(&text, &context()).unwrap();
         assert!(s.contains("FPS 98.0") && s.contains("1% low 33.3") && s.contains("0,1% low 8.3"));
         assert!(s.contains('█'));
+    }
+    #[test]
+    fn all_streams_get_a_plot_and_keep_full_identity() {
+        let prefix = "x".repeat(300);
+        let mut csv = String::from("Application,FrameTime\n");
+        for i in 0..10 {
+            csv.push_str(&format!("{prefix}\\game{i}.exe,10\n"));
+        }
+        let result = parse(&csv, &context()).unwrap();
+        assert_eq!(result.matches("Пики времени").count(), 10);
+        assert!(result.contains("game9.exe") && !result.contains(&prefix));
     }
     #[test]
     fn rejects_bad_csv() {

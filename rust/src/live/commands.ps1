@@ -5,6 +5,13 @@ function Connections {
     Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' -and ($_.IPv4DefaultGateway -or $_.IPv6DefaultGateway) }
 }
 switch ($mode) {
+    'gateways' {
+        foreach ($adapter in (Connections)) {
+            $routers=@($adapter.IPv4DefaultGateway.NextHop,$adapter.IPv6DefaultGateway.NextHop) | Where-Object { $_ }
+            Write-Output ('@'+$adapter.InterfaceIndex+' · '+$adapter.InterfaceAlias+' · '+($routers -join ', '))
+        }
+        'Добавьте @индекс после адреса и длительности, например 1.1.1.1 15 @3 для своего интервала. Без индекса шлюз выбирается по маршруту. @0 отключает сравнение.'
+    }
     'resolve' {
         $watch=[Diagnostics.Stopwatch]::StartNew()
         $addresses=@([Net.Dns]::GetHostAddresses($arg) | ForEach-Object IPAddressToString)
@@ -12,7 +19,9 @@ switch ($mode) {
         'Учитывается кэш Windows. Ответ DNS не подтверждает доступность сайта.'
     }
     'route' {
-        $ip=[Net.Dns]::GetHostAddresses($arg) | Select-Object -First 1
+        $ips=@([Net.Dns]::GetHostAddresses($arg))
+        $ip=$ips | Where-Object AddressFamily -eq InterNetwork | Select-Object -First 1
+        if (!$ip) { $ip=$ips | Select-Object -First 1 }
         if (!$ip) { throw 'Не удалось определить адрес.' }
         $ping=[Net.NetworkInformation.Ping]::new()
         try {
@@ -96,18 +105,45 @@ switch ($mode) {
                 } catch {}
             }
         }
-        $baseline=@{}
-        foreach ($nic in (Counters)) { $baseline[$nic.Id]=$nic }
-        if (!$baseline.Count) { throw 'Нет активных сетевых адаптеров.' }
         $clock=[Diagnostics.Stopwatch]::StartNew()
-        if ($mode -eq 'minute') { Start-Sleep -Seconds 60 } else { Start-Sleep -Seconds 5 }
-        foreach ($nic in (Counters)) {
-            $old=$baseline[$nic.Id]
-            if (!$old -or $nic.Rx -lt $old.Rx -or $nic.Tx -lt $old.Tx) { Write-Output ($nic.Name+' · счётчики сброшены'); continue }
-            $down=($nic.Rx-$old.Rx)/1e6
-            $up=($nic.Tx-$old.Tx)/1e6
-            $time=$clock.Elapsed.TotalSeconds
-            Write-Output ('{0} · приём {1:F2} МБ ({2:F2} Мбит/с) · отдача {3:F2} МБ ({4:F2} Мбит/с) · ошибки {5}' -f $nic.Name,$down,($down*8/$time),$up,($up*8/$time),($nic.Errors-$old.Errors))
+        $limit=if ($mode -eq 'minute') { 60 } else { 5 }
+        $stats=@{}
+        $previous=@{}
+        for ($tick=0; $tick -le $limit; $tick++) {
+            $wait=$tick*1000-$clock.ElapsedMilliseconds
+            if ($wait -gt 0) { [Threading.Thread]::Sleep([int]$wait) }
+            $snapshot=@{}
+            foreach ($nic in (Counters)) { $snapshot[$nic.Id]=$nic }
+            $now=$clock.Elapsed.TotalSeconds
+            if (!$snapshot.Count -and !$tick) { throw 'Нет активных сетевых адаптеров.' }
+            foreach ($nic in $snapshot.Values) {
+                if (!$stats.ContainsKey($nic.Id)) {
+                    $stats[$nic.Id]=@{ Name=$nic.Name; Time=0.0; Down=0.0; Up=0.0; PeakDown=0.0; PeakUp=0.0; Errors=0L; Resets=0 }
+                }
+                $row=$stats[$nic.Id]
+                $old=$previous[$nic.Id]
+                if (!$old) { continue }
+                if ($nic.Rx -lt $old.Rx -or $nic.Tx -lt $old.Tx -or $nic.Errors -lt $old.Errors) {
+                    $row.Resets++
+                    continue
+                }
+                $elapsed=$now-$lastTime
+                if ($elapsed -le 0) { continue }
+                $down=($nic.Rx-$old.Rx)/1e6
+                $up=($nic.Tx-$old.Tx)/1e6
+                $row.Time+=$elapsed
+                $row.Down+=$down
+                $row.Up+=$up
+                $row.PeakDown=[math]::Max($row.PeakDown, $down*8/$elapsed)
+                $row.PeakUp=[math]::Max($row.PeakUp, $up*8/$elapsed)
+                $row.Errors+=($nic.Errors-$old.Errors)
+            }
+            $previous=$snapshot
+            $lastTime=$now
+        }
+        foreach ($row in ($stats.Values | Sort-Object Name)) {
+            if ($row.Time -le 0) { Write-Output ($row.Name+' · счётчики сброшены или адаптер отключился'); continue }
+            Write-Output ('{0} · {1:F1} с · приём {2:F2} МБ ({3:F2} Мбит/с, пик {4:F2}) · отдача {5:F2} МБ ({6:F2} Мбит/с, пик {7:F2}) · ошибки {8} · сбросы {9}' -f $row.Name,$row.Time,$row.Down,($row.Down*8/$row.Time),$row.PeakDown,$row.Up,($row.Up*8/$row.Time),$row.PeakUp,$row.Errors,$row.Resets)
         }
     }
 }

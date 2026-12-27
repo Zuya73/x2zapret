@@ -74,6 +74,7 @@ impl App {
                 frames += 1;
             }
         }
+        let performance = self.stress(&pages)?;
         self.goto("Tools");
         self.handle(Cmd::Star("pc"))?;
         if !Layout::load(&self.data)
@@ -111,8 +112,18 @@ impl App {
             confirmed: false,
             cancel: Default::default(),
         };
+        let guards = catalog::verify_contract(&ctx)?;
         let mut engine = Engine::default();
-        for key in ["service-on", "service-off", "start", "full"] {
+        for key in [
+            "service-on",
+            "service-off",
+            "start",
+            "stop",
+            "apply",
+            "quick",
+            "selected",
+            "full",
+        ] {
             if connection::run(&mut engine, key, &ctx).is_ok() {
                 return Err(format!("Не сработала защита {key}"));
             }
@@ -120,6 +131,7 @@ impl App {
         let status = connection::run(&mut engine, "service-status", &ctx)?;
         let maintenance = maintenance::smoke(&ctx, &zip)?;
         let live = x2zapret_rust::live::smoke(&ctx)?;
+        let system = x2zapret_rust::system::smoke(&ctx)?;
         let mut read_only = vec![];
         for (page, key) in [
             ("pc", "cpu"),
@@ -136,7 +148,7 @@ impl App {
         }
         fs::write(
             root.join("smoke.json"),
-            json!({"frames":frames,"pages":pages,"verified":verified,"nativeNavigation":true,"service":status,"maintenance":maintenance,"live":live,"readOnly":read_only,"version":VERSION})
+            json!({"frames":frames,"stress":performance,"commands":guards,"pages":pages,"verified":verified,"nativeNavigation":true,"service":status,"maintenance":maintenance,"live":live,"system":system,"readOnly":read_only,"version":VERSION})
                 .to_string(),
         )
         .map_err(err)?;

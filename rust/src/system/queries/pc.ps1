@@ -46,7 +46,7 @@ try { switch ($Category) {
             Row $d 'Максимальная частота по SMBIOS, МГц' $c.MaxClockSpeed
             Row $d 'Кэш L2' (FormatBytes ([double]$c.L2CacheSize * 1024)); Row $d 'Кэш L3' (FormatBytes ([double]$c.L3CacheSize * 1024))
         }
-        $warnings.Add('Здесь указана частота из сведений BIOS, а не текущая частота процессора. Текущая загрузка показана в верхней карточке.')
+        $warnings.Add('Здесь указана частота из сведений BIOS, а не текущая частота процессора. Текущую загрузку можно посмотреть в разделе «Датчики».')
     }
     'memory' {
         $types = @{20='DDR';21='DDR2';24='DDR3';26='DDR4';27='LPDDR';28='LPDDR2';29='LPDDR3';30='LPDDR4';34='DDR5';35='LPDDR5'}

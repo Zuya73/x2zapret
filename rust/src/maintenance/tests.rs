@@ -167,3 +167,214 @@ fn backups_reject_a_linked_destination() {
     assert!(backup::run("create", "", &ctx).is_err());
     fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn legacy_backup_numeric_values_are_normalized_only_after_integrity_check() {
+    use sha2::{Digest, Sha256};
+    let data = r#"{"created":"2026-12-27T14:00:00Z","version":"0.2.30","settings":{"IpSet":1,"GAMEFILTER":3,"Startup":0},"lists":["^foo.example.org","","",""]}"#;
+    let json = format!(
+        r#"{{"format":1,"data":{data},"sha256":"{:X}"}}"#,
+        Sha256::digest(data)
+    );
+    let normalized = archive::decode(json.as_bytes()).unwrap();
+    assert_eq!(normalized.settings["ipSet"], "Loaded");
+    assert_eq!(normalized.settings["gameFilter"], "Udp");
+    assert_eq!(normalized.settings["startup"], "Disabled");
+    assert!(archive::decode(json.replace("IpSet", "ipSet").as_bytes()).is_err());
+}
+
+#[test]
+fn corrupt_update_preferences_can_be_reset_without_losing_source() {
+    let ctx = temp();
+    let path = ctx.data.join("update-preferences.json");
+    fs::write(&path, br#"{"Channel":"Beta","future":42}"#).unwrap();
+    assert!(updates::run("status", "", &ctx).unwrap().contains("бета"));
+    updates::run("stable", "", &ctx).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(value["future"], 42);
+    fs::write(&path, b"{").unwrap();
+    assert!(updates::run("status", "", &ctx).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"{");
+    updates::run("stable", "", &ctx).unwrap();
+    assert!(
+        updates::run("status", "", &ctx)
+            .unwrap()
+            .contains("стабильный")
+    );
+    assert!(fs::read_dir(&ctx.data).unwrap().flatten().any(|e| {
+        e.file_name()
+            .to_string_lossy()
+            .starts_with("update-preferences.json.damaged-")
+            && fs::read(e.path()).unwrap() == b"{"
+    }));
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn rejected_imports_and_recovery_marker_leave_settings_lists_and_history_intact() {
+    let ctx = temp();
+    let dir = ctx.data.parent().unwrap();
+    let exported = dir.join("export.json");
+    backup::run("create", "", &ctx).unwrap();
+    backup::run("export", exported.to_str().unwrap(), &ctx).unwrap();
+    let imported = backup::run("import", exported.to_str().unwrap(), &ctx).unwrap();
+    let name = imported.lines().last().unwrap();
+    let list = ctx.data.join("lists/list-general-user.txt");
+    fs::write(&list, "current.example.org").unwrap();
+    fs::write(ctx.data.join("settings.json"), br#"{"theme":"Light"}"#).unwrap();
+    smoke_checks::backups(&ctx, &exported, name).unwrap();
+    assert_eq!(fs::read_to_string(&list).unwrap(), "current.example.org");
+    assert_eq!(backup::settings(&ctx).unwrap()["theme"], "Light");
+    backup::run("restore", name, &ctx).unwrap();
+    assert_eq!(backup::settings(&ctx).unwrap()["theme"], "Dark");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_safety_snapshot_blocks_restore_instead_of_discarding_current_files() {
+    let ctx = temp();
+    let original = backup::before_update(&ctx).unwrap();
+    let list = ctx.data.join("lists/list-general-user.txt");
+    let settings = ctx.data.join("settings.json");
+    let history = backup::run("history", "", &ctx).unwrap();
+    assert!(history.contains("BeforeUpdate"));
+    for (raw, domains) in [
+        (r#"{"theme":"Light"}"#, "invalid domain"),
+        ("{", "local.example.org"),
+        (r#"{"gameFilter":999}"#, "local.example.org"),
+    ] {
+        fs::write(&settings, raw).unwrap();
+        fs::write(&list, domains).unwrap();
+        assert!(backup::run("restore", &original, &ctx).is_err());
+        assert_eq!(fs::read_to_string(&list).unwrap(), domains);
+        assert_eq!(fs::read_to_string(&settings).unwrap(), raw);
+        assert_eq!(backup::run("history", "", &ctx).unwrap(), history);
+    }
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn incompatible_profile_or_missing_bin_prevents_partial_restore() {
+    let ctx = temp();
+    let settings = ctx.data.join("settings.json");
+    fs::write(
+        &settings,
+        br#"{"strategyId":"removed","discordFake":"removed.bin","theme":"Dark"}"#,
+    )
+    .unwrap();
+    let name = backup::before_update(&ctx).unwrap();
+    fs::write(&settings, br#"{"theme":"Light"}"#).unwrap();
+    let catalog = ctx.bundle.join("resources/catalogs/strategies.json");
+    for entries in [r#"[]"#, r#"[{"id":"general"}]"#] {
+        fs::write(&catalog, entries).unwrap();
+        for action in ["compare", "restore"] {
+            assert!(backup::run(action, &name, &ctx).is_err());
+            assert_eq!(backup::settings(&ctx).unwrap()["theme"], "Light");
+        }
+    }
+    let bin = ctx.bundle.join("vendor/zapret/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("quic_initial_steamcommunity_com.bin"), b"fixture").unwrap();
+    backup::run("restore", &name, &ctx).unwrap();
+    let opts = backup::settings(&ctx).unwrap();
+    assert_eq!(opts["strategyId"], "general");
+    assert_eq!(opts["discordFake"], "quic_initial_steamcommunity_com.bin");
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+fn checked_fixture(version: &str, settings: &str, lists: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let data = format!(
+        r#"{{"created":"2026-12-27T14:00:00Z","version":"{version}","settings":{settings},"lists":{lists}}}"#
+    );
+    format!(
+        r#"{{"data":{data},"sha256":"{:X}","format":1}}"#,
+        Sha256::digest(&data)
+    )
+}
+
+#[test]
+fn valid_checksum_does_not_override_invalid_version_or_schema() {
+    let empty = r#"["","","",""]"#;
+    let valid = r#"{"theme":"Dark"}"#;
+    for version in [
+        "",
+        "1",
+        "1..2",
+        "0.4.0-beta.1",
+        "1.2.3.4.5",
+        "2147483648.0",
+        "rust-v1.2.3",
+    ] {
+        assert!(
+            archive::decode(checked_fixture(version, valid, empty).as_bytes()).is_err(),
+            "{version}"
+        );
+    }
+    for settings in [
+        r#"{"theme":"Dark","theme":"Light"}"#,
+        r#"{"Theme":"Dark","theme":"Light"}"#,
+        r#"{"gameFilter":99}"#,
+        r#"{"theme":"unknown"}"#,
+        r#"{"sensorAlerts":[{"sensorId":"cpu","above":8,"Above":12}]}"#,
+        r#"{"sensorAlerts":[{"sensorId":"cpu","above":8,"command":"bad"}]}"#,
+        r#"{"discordFake":"../test.bin"}"#,
+        r#"{"futureKey":true}"#,
+    ] {
+        assert!(
+            archive::decode(checked_fixture("1.2", settings, empty).as_bytes()).is_err(),
+            "{settings}"
+        );
+    }
+    for lists in [
+        r#"["","",""]"#,
+        r#"["","","","",""]"#,
+        r#"["","","","192.0.2.0/33"]"#,
+        r#"["bad domain","","",""]"#,
+    ] {
+        assert!(archive::decode(checked_fixture("1.2", valid, lists).as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn legacy_bom_numeric_and_sensor_settings_survive_reexport() {
+    let archive = checked_fixture(
+        "0.2.24.0",
+        r#"{"gameFilter":1,"SensorAlerts":[{"SensorId":"cpu","Above":92.5}]}"#,
+        r#"["^example.org","","192.0.2.1","2001:db8::/32"]"#,
+    );
+    let mut bom = vec![0xef, 0xbb, 0xbf];
+    bom.extend(archive.as_bytes());
+    let original = archive::decode(&bom).unwrap();
+    assert_eq!(original.settings["gameFilter"], "TcpAndUdp");
+    assert_eq!(original.settings["sensorAlerts"][0]["sensorId"], "cpu");
+    let encoded = archive::encode(&original).unwrap();
+    let next = archive::decode(encoded.as_bytes()).unwrap();
+    assert_eq!(original.settings, next.settings);
+    assert_eq!(original.version, next.version);
+    assert_eq!(original.lists, next.lists);
+    for other in [
+        b"PK\x03\x04".as_slice(),
+        b"MZ",
+        b"\xFF\xFE",
+        b"{",
+        b"null",
+        b"[]",
+    ] {
+        assert!(archive::decode(other).is_err());
+    }
+}
+
+#[test]
+fn malformed_dotnet_timestamps_are_rejected() {
+    for s in [
+        "2026-01-01T10:00:00.Z",
+        "2026-01-01T10:00:00+14:01",
+        "2026-01-01T10:00:00-14:05",
+        "2026-01-01T10:00:00++2:00",
+        "2026-+1-01T10:00:00Z",
+    ] {
+        assert!(clock::parse(s).is_none(), "{s}");
+    }
+    assert!(clock::parse("2026-01-01T10:00:00+14:00").is_some());
+}

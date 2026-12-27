@@ -1,7 +1,9 @@
 mod archive;
 mod backup;
 mod clock;
-mod files;
+pub(crate) mod files;
+#[cfg(any(test, windows))]
+mod smoke_checks;
 mod transport;
 #[cfg(windows)]
 mod unpack;
@@ -139,6 +141,7 @@ pub fn smoke(ctx: &Context, zip: &std::path::Path) -> Report {
             confirmed: true,
         };
         fs::create_dir(&local.bundle).map_err(files::error)?;
+        smoke_checks::package(&local, zip, &checksum, &root)?;
         unpack::extract(&local, zip, &checksum, &local.bundle)?;
         let exe = "x2zapret-rust.exe";
         if digest(&local.bundle.join(exe))? != digest(&ctx.bundle.join(exe))? {
@@ -189,6 +192,16 @@ pub fn smoke(ctx: &Context, zip: &std::path::Path) -> Report {
         {
             return Err("Backup comparison or import isolation failed".into());
         }
+        smoke_checks::backups(&local, &exported, name)?;
+        for (file, _) in lists {
+            if fs::metadata(local.data.join("lists").join(file))
+                .map_err(files::error)?
+                .len()
+                != 0
+            {
+                return Err("Rejected restore replaced a user list".into());
+            }
+        }
         execute("restore", name)?;
         if backup::settings(&local)?["theme"] != "Dark"
             || !execute("history", "")?.contains("BeforeRestore")
@@ -209,9 +222,13 @@ pub fn smoke(ctx: &Context, zip: &std::path::Path) -> Report {
     let _ = fs::remove_dir_all(&root);
     result
 }
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod telegram;
 #[cfg(windows)]
 pub fn open_telegram(ctx: &Context) -> Report {
+    let _guard = BUSY
+        .try_lock()
+        .map_err(|_| "Дождитесь окончания обслуживания.")?;
+    let _reset = ResetProgress;
     telegram::launch(ctx)
 }

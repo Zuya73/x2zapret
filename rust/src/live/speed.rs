@@ -187,8 +187,12 @@ pub(super) fn measure(full: bool, ctx: &Context) -> Report {
         let sent = std::thread::scope(|scope| {
             let monitor = scope.spawn(|| {
                 if let Ok(other) = Client::open(deadline) {
+                    // Exclude the second connection's DNS/TLS setup, as with the idle probes.
+                    if done.load(Ordering::Acquire) || other.transfer(false, 0, ctx).is_err() {
+                        return;
+                    }
                     while !ctx.cancelled() && !done.load(Ordering::Acquire) {
-                        std::thread::sleep(Duration::from_millis(500));
+                        std::thread::park_timeout(Duration::from_millis(500));
                         if done.load(Ordering::Acquire) {
                             break;
                         }
@@ -202,11 +206,7 @@ pub(super) fn measure(full: bool, ctx: &Context) -> Report {
                 }
             });
             let result = (|| -> Result<(), String> {
-                for mb in [1, 5, 25, 100] {
-                    if mb == 100 && !full {
-                        break;
-                    }
-                    let n = mb * 1_000_000;
+                for &n in super::metrics::transfer_blocks(full) {
                     let duration = client.transfer(upload, n, ctx)?;
                     bytes += n;
                     elapsed += duration;
@@ -217,6 +217,7 @@ pub(super) fn measure(full: bool, ctx: &Context) -> Report {
                 Ok(())
             })();
             done.store(true, Ordering::Release);
+            monitor.thread().unpark();
             let _ = monitor.join();
             result
         });
@@ -228,7 +229,7 @@ pub(super) fn measure(full: bool, ctx: &Context) -> Report {
             };
             report.push_str(&format!(
                 "{name} · {:.1} Мбит/с ({} МБ)\n",
-                bytes as f64 * 8. / elapsed / 1e6,
+                super::metrics::megabits_per_second(bytes, elapsed),
                 bytes / 1_000_000
             ));
         }
@@ -239,11 +240,16 @@ pub(super) fn measure(full: bool, ctx: &Context) -> Report {
     if !loaded.is_empty() {
         let ms = loaded.iter().sum::<f64>() / loaded.len() as f64;
         report.push_str(&format!(
-            "Под нагрузкой {ms:.1} мс · изменение {:+.1} мс",
-            ms - idle
+            "Под нагрузкой {ms:.1} мс · изменение {:+.1} мс · проб {}",
+            ms - idle,
+            loaded.len()
         ));
         if ms - idle > 50. {
             report.push_str("\nБольшой рост задержки. Повторите замер по кабелю и проверьте настройки очередей роутера.");
+        } else if ms - idle > 20. {
+            report.push_str("\nЗадержка выросла. Сравните с подключением по кабелю.");
+        } else {
+            report.push_str("\nЗначительного роста задержки в этой серии нет.");
         }
     } else {
         report.push_str("Задержку под нагрузкой измерить не удалось. На быстрых линиях выберите подробный режим.");

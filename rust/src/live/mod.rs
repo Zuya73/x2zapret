@@ -22,6 +22,7 @@ pub fn actions(id: &str) -> Vec<Action> {
     match id {
         "network" => vec![
             ("quality", "30 запросов", false),
+            ("gateways", "Список шлюзов", false),
             ("route", "Маршрут", false),
             ("sites", "Доступность сервисов", false),
             ("dns", "Текущие DNS", false),
@@ -35,11 +36,14 @@ pub fn actions(id: &str) -> Vec<Action> {
         "lag" => vec![
             ("short", "Диагностика · 1 мин", false),
             ("watch", "Наблюдать · 5 мин", false),
+            ("quarter", "15 минут", false),
+            ("gateways", "Список шлюзов", false),
         ],
         "stability" => vec![
             ("short", "1 минута", false),
             ("watch", "5 минут", false),
             ("long", "30 минут", false),
+            ("gateways", "Список шлюзов", false),
             ("hour", "1 час", false),
             ("custom", "Свой интервал", false),
         ],
@@ -56,9 +60,11 @@ pub fn actions(id: &str) -> Vec<Action> {
         "session" => vec![
             ("watch", "5 минут", false),
             ("long", "30 минут", false),
+            ("gateways", "Список шлюзов", false),
             ("hour", "1 час", false),
             ("custom", "Свой интервал", false),
             ("frames", "Импорт PresentMon CSV", false),
+            ("merge", "Сессия + FPS из CSV", false),
         ],
         "keyboard" => vec![("test", "Проверить клавиши", false)],
         "mouse" => vec![("test", "Клики и частота", false)],
@@ -76,22 +82,22 @@ pub fn actions(id: &str) -> Vec<Action> {
 pub fn hint(id: &str) -> &'static str {
     match id {
         "network" => {
-            "Для пинга и маршрута — один IP или домен, по умолчанию 1.1.1.1. Для смены DNS укажите индекс из «Текущие DNS». Сброс сети удаляет ручные настройки IP и DNS, нужна перезагрузка."
+            "IP или домен (1.1.1.1). Для пинга добавьте @индекс шлюза или @0 без шлюза. Для DNS введите индекс из «Текущие DNS». Сброс удалит ручные IP и DNS, нужна перезагрузка."
         }
         "lag" => {
-            "IP или домен без порта. Сравнение ICMP до шлюза и сервера с загрузкой ПК. По умолчанию 1.1.1.1."
+            "IP или домен (1.1.1.1). Сравнение пинга с нагрузкой ПК. Шлюз по маршруту, в конце можно добавить @индекс из списка или @0 без шлюза."
         }
         "stability" => {
-            "IP или домен, по умолчанию 1.1.1.1. Для своего интервала — адрес и минуты через пробел (1–240). Пропуски ICMP могут быть фильтрацией."
+            "IP или домен (1.1.1.1). Свой интервал — адрес и минуты (1–240). Шлюз по маршруту, в конце можно добавить @индекс или @0 без шлюза."
         }
         "session" => {
-            "Сервер или пустое поле (1.1.1.1). Свой интервал — адрес и минуты (1–240). Для FPS укажите полный путь к CSV PresentMon. Остановка возвращает собранные данные."
+            "Сервер (1.1.1.1). Свой интервал — адрес и минуты (1–240). В конце можно добавить @индекс шлюза или @0 без шлюза. Для FPS — путь к CSV PresentMon."
         }
         "speed" => {
             "Тест загрузки, отдачи и задержки под нагрузкой через Cloudflare. Передаются тестовые данные и служебный трафик. Ввод не нужен."
         }
         "traffic" => {
-            "Трафик активных адаптеров, включая локальный обмен. В «Мониторе ресурсов» откройте «Сеть» для статистики приложений."
+            "Учитывается локальный обмен. VPN может дублировать трафик. Пики за секунду, среднее за время подключения. По приложениям — вкладка «Сеть» в «Мониторе ресурсов»."
         }
         "wifi" => {
             "Только текущее Wi-Fi-подключение. Если Windows ограничила доступ, проверьте разрешение на местоположение."
@@ -103,7 +109,7 @@ pub fn hint(id: &str) -> &'static str {
             "Двигайте мышь и нажимайте кнопки в тестовом окне. Считаются события окна, не частота опроса USB. Esc — выход."
         }
         "screen" => {
-            "Цвета переключаются вручную щелчком, пробелом или стрелками. Esc или правая кнопка — выход. Тест на мониторе под курсором."
+            "Монитор под курсором. Введите цвет 1–6 (чёрный, белый, красный, зелёный, синий, серый). Щелчок, пробел или стрелки меняют цвет. Esc или правая кнопка — выход."
         }
         "audio" => {
             "Уменьшите громкость. Проверяются устройства Windows по умолчанию. С микрофона измеряется уровень, звук не записывается на диск и не отправляется в сеть."
@@ -113,6 +119,27 @@ pub fn hint(id: &str) -> &'static str {
         }
         _ => "",
     }
+}
+
+// Keep exactly one local monitoring report for explicit CSV attachment. No automatic files.
+static LAST_SESSION: std::sync::Mutex<Option<(std::path::PathBuf, String)>> =
+    std::sync::Mutex::new(None);
+
+fn attach_frames(ctx: &Context, csv: &str) -> Report {
+    let report = {
+        let session = LAST_SESSION
+            .lock()
+            .map_err(|_| "Отчёт сессии недоступен.")?;
+        let (_, text) = session
+            .as_ref()
+            .filter(|(dir, _)| dir == &ctx.data)
+            .ok_or("Сначала завершите замер игровой сессии в этом запуске приложения.")?;
+        text.clone()
+    };
+    let fps = frames::read(csv, ctx)?;
+    Ok(format!(
+        "Отдельная запись FPS. Временные шкалы не синхронизированы.\n{fps}\nПоследняя игровая сессия\n{report}"
+    ))
 }
 
 pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
@@ -126,12 +153,22 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
         return Err("Отменено.".into());
     }
     let input = input.trim();
+    if id == "session" && action == "merge" {
+        return attach_frames(ctx, input);
+    }
     if id == "session" && action == "frames" {
         return frames::read(input, ctx);
     }
     #[cfg(windows)]
     {
         match id {
+            "session" if action != "gateways" => {
+                let report = net::execute(id, action, input, ctx)?;
+                if let Ok(mut entry) = LAST_SESSION.lock() {
+                    *entry = Some((ctx.data.clone(), report.clone()));
+                }
+                Ok(report)
+            }
             "network" | "lag" | "stability" | "session" | "traffic" => {
                 net::execute(id, action, input, ctx)
             }
@@ -180,6 +217,33 @@ mod tests {
                 assert!(ids.insert(key) && name.chars().count() <= 26);
             }
         }
+    }
+    #[test]
+    fn attached_frames_are_explicit_and_local_to_the_session() {
+        let mut ctx = context();
+        ctx.data = std::env::temp_dir();
+        let csv = ctx
+            .data
+            .join(format!("live-frames-{}.csv", std::process::id()));
+        let mut file = std::fs::File::create_new(&csv).unwrap();
+        std::io::Write::write_all(&mut file, b"FrameTime\n20\n").unwrap();
+        drop(file);
+        *LAST_SESSION.lock().unwrap() = Some((ctx.data.clone(), "monitor-marker".into()));
+        let path = csv.to_str().unwrap();
+        let merged = run("session", "merge", path, &ctx);
+        let only = run("session", "frames", path, &ctx);
+        ctx.data.push("other");
+        let other = run("session", "merge", path, &ctx);
+        *LAST_SESSION.lock().unwrap() = None;
+        std::fs::remove_file(csv).unwrap();
+        let text = merged.unwrap();
+        assert!(
+            text.contains("monitor-marker")
+                && text.contains("FPS 50.0")
+                && text.contains("не синхронизированы")
+        );
+        assert!(!only.unwrap().contains("monitor-marker"));
+        assert!(other.is_err());
     }
     #[test]
     fn mutations_require_confirmation_before_any_io() {

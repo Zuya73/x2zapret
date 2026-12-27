@@ -109,10 +109,13 @@ pub(super) fn execute(id: &str, action: &str, input: &str, ctx: &Context) -> Rep
             .map_err(|e| e.to_string())?;
         return Ok("Открыт «Монитор ресурсов». Выберите вкладку «Сеть» → «Процессы с сетевой активностью».".into());
     }
-    if matches!(id, "lag" | "stability" | "session") || action == "quality" {
-        let (host, seconds) = metrics::plan(action, input)?;
+    if (matches!(id, "lag" | "stability" | "session") && action != "gateways")
+        || action == "quality"
+    {
+        let (host, seconds, gateway) = metrics::plan(action, input)?;
         let params = [
             ("X2_HOST", host),
+            ("X2_GATEWAY", gateway),
             ("X2_SEC", &seconds.to_string()),
             (
                 "X2_PC",
@@ -130,7 +133,7 @@ pub(super) fn execute(id: &str, action: &str, input: &str, ctx: &Context) -> Rep
             true,
             ctx,
         )?;
-        return metrics::summarize(&raw, partial);
+        return metrics::summarize(&raw, partial).map(|report| format!("Узел · {host}\n{report}"));
     }
     let mut arg = input;
     if matches!(action, "route" | "resolve") {
@@ -182,7 +185,33 @@ pub(super) fn execute(id: &str, action: &str, input: &str, ctx: &Context) -> Rep
     let (result, _) = powershell(include_str!("commands.ps1"), &params, limit, false, ctx)?;
     Ok(if result.is_empty() {
         "Нет результатов для активных подключений.".to_owned()
+    } else if action == "dns" {
+        result
+            .lines()
+            .map(metrics::describe_dns)
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
         result
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn embedded_scripts_parse_without_running_them() {
+        let ctx = super::super::tests::context();
+        for script in [include_str!("sample.ps1"), include_str!("commands.ps1")] {
+            let (value, _) = powershell(
+                "[void][ScriptBlock]::Create($env:X2_SCRIPT); 'parsed'",
+                &[("X2_SCRIPT", script)],
+                15,
+                false,
+                &ctx,
+            )
+            .unwrap();
+            assert_eq!(value, "parsed");
+        }
+    }
 }

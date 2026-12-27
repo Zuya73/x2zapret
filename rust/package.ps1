@@ -12,6 +12,7 @@ foreach ($path in @($dir, $out, $stage, $check)) {
 }
 Set-Content artifacts/version.txt $v -NoNewline
 Copy-Item rust/target/x86_64-pc-windows-msvc/release/x2zapret-rust.exe,LICENSE.txt,rust/README.md,docs/THIRD-PARTY-NOTICES.txt $dir
+Copy-Item rust/parity-*.md $dir
 Copy-Item resources,vendor $dir -Recurse
 Copy-Item src/Zapret.Desktop/Assets/x2air*.png "$dir/resources"
 $zip = "$out/x2zapret-rust-$v-win-x64.zip"
@@ -29,11 +30,11 @@ if ($deps -match '^\s*(vcruntime.*|msvcp[0-9].*|mscoree|hostfxr|coreclr)\.dll\s*
     throw 'Unexpected Visual C++ or .NET runtime dependency'
 }
 $p = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList @('--smoke', "`"$check`"", "`"$zip`"") -PassThru
-if (!$p.WaitForExit(180000)) { $p.Kill(); throw 'Desktop smoke timeout' }
+if (!$p.WaitForExit(300000)) { $p.Kill(); throw 'Desktop smoke timeout' }
 if (Test-Path "$stage/smoke-error.txt") { Get-Content "$stage/smoke-error.txt" }
 if ($p.ExitCode -ne 0) { throw "Desktop error $($p.ExitCode)" }
 $report = Get-Content "$check/smoke.json" -Raw | ConvertFrom-Json
-if ($report.frames -ne 82 -or $report.version -ne $v) { throw 'Incomplete smoke run' }
+if ($report.frames -ne 84 -or $report.stress.layouts -ne 336 -or $report.stress.frames -lt 400 -or $report.commands.routed -lt 100 -or $report.version -ne $v) { throw 'Incomplete smoke run' }
 Get-Content "$check/smoke.json"
 Copy-Item "$check/smoke.json" $out
 Add-Type -AssemblyName System.Drawing

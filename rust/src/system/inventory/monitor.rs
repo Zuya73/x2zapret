@@ -151,7 +151,7 @@ pub(super) fn configure(action: &str, input: &str, ctx: &Context) -> Report {
     Ok(lines.join("\n"))
 }
 
-fn read_series(path: &std::path::Path) -> Result<Vec<Metric>, String> {
+pub(super) fn read_series(path: &std::path::Path) -> Result<Vec<Metric>, String> {
     files::verified_path(path)?;
     if path.metadata().map_err(io)?.len() > 4 * 1024 * 1024 {
         return Err("Слишком большой снимок.".into());
@@ -187,7 +187,14 @@ pub(super) fn display(series: &[Metric], ctx: &Context) -> String {
     }
 }
 
-pub(super) fn export<'a>(series: impl Iterator<Item = &'a Metric>, ctx: &Context) -> Report {
+pub(super) fn export<T: AsRef<[Metric]>>(
+    series: impl Iterator<Item = Result<T, String>>,
+    ctx: &Context,
+) -> Report {
+    if !ctx.confirmed {
+        return Err("Подтвердите экспорт.".into());
+    }
+    check(ctx)?;
     let limits = load(ctx)?;
     let dir = reports(ctx)?;
     let name = format!("sensors-{}", stamp());
@@ -201,38 +208,42 @@ pub(super) fn export<'a>(series: impl Iterator<Item = &'a Metric>, ctx: &Context
         )
         .map_err(io)?;
         let mut count = 0;
-        for m in series {
-            check(ctx)?;
-            let id = code(&m.name, &m.unit);
-            let limit = limits.get(&id);
-            let status = limit.map_or("", |l| {
-                if l.triggered(m.value) {
-                    "Да"
-                } else {
-                    "Нет"
-                }
-            });
-            let threshold = limit.map(Limit::label).unwrap_or_default();
-            writeln!(
-                f,
-                "{};{};{};{};{};{};{}",
-                field(&m.time),
-                id,
-                field(&m.name),
-                m.value,
-                field(&m.unit),
-                field(&threshold),
-                status
-            )
-            .map_err(io)?;
-            count += 1;
+        for batch in series {
+            let data = batch?;
+            for m in data.as_ref() {
+                check(ctx)?;
+                let id = code(&m.name, &m.unit);
+                let limit = limits.get(&id);
+                let status = limit.map_or("", |l| {
+                    if l.triggered(m.value) {
+                        "Да"
+                    } else {
+                        "Нет"
+                    }
+                });
+                let threshold = limit.map(Limit::label).unwrap_or_default();
+                writeln!(
+                    f,
+                    "{};{};{};{};{};{};{}",
+                    field(&m.time),
+                    id,
+                    field(&m.name),
+                    m.value,
+                    field(&m.unit),
+                    field(&threshold),
+                    status
+                )
+                .map_err(io)?;
+                count += 1;
+            }
         }
         if count == 0 {
             return Err("Нет записей для экспорта.".into());
         }
         f.flush().map_err(io)?;
         drop(f);
-        fs::rename(&temp, &path).map_err(io)?;
+        check(ctx)?;
+        files::move_new(&temp, &path)?;
         Ok(format!("Сохранено строк: {count}\n{}", path.display()))
     })();
     if saved.is_err() {
@@ -271,6 +282,33 @@ mod tests {
         }
     }
     #[test]
+    fn history_export_is_ordered_and_does_not_publish_partial_data() {
+        let dir =
+            std::env::temp_dir().join(format!("x2-export-{}-{}", std::process::id(), stamp()));
+        let ctx = Context {
+            data: dir.clone(),
+            bundle: dir.clone(),
+            cancel: Default::default(),
+            confirmed: true,
+        };
+        let folder = reports(&ctx).unwrap();
+        for n in 1..=2 {
+            fs::write(
+                folder.join(format!("sensors-100000000000{n}.json")),
+                serde_json::to_string(&[sample(n as f64)]).unwrap(),
+            )
+            .unwrap();
+        }
+        let output = history("sensors", true, "", &ctx).unwrap();
+        let data = fs::read_to_string(output.lines().last().unwrap()).unwrap();
+        assert!(data.lines().nth(1).unwrap().contains(";1;"));
+        assert!(data.lines().nth(2).unwrap().contains(";2;"));
+        fs::write(folder.join("sensors-1000000000003.json"), "invalid").unwrap();
+        assert!(history("sensors", true, "", &ctx).is_err());
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 4);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn persists_displays_and_exports_limits() {
         let dir =
             std::env::temp_dir().join(format!("x2-monitor-{}-{}", std::process::id(), stamp()));
@@ -284,11 +322,12 @@ mod tests {
         save("sensors", &series, &ctx).unwrap();
         configure("set-limit", "Загрузка CPU > 85", &ctx).unwrap();
         assert!(trends("", &ctx).unwrap().contains("нарушений: 1/3"));
-        let report = export(series.iter(), &ctx).unwrap();
+        let report = export(std::iter::once(Ok(&series)), &ctx).unwrap();
         let data = fs::read_to_string(report.lines().last().unwrap()).unwrap();
         assert_eq!(data.lines().filter(|line| line.ends_with(";Да")).count(), 1);
         let id = code("Загрузка CPU", "%");
         ctx.confirmed = false;
+        assert!(export(std::iter::once(Ok(&series)), &ctx).is_err());
         assert!(configure("unset-limit", &id, &ctx).is_err());
         ctx.confirmed = true;
         configure("unset-limit", &id, &ctx).unwrap();

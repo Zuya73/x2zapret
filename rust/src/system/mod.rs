@@ -2,7 +2,11 @@ mod command;
 mod files;
 mod inventory;
 mod maintenance;
+#[cfg(any(windows, test))]
+mod smoke;
 mod storage;
+#[cfg(windows)]
+pub use smoke::smoke;
 
 use crate::api::{Action, Context, Report};
 use std::sync::Mutex;
@@ -11,6 +15,7 @@ pub fn actions(id: &str) -> Vec<Action> {
     match id {
         "pc-health" => vec![
             ("health", "Проверить ПК", false),
+            ("pc-export", "Сведения о ПК в CSV", true),
             ("drivers", "Проблемные устройства", false),
             ("errors", "Ошибки за 14 дней", false),
             ("sensors", "Датчики", false),
@@ -75,6 +80,7 @@ pub fn actions(id: &str) -> Vec<Action> {
         }
         "software" => vec![
             ("software", "Установленные", false),
+            ("inventory-export", "Программы в CSV", true),
             ("list", "Список WinGet", false),
             ("upgrades", "Обновления", false),
             ("upgrade", "Обновить пакеты", true),
@@ -86,6 +92,7 @@ pub fn actions(id: &str) -> Vec<Action> {
         "drivers" => vec![
             ("devices", "Устройства", false),
             ("drivers", "Версии драйверов", false),
+            ("inventory-export", "Драйверы в CSV", true),
             ("bad", "Проблемные", false),
             ("driverlog", "История", false),
             ("backup", "Сохранить драйверы", true),
@@ -97,6 +104,7 @@ pub fn actions(id: &str) -> Vec<Action> {
             let mut list = vec![
                 ("tray-status", "Автозапуск x2zapret", false),
                 ("tray-on", "Запускать в трее", true),
+                ("tray-connect", "В трее с подключением", true),
                 ("tray-off", "Не запускать x2zapret", true),
             ];
             list.extend(actions("startup"));
@@ -114,12 +122,13 @@ pub fn actions(id: &str) -> Vec<Action> {
         ],
         "recovery" => vec![
             ("errors", "Ошибки", false),
+            ("inventory-export", "Ошибки в CSV", true),
             ("bsod", "Сбои и BSOD", false),
             ("verify", "Проверить файлы", true),
             ("check", "Проверить образ", true),
             ("repair", "Восстановить образ", true),
             ("sfc", "Исправить файлы", true),
-            ("point", "Создать точку", true),
+            ("point", "Защита системы", true),
             ("restore", "Восстановление", true),
             ("update", "Центр обновлений", true),
             ("events", "Журнал Windows", true),
@@ -138,7 +147,7 @@ pub fn actions(id: &str) -> Vec<Action> {
 pub fn hint(id: &str) -> &'static str {
     match id {
         "pc-health" => {
-            "Проверка памяти, заряда, сети, дисков, автозагрузки, датчиков и системных ошибок. Для поиска укажите часть строки."
+            "Проверка памяти, заряда, сети, дисков, автозагрузки, датчиков и системных ошибок. CSV содержит 12 разделов сведений о ПК без серийных номеров и сетевых адресов."
         }
         "pc" => {
             "Сведения Windows без серийных номеров и сетевых адресов. Необязательный фильтр по тексту строки."
@@ -153,7 +162,7 @@ pub fn hint(id: &str) -> &'static str {
             "Абсолютный путь к локальной папке или корню диска. Показаны 100 крупнейших элементов. Ссылки и облачные файлы пропускаются."
         }
         "disk" => {
-            r"Путь к папке на выбранном диске, например D:\Tests. DiskSpd создаст временный файл 256 МиБ. Тесты чтения и записи по 5 секунд. Нужен запас 1 ГиБ."
+            r"Папка или D:\Tests|256|5|1 для тестов чтения и записи. Размер 256/1024/4096 МиБ, время 1–10 с, проходов 1–3. По умолчанию 256 МиБ, 5 с, 1 проход. Нужен запас 1 ГиБ."
         }
         "cleanup" => {
             "Файлы старше 7 дней. После проверки введите номера через запятую. Перенос в карантин обратим до выхода. Для освобождения места откройте очистку Windows."
@@ -168,13 +177,13 @@ pub fn hint(id: &str) -> &'static str {
             "Поиск по названию. Для экспорта укажите существующую папку. Для восстановления нужен полный путь к одному доверенному INF."
         }
         "startup-basic" => {
-            "При входе в Windows x2zapret может открываться в трее без включения обхода. Для этого поле не нужно. Для других программ укажите код, для задержки — путь личной задачи."
+            "При входе можно запустить только клиент или дополнительно подключить выбранный профиль. Для подключения требуются права администратора. Для других программ укажите код, для задержки — путь личной задачи."
         }
         "startup" => {
             r"Укажите код программы из списка. Задержка доступна для личной задачи с единственным триггером входа. Пример пути к задаче — \Моя задача."
         }
         "recovery" => {
-            "События за 14 дней. Команды SFC и DISM запускаются отдельно. Перед исправлением сохраните документы и создайте точку восстановления."
+            "События за 14 дней. Экспорт CSV может содержать личные данные из сообщений Windows. Команды SFC и DISM запускаются отдельно. Создайте точку восстановления в «Защите системы»."
         }
         "timer" => {
             "Введите минуты или часы и минуты (1:30). От одной минуты до семи дней. Задача Windows действует после выхода из приложения. Программы не закрываются принудительно."
@@ -201,13 +210,16 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
         .map_err(|_| "Дождитесь завершения предыдущей системной операции.")?;
     let input = input.trim();
     match (id, action) {
+        (_, "pc-export" | "inventory-export") => inventory::export_report(id, ctx),
         ("disk", "seq" | "random" | "all") => storage::benchmark(action, input, ctx),
         ("space", "space" | "largest")
         | ("cleanup", "temp" | "shader" | "move" | "restore" | "held")
         | ("duplicates", _) => files::run(id, action, input, ctx),
         ("timer", _) => maintenance::timer(action, input, ctx),
-        ("startup-basic", "tray-on" | "tray-off" | "tray-status") => maintenance::tray(action, ctx),
-        ("software", "list" | "upgrades" | "export" | "upgrade" | "uninstall") => {
+        ("startup-basic", "tray-on" | "tray-off" | "tray-status" | "tray-connect") => {
+            maintenance::tray(action, ctx)
+        }
+        ("software", "list" | "upgrades" | "export" | "upgrade" | "uninstall" | "leftovers") => {
             maintenance::packages(action, input, ctx)
         }
         ("startup" | "startup-basic", "entries" | "enable" | "disable" | "delay" | "undelay") => {
@@ -253,6 +265,20 @@ fn filtered(s: &str, search: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn leftovers_validation_reaches_the_correct_handler() {
+        let ctx = Context {
+            data: Default::default(),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        assert!(
+            run("software", "leftovers", "ab", &ctx)
+                .unwrap_err()
+                .contains("трёх символов")
+        );
+    }
     #[test]
     fn changes_always_require_explicit_confirmation() {
         let ctx = Context {

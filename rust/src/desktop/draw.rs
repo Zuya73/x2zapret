@@ -39,6 +39,8 @@ pub struct Resources {
     logos: [*mut GpImage; 2],
     fonts: BTreeMap<(i32, bool, bool), HFONT>,
     pub brush: HBRUSH,
+    color: Option<u32>,
+    art: BTreeMap<(bool, bool, i32, i32), Surface>,
 }
 impl Resources {
     pub unsafe fn new(root: &std::path::Path) -> Self {
@@ -62,9 +64,15 @@ impl Resources {
             logos,
             fonts: BTreeMap::new(),
             brush: null_mut(),
+            color: None,
+            art: BTreeMap::new(),
         }
     }
     pub unsafe fn background(&mut self, color: u32) {
+        if self.color == Some(color) {
+            return;
+        }
+        self.color = Some(color);
         if !self.brush.is_null() {
             DeleteObject(self.brush);
         }
@@ -141,13 +149,18 @@ pub struct Canvas<'a> {
     pub hits: Vec<(Area, Cmd)>,
     pub pointer: (i32, i32),
     pub focus: Option<usize>,
+    pub transition: f32,
+    pub previous: Option<usize>,
+    pub heat: f32,
 }
 impl Canvas<'_> {
     pub fn panel(&self, a: Area, radius: i32, fill: u32, stroke: u32) {
         unsafe {
             let rect = a.rect(self.scale);
-            let brush = CreateSolidBrush(fill);
-            let pen = CreatePen(PS_SOLID, 1, stroke);
+            let brush = GetStockObject(DC_BRUSH);
+            SetDCBrushColor(self.dc, fill);
+            let pen = GetStockObject(DC_PEN);
+            SetDCPenColor(self.dc, stroke);
             let old = SelectObject(self.dc, brush);
             let old_pen = SelectObject(self.dc, pen);
             let dia = (radius as f32 * self.scale * 2.) as i32;
@@ -162,8 +175,6 @@ impl Canvas<'_> {
             );
             SelectObject(self.dc, old);
             SelectObject(self.dc, old_pen);
-            DeleteObject(brush);
-            DeleteObject(pen);
         }
     }
     pub fn text(&mut self, a: Area, label: &str, size: i32, color: u32, flags: u32) {
@@ -201,8 +212,35 @@ impl Canvas<'_> {
                 return;
             }
             let mut g = null_mut();
-            let r = a.rect(self.scale);
-            if GdipCreateFromHDC(self.dc, &mut g) == 0 {
+            let area = a.rect(self.scale);
+            let (width, height) = (area.right - area.left, area.bottom - area.top);
+            let key = (self.light, emblem, width, height);
+            if let Some(cache) = self.res.art.get(&key) {
+                BitBlt(
+                    self.dc, area.left, area.top, width, height, cache.dc, 0, 0, SRCCOPY,
+                );
+                return;
+            }
+            let Some(cache) = Surface::new(self.dc, width, height) else {
+                return;
+            };
+            let r = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            let bg = if emblem {
+                self.style.card
+            } else if a.0 == 19 {
+                self.style.bg
+            } else {
+                self.style.side
+            };
+            let brush = CreateSolidBrush(bg);
+            FillRect(cache.dc, &r, brush);
+            DeleteObject(brush);
+            if GdipCreateFromHDC(cache.dc, &mut g) == 0 {
                 GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
                 let mut attr = null_mut();
                 let (x, y, w, h) = if emblem {
@@ -247,29 +285,44 @@ impl Canvas<'_> {
                     GdipDisposeImageAttributes(attr);
                 }
                 GdipDeleteGraphics(g);
+                BitBlt(
+                    self.dc, area.left, area.top, width, height, cache.dc, 0, 0, SRCCOPY,
+                );
+                self.res.art.insert(key, cache);
             }
         }
     }
     pub fn hit(&mut self, a: Area, cmd: Cmd) -> bool {
         let over =
             a.contains(self.pointer.0, self.pointer.1) || self.focus == Some(self.hits.len());
+        self.heat = if self.focus == Some(self.hits.len()) {
+            1.
+        } else if over {
+            self.transition
+        } else if self.previous == Some(self.hits.len()) {
+            1. - self.transition
+        } else {
+            0.
+        };
         self.hits.push((a, cmd));
         over
     }
     pub fn button(&mut self, a: Area, title: &str, cmd: Cmd, primary: bool) {
-        let over = self.hit(a, cmd);
+        self.hit(a, cmd);
         let c = &self.style;
         self.panel(
             a,
             10,
             if primary {
-                c.ink
-            } else if over {
-                c.raised
+                blend(c.ink, c.muted, self.heat * 0.22)
             } else {
-                c.card
+                blend(c.card, c.raised, self.heat)
             },
-            if primary || over { c.muted } else { c.line },
+            if primary {
+                c.muted
+            } else {
+                blend(c.line, c.muted, self.heat)
+            },
         );
         self.text(
             Area(a.0 + 5, a.1, a.2 - 10, a.3),
@@ -279,4 +332,54 @@ impl Canvas<'_> {
             3,
         );
     }
+}
+
+/// Only discard a DC after its original bitmap has been selected back into it.
+pub(super) struct Surface {
+    pub dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    pub w: i32,
+    pub h: i32,
+}
+impl Surface {
+    pub unsafe fn new(target: HDC, w: i32, h: i32) -> Option<Self> {
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let dc = CreateCompatibleDC(target);
+        if dc.is_null() {
+            return None;
+        }
+        let bitmap = CreateCompatibleBitmap(target, w, h);
+        if bitmap.is_null() {
+            DeleteDC(dc);
+            return None;
+        }
+        let previous = SelectObject(dc, bitmap);
+        if previous.is_null() {
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            return None;
+        }
+        Some(Self {
+            dc,
+            bitmap,
+            previous,
+            w,
+            h,
+        })
+    }
+}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+pub(super) fn blend(from: u32, to: u32, t: f32) -> u32 {
+    gray((((from & 255) as f32) * (1. - t) + ((to & 255) as f32) * t).round() as u32)
 }

@@ -28,7 +28,7 @@ use x2zapret_rust::{
     api::*,
     catalog::{self},
     connection::{self, Engine},
-    maintenance,
+    interaction, maintenance,
     settings::{self, Fallible, Layout, err},
 };
 fn wide(s: &str) -> Vec<u16> {
@@ -56,6 +56,11 @@ enum Cmd {
     Tray,
     Save,
     Folder,
+    Favorites,
+    Card(&'static str),
+    MoveCard(usize, usize),
+    ClearNotices,
+    Channel(&'static str),
 }
 const NAV: [(&str, &str, &str); 7] = [
     ("Home", "Обзор", "\u{e80f}"),
@@ -80,9 +85,12 @@ pub fn fatal(e: &str) {
         );
     }
 }
+mod events;
 mod shell;
 mod smoke;
+mod stress;
 mod view;
+mod workspace;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -90,7 +98,6 @@ struct Job {
     worker: thread::JoinHandle<Report>,
     id: &'static str,
     label: &'static str,
-    scheduled: bool,
 }
 struct App {
     hwnd: HWND,
@@ -122,6 +129,20 @@ struct App {
     tick: Instant,
     hits: Vec<(Area, Cmd)>,
     pointer: (i32, i32),
+    wheel: i32,
+    back: Option<draw::Surface>,
+    previous: Option<usize>,
+    motion: Option<Instant>,
+    reduce_motion: bool,
+    press: Option<usize>,
+    system_light: bool,
+    params: BTreeMap<&'static str, String>,
+    notices: Vec<(Instant, &'static str, String)>,
+    unread: usize,
+    metrics: workspace::Metrics,
+    taskbar_message: u32,
+    normal_size: (i32, i32),
+    maximized: bool,
     focus: Option<usize>,
     w: i32,
     h: i32,
@@ -150,7 +171,7 @@ fn set(field: HWND, s: &str) {
 }
 impl App {
     fn light(&self) -> bool {
-        self.opts["theme"] == "Light"
+        self.opts["theme"] == "Light" || (self.opts["theme"] == "System" && self.system_light)
     }
     fn side(&self) -> i32 {
         if self.layout.narrow { 72 } else { 218 }
@@ -175,6 +196,8 @@ impl App {
             "Tests" => vec![
                 ("quick", "Быстрый · 5 профилей", true),
                 ("full", "Полный · 24 профиля", true),
+                ("selected", "Текущий профиль", true),
+                ("apply", "Применить рекомендацию", true),
                 ("result", "Последний результат", false),
             ],
             "Diagnostics" => vec![
@@ -196,7 +219,14 @@ impl App {
         if self.logs.len() >= 200 {
             self.logs.remove(0);
         }
-        self.logs.push((failed, msg.chars().take(1200).collect()));
+        self.logs.push((
+            failed,
+            format!(
+                "{}   {}",
+                workspace::clock(),
+                msg.chars().take(2400).collect::<String>()
+            ),
+        ));
         self.dirty()
     }
     fn update(&mut self, key: &str, v: Value) -> Fallible<()> {
@@ -241,6 +271,27 @@ impl App {
                 "service-off" => {
                     "Служба Rust будет остановлена и удалена вместе с её копией движка. Пользовательские настройки останутся на месте."
                 }
+                "tray-connect" => {
+                    "При каждом входе в Windows приложение будет запускаться в трее и пытаться включать выбранный профиль."
+                }
+                "merge" => {
+                    "Windows будет использовать просмотренные адреса для сайтов. Существующие записи вне блока x2zapret сохранятся."
+                }
+                "remove" if id == "support" => {
+                    "Будет удалён только блок x2zapret. Исходный файл hosts сохранится в резервной копии."
+                }
+                "cache" if id == "support" => {
+                    "Будут удалены временные файлы кэша всех выпусков Discord. Полностью закройте Discord."
+                }
+                "timestamps" => {
+                    "Общесистемная настройка TCP. Включайте только для профилей, которым нужны временные метки."
+                }
+                "reset" if id == "network" => {
+                    "Сброс TCP/IP и Winsock удалит ручные настройки IP и DNS. Сохраните параметры сети. Потребуется перезагрузка Windows."
+                }
+                "apply" if id == "Tests" => {
+                    "Подключение переключится на профиль, который прошёл повторную проверку."
+                }
                 _ => &input,
             };
             let msg = format!("{label}?\n\n{}\n\n{}", self.title(), details);
@@ -284,12 +335,7 @@ impl App {
                 }
             })
             .map_err(err)?;
-        self.job = Some(Job {
-            worker,
-            id,
-            label,
-            scheduled,
-        });
+        self.job = Some(Job { worker, id, label });
         self.tick = Instant::now();
         if !scheduled {
             self.results.insert(id, format!("{label}…"));
@@ -312,8 +358,14 @@ impl App {
                 self.background = connection::background_running();
             }
             let bad = result.is_err();
+            if bad && job.id == "Home" && unsafe { IsWindowVisible(self.hwnd) == 0 } {
+                unsafe {
+                    ShowWindow(self.hwnd, SW_RESTORE);
+                }
+            }
             let msg = result.unwrap_or_else(|e| format!("Ошибка · {e}"));
             if !msg.is_empty() {
+                self.notice(job.id, bad, &format!("{}  ·  {}", job.label, msg));
                 self.say(bad, format!("{}  ·  {}", job.label, msg));
                 self.results.insert(job.id, msg);
             }
@@ -321,9 +373,11 @@ impl App {
                 self.opts = opts
             }
             if job.id == "backups" {
-                self.layout = Layout::load(&self.data)
+                self.layout = workspace::load(&self.data)
             }
-            if !job.scheduled || self.page == job.id {
+            if (self.page == job.id || matches!(self.page, "Logs" | "notifications"))
+                && self.page != "lists"
+            {
                 self.output()
             }
             if self.closing {
@@ -332,6 +386,7 @@ impl App {
                 }
                 return;
             }
+            self.tick = Instant::now() - Duration::from_secs(1);
             self.arrange();
             self.dirty()
         }
@@ -339,6 +394,7 @@ impl App {
             return;
         }
         self.tick = Instant::now();
+        self.refresh_metrics();
         if self.busy() {
             self.dirty();
             return;
@@ -368,14 +424,27 @@ impl App {
         let text = match self.page {
             "lists" => {
                 match fs::read_to_string(self.data.join("lists").join(settings::LISTS[self.list])) {
-                    Ok(s) => s,
+                    Ok(s) => s.trim_start_matches('\u{feff}').into(),
                     Err(e) => {
                         self.say(true, err(e));
                         String::new()
                     }
                 }
             }
-            "Logs" | "notifications" => self
+            "notifications" => {
+                let q = self.query.to_lowercase();
+                self.notices
+                    .iter()
+                    .rev()
+                    .filter(|r| {
+                        (!self.only_errors || r.1 == workspace::CHANNELS[0])
+                            && r.2.to_lowercase().contains(&q)
+                    })
+                    .map(|r| format!("{}  ·  {}", r.1, r.2))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }
+            "Logs" => self
                 .logs
                 .iter()
                 .rev()
@@ -396,8 +465,15 @@ impl App {
         };
     }
     fn goto(&mut self, id: &'static str) {
+        if catalog::module(self.page).is_some() {
+            self.params.insert(self.page, get(self.field));
+        }
         let compact = self.page == "compact";
         self.page = id;
+        if id == "notifications" {
+            self.unread = 0;
+        }
+        self.wheel = 0;
         self.list = 0;
         self.query.clear();
         self.offset = 0;
@@ -408,7 +484,7 @@ impl App {
             if id == "ports" {
                 self.opts["tcpPorts"].as_str().unwrap_or("")
             } else {
-                ""
+                self.params.get(id).map_or("", String::as_str)
             },
         );
         if compact != (id == "compact") {
@@ -419,12 +495,57 @@ impl App {
         self.output();
     }
     fn handle(&mut self, cmd: Cmd) -> Fallible<()> {
-        if self.busy() && !matches!(cmd, Cmd::Cancel | Cmd::Exit | Cmd::Tray) {
+        if self.busy()
+            && !matches!(
+                cmd,
+                Cmd::Cancel
+                    | Cmd::Exit
+                    | Cmd::Tray
+                    | Cmd::Favorites
+                    | Cmd::Page(_)
+                    | Cmd::Next(_)
+                    | Cmd::Category(_)
+                    | Cmd::Filter
+                    | Cmd::ClearNotices
+                    | Cmd::Narrow
+                    | Cmd::Compact
+                    | Cmd::List(_)
+                    | Cmd::Star(_)
+                    | Cmd::Folder
+                    | Cmd::Export
+            )
+        {
             return Err("Дождитесь завершения операции или нажмите «Отмена».".into());
         }
         self.focus = None;
         match cmd {
             Cmd::Page(id) => self.goto(id),
+            Cmd::Favorites => {
+                self.goto("Tools");
+                self.category = "Избранное";
+            }
+            Cmd::ClearNotices => {
+                self.notices.clear();
+                self.unread = 0;
+                self.output()
+            }
+            Cmd::Channel(name) => {
+                toggle(&mut self.layout.muted, name);
+                self.layout.save(&self.data)?;
+            }
+            Cmd::Card(id) => {
+                if self.layout.visible_cards.len() == 1 && self.layout.visible_cards[0] == id {
+                    return Err("Оставьте хотя бы одну карточку".into());
+                }
+                toggle(&mut self.layout.visible_cards, id);
+                self.layout.save(&self.data)?;
+            }
+            Cmd::MoveCard(a, b) => {
+                if a.max(b) < self.layout.visible_cards.len() {
+                    self.layout.visible_cards.swap(a, b);
+                    self.layout.save(&self.data)?
+                }
+            }
             Cmd::Run(key) => self.launch(key, false)?,
             Cmd::Star(id) => {
                 toggle(&mut self.layout.favorites, id);
@@ -445,11 +566,7 @@ impl App {
             Cmd::Next(direction) => {
                 let n = self.count();
                 let step = self.rows();
-                if direction < 0 {
-                    self.offset = self.offset.saturating_sub(step)
-                } else if self.offset + step < n {
-                    self.offset += step
-                }
+                self.offset = interaction::offset(self.offset, direction, step, n);
             }
             Cmd::List(i) => {
                 self.list = i;
@@ -464,9 +581,14 @@ impl App {
                     self.output()
                 }
             }
-            Cmd::Theme => {
-                self.update("theme", json!(if self.light() { "Dark" } else { "Light" }))?
-            }
+            Cmd::Theme => self.update(
+                "theme",
+                json!(match self.opts["theme"].as_str() {
+                    Some("Light") => "System",
+                    Some("System") => "Dark",
+                    _ => "Light",
+                }),
+            )?,
             Cmd::Narrow => {
                 self.layout.narrow ^= true;
                 self.layout.save(&self.data)?
@@ -491,6 +613,20 @@ impl App {
                 unsafe { self.resize_compact() }
             }
             Cmd::Option(key) => match key {
+                "discordFake" | "gameFake" => {
+                    let values: Vec<_> = connection::hashes()
+                        .into_keys()
+                        .filter(|v| v.ends_with(".bin") && !v.starts_with("ACTIVE_"))
+                        .collect();
+                    if values.is_empty() {
+                        return Err("Нет файлов каталога".into());
+                    }
+                    let pos = values
+                        .iter()
+                        .position(|v| self.opts[key] == *v)
+                        .map_or(0, |i| (i + 1) % values.len());
+                    self.update(key, json!(values[pos]))?
+                }
                 "monitorConnection" | "autoReconnect" => {
                     let enable = self.opts[key] != true;
                     if key == "autoReconnect" && enable {
@@ -548,6 +684,16 @@ impl App {
             Cmd::Save => {
                 if self.page == "lists" {
                     let s = get(self.report);
+                    let on_disk = fs::read_to_string(
+                        self.data.join("lists").join(settings::LISTS[self.list]),
+                    )
+                    .map_err(err)?;
+                    if self.edited_list.as_ref().is_none_or(|old| {
+                        old.replace("\r\n", "\n")
+                            != on_disk.trim_start_matches('\u{feff}').replace("\r\n", "\n")
+                    }) {
+                        return Err("Список изменился на диске. Скопируйте свои правки и откройте его заново.".into());
+                    }
                     settings::validate_list(self.list, &s)?;
                     settings::save(
                         &self.data.join("lists").join(settings::LISTS[self.list]),
@@ -598,11 +744,13 @@ impl App {
         Ok(())
     }
     fn click(&mut self, cmd: Cmd) {
-        if matches!(cmd, Cmd::Page(_) | Cmd::Compact | Cmd::List(_) | Cmd::Exit)
-            && self
-                .edited_list
-                .as_ref()
-                .is_some_and(|s| *s != get(self.report))
+        if matches!(
+            cmd,
+            Cmd::Favorites | Cmd::Page(_) | Cmd::Compact | Cmd::List(_) | Cmd::Exit
+        ) && self
+            .edited_list
+            .as_ref()
+            .is_some_and(|s| *s != get(self.report))
             && unsafe {
                 MessageBoxW(
                     self.hwnd,
@@ -620,8 +768,16 @@ impl App {
         if self.closing && !self.busy() {
             return;
         }
+        let place = matches!(self.page, "Tools" | "Logs" | "notifications")
+            && self.query.is_empty()
+            && self.focus.is_none();
         self.arrange();
         self.dirty();
+        if place && unsafe { GetFocus() } == self.hwnd {
+            unsafe {
+                SetFocus(self.field);
+            }
+        }
     }
 }
 pub use shell::start;

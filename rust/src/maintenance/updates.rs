@@ -15,8 +15,21 @@ const MAX_FEED: u64 = 16 * 1024 * 1024;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
+    #[serde(alias = "Channel", deserialize_with = "channel")]
     channel: u8,
+    #[serde(alias = "DeferredUntil")]
     deferred_until: Option<String>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
+}
+
+fn channel<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u8, D::Error> {
+    match Value::deserialize(input)? {
+        Value::Number(v) if matches!(v.as_u64(), Some(0 | 1)) => Ok(v.as_u64().unwrap() as u8),
+        Value::String(v) if v == "0" || v.eq_ignore_ascii_case("stable") => Ok(0),
+        Value::String(v) if v == "1" || v.eq_ignore_ascii_case("beta") => Ok(1),
+        _ => Err(serde::de::Error::custom("Неизвестный канал.")),
+    }
 }
 
 impl Preferences {
@@ -24,17 +37,17 @@ impl Preferences {
         let Some(bytes) = files::read(path)? else {
             return Ok(Self::default());
         };
-        let prefs: Self = serde_json::from_str(files::text(&bytes)?)
-            .map_err(|_| "Параметры обновлений повреждены.")?;
-        if prefs.channel > 1
-            || prefs
-                .deferred_until
+        let prefs =
+            serde_json::from_slice::<Self>(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+                .ok();
+        if let Some(prefs) = prefs.filter(|v| {
+            v.deferred_until
                 .as_deref()
-                .is_some_and(|x| clock::parse(x).is_none())
-        {
-            return Err("Неизвестный канал или срок отсрочки.".into());
+                .is_none_or(|x| clock::parse(x).is_some())
+        }) {
+            return Ok(prefs);
         }
-        Ok(prefs)
+        Err("Параметры обновлений повреждены. Выберите канал заново, чтобы сохранить прежний файл и сбросить параметры.".into())
     }
     fn deferred(&self) -> bool {
         self.deferred_until
@@ -147,7 +160,7 @@ fn select(
         }
         let eligible = match action {
             "rollback" => candidate < installed && !preview,
-            "repair" => candidate == installed,
+            "repair" => text == current,
             "check" | "scheduled" | "download" => candidate > installed,
             _ => false,
         };
@@ -231,6 +244,34 @@ fn verify(ctx: &Context, file: &Path, pkg: &Package) -> ResultOf<bool> {
     Ok(format!("{:X}", digest.finalize()) == pkg.digest)
 }
 
+// Do not publish a staging directory with an empty executable or a foreign layout.
+// SHA-256 is checked separately against the published asset before extraction.
+#[cfg(any(test, windows))]
+pub(super) fn validate_extracted(target: &Path) -> ResultOf<()> {
+    for name in ["x2zapret-rust.exe", "vendor/zapret/bin/winws2.exe"] {
+        let path = target.join(name);
+        files::check(&path)?;
+        let mut file = fs::File::open(&path).map_err(files::error)?;
+        let metadata = file.metadata().map_err(files::error)?;
+        let mut signature = [0u8; 2];
+        if !metadata.is_file()
+            || metadata.len() < 4096
+            || file.read_exact(&mut signature).is_err()
+            || &signature != b"MZ"
+        {
+            return Err(format!("Отсутствует или повреждён файл {name}."));
+        }
+    }
+    let bytes = files::read(&target.join("resources/catalogs/strategies.json"))?
+        .ok_or("В архиве отсутствует каталог профилей.")?;
+    let profiles: Vec<Value> =
+        serde_json::from_str(files::text(&bytes)?).map_err(|_| "Повреждён каталог профилей.")?;
+    if !profiles.iter().any(|entry| entry["id"] == "general") {
+        return Err("В архиве отсутствует основной профиль.".into());
+    }
+    Ok(())
+}
+
 fn download(ctx: &Context, pkg: &Package) -> Report {
     let dir = ctx.data.join("updates/rust").join(&pkg.digest);
     let archive = dir.join(&pkg.name);
@@ -298,7 +339,19 @@ fn download(ctx: &Context, pkg: &Package) -> Report {
 
 pub fn run(action: &str, input: &str, ctx: &Context) -> Report {
     let path = ctx.data.join("update-preferences.json");
-    let mut prefs = Preferences::load(&path)?;
+    let mut prefs = match Preferences::load(&path) {
+        Ok(prefs) => prefs,
+        Err(_) if matches!(action, "stable" | "beta") && ctx.confirmed => {
+            let bytes = files::read(&path)?.ok_or("Нет файла параметров обновлений.")?;
+            let saved = ctx.data.join(format!(
+                "update-preferences.json.damaged-{}",
+                files::nonce()
+            ));
+            files::write(&saved, &bytes, false)?;
+            Preferences::default()
+        }
+        Err(reason) => return Err(reason),
+    };
     let mut settings = backup::settings(ctx)?;
     let auto = settings["autoUpdate"].as_bool().unwrap_or(false);
     match action {
@@ -326,7 +379,7 @@ pub fn run(action: &str, input: &str, ctx: &Context) -> Report {
         _ => (),
     }
     let requested = input.strip_prefix("rust-v").unwrap_or(input);
-    if !requested.is_empty() && version(requested).is_none() {
+    if !input.is_empty() && version(requested).is_none() {
         return Err("Введите версию Rust, например 0.4.1, или очистите поле.".into());
     }
     super::stage("Проверяем выпуски Rust…");
@@ -418,6 +471,71 @@ mod tests {
         );
     }
     #[test]
+    fn only_exactly_matching_versions_are_eligible_for_repair() {
+        for invalid in [
+            "1.0",
+            "1.0.0.0",
+            "1.2.3-beta.",
+            "1.2.3-",
+            "1.02.3",
+            "1.2.3-alpha.1",
+            "1.2.3-beta.1.1",
+            "1.2.3-rc.01",
+        ] {
+            assert!(version(invalid).is_none(), "{invalid}");
+        }
+        let feed = serde_json::to_vec(&[release("1.2.3-beta.0")]).unwrap();
+        assert!(
+            select(&feed, "1.2.3-beta", "repair", "", true)
+                .unwrap()
+                .is_none()
+        );
+        let mut wrong = release("1.2.3");
+        wrong["tag_name"] = json!("rust-v1.2.4");
+        let mut duplicate = release("1.2.3");
+        let asset = duplicate["assets"][0].clone();
+        duplicate["assets"] = json!([asset, asset]);
+        for r in [wrong, duplicate] {
+            let feed = serde_json::to_vec(&[r]).unwrap();
+            assert!(select(&feed, "1.2.1", "download", "", false).is_err());
+        }
+    }
+    #[test]
+    fn reject_empty_version_prefix_before_contacting_the_feed() {
+        let ctx = super::super::tests::temp();
+        assert!(
+            run("download", "rust-v", &ctx)
+                .unwrap_err()
+                .contains("Введите версию")
+        );
+        fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+    }
+    #[test]
+    fn incomplete_or_wrong_format_extraction_cannot_be_published() {
+        let ctx = super::super::tests::temp();
+        let package = &ctx.bundle;
+        let exe = package.join("x2zapret-rust.exe");
+        let engine = package.join("vendor/zapret/bin/winws2.exe");
+        fs::create_dir_all(engine.parent().unwrap()).unwrap();
+        let mut bytes = [0u8; 4096];
+        bytes[..2].copy_from_slice(b"MZ");
+        fs::write(&exe, bytes).unwrap();
+        assert!(validate_extracted(package).is_err());
+        fs::write(engine, bytes).unwrap();
+        validate_extracted(package).unwrap();
+        for bad in [b"MZ".as_slice(), &[0; 4096]] {
+            fs::write(&exe, bad).unwrap();
+            assert!(validate_extracted(package).is_err());
+        }
+        fs::write(&exe, bytes).unwrap();
+        for bad in ["{", "[]", r#"[{"id":"other"}]"#] {
+            fs::write(package.join("resources/catalogs/strategies.json"), bad).unwrap();
+            assert!(validate_extracted(package).is_err());
+        }
+        fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn require_exact_asset_and_digest() {
         for (key, value) in [
             ("name", json!("x2zapret-Setup-2.0.0-x64.exe")),
@@ -454,7 +572,7 @@ fn cache_is_checked_before_use() {
     let mut data = vec![0u8; 8192];
     data[..4].copy_from_slice(b"PK\x03\x04");
     fs::write(&file, &data).unwrap();
-    let pkg = Package {
+    let mut pkg = Package {
         name: "test.zip".into(),
         path: String::new(),
         version: "2.0.0".into(),
@@ -467,6 +585,16 @@ fn cache_is_checked_before_use() {
     data[4000] = 1;
     fs::write(&file, &data).unwrap();
     assert!(!verify(&ctx, &file, &pkg).unwrap());
+    data[..2].copy_from_slice(b"MZ");
+    fs::write(&file, &data).unwrap();
+    pkg.digest = format!("{:X}", Sha256::digest(&data));
+    assert!(!verify(&ctx, &file, &pkg).unwrap());
+    data[..2].copy_from_slice(b"PK");
+    fs::write(&file, &data).unwrap();
+    ctx.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(verify(&ctx, &file, &pkg).is_err());
+    ctx.cancel
+        .store(false, std::sync::atomic::Ordering::Relaxed);
     fs::write(&file, &data[..4096]).unwrap();
     assert!(!verify(&ctx, &file, &pkg).unwrap());
     fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();

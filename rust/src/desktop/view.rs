@@ -1,48 +1,21 @@
 use super::*;
-const CARDS: [(&str, &str, &str); 6] = [
-    (
-        "Tests",
-        "Автоподбор профиля",
-        "Сравните профили и выберите подходящий для своей сети.",
-    ),
-    (
-        "Diagnostics",
-        "Диагностика подключения",
-        "Проверьте файлы и доступность Discord и YouTube.",
-    ),
-    (
-        "pc-health",
-        "Диагностика ПК",
-        "Получите сводку о состоянии системы.",
-    ),
-    (
-        "backups",
-        "Резервные копии",
-        "Сохраните настройки и пользовательские списки.",
-    ),
-    (
-        "updates",
-        "Центр обновлений",
-        "Проверьте версию и выберите канал.",
-    ),
-    (
-        "session",
-        "Игровая сессия",
-        "Проверьте стабильность во время игры.",
-    ),
-];
 impl App {
     pub(super) fn count(&self) -> usize {
-        if self.page == "Strategies" {
+        if self.page == "Home" {
+            self.layout.visible_cards.len()
+        } else if self.page == "Strategies" {
             connection::profiles().len()
         } else {
             catalog::search(&self.query, self.category, &self.layout.favorites).len()
         }
     }
     pub(super) fn rows(&self) -> usize {
+        if self.page == "Home" {
+            return 2;
+        }
         ((self.h - if self.page == "Tools" { 274 } else { 205 }) / 51).max(1) as usize
     }
-    fn input_box(&self) -> Option<Area> {
+    pub(super) fn input_box(&self) -> Option<Area> {
         let x = self.side() + 32;
         let w = self.w - x - 32;
         let y = match self.page {
@@ -52,12 +25,13 @@ impl App {
         };
         Some(Area(x, y, w, 42))
     }
-    fn report_box(&self) -> Option<Area> {
+    pub(super) fn report_box(&self) -> Option<Area> {
         let x = self.side() + 32;
         let y = match self.page {
-            "Logs" | "notifications" => 192,
+            "Logs" => 192,
+            "notifications" => 272,
             "lists" => 183,
-            "Tests" => 194,
+            "Tests" => 235,
             "Diagnostics" => 235,
             id if catalog::module(id).is_some() => {
                 200 + 42 * self.actions().len().div_ceil(3) as i32
@@ -79,6 +53,10 @@ impl App {
             self.w = rect.right;
             self.h = rect.bottom;
             self.hits.clear();
+            self.previous = None;
+            self.motion = None;
+            self.press = None;
+            KillTimer(self.hwnd, 2);
             let color = Style::new(self.light()).card;
             if let Some(res) = self.icons.as_mut() {
                 res.background(color)
@@ -91,7 +69,10 @@ impl App {
                     if hwnd == self.report {
                         SendMessageW(hwnd, EM_SETREADONLY, (self.page != "lists") as usize, 0);
                     }
-                    MoveWindow(hwnd, x + 12, y + 11, w - 24, (h - 22).max(1), 1);
+                    let search = hwnd == self.field
+                        && matches!(self.page, "Tools" | "Logs" | "notifications");
+                    let left = if search { 42 } else { 12 };
+                    MoveWindow(hwnd, x + left, y + 11, w - left - 12, (h - 22).max(1), 0);
                     ShowWindow(hwnd, SW_SHOWNA);
                     InvalidateRect(hwnd, null(), 1);
                 } else {
@@ -102,7 +83,9 @@ impl App {
     }
     fn status(&self) -> String {
         if let Some(job) = &self.job {
-            return maintenance::progress().unwrap_or_else(|| format!("{}…", job.label));
+            return connection::progress()
+                .or_else(maintenance::progress)
+                .unwrap_or_else(|| format!("{}…", job.label));
         }
         if self.background {
             "Фоновая служба".into()
@@ -120,9 +103,17 @@ impl App {
             style: Style::new(self.light()),
             light: self.light(),
             res: &mut res,
-            hits: vec![],
+            hits: {
+                self.hits.clear();
+                std::mem::take(&mut self.hits)
+            },
             pointer: self.pointer,
             focus: self.focus,
+            transition: self
+                .motion
+                .map_or(1., |t| interaction::easing(t.elapsed().as_millis() as u64)),
+            previous: self.previous,
+            heat: 0.,
         };
         self.view(&mut c);
         self.hits = c.hits;
@@ -160,7 +151,11 @@ impl App {
         if self.page == "compact" {
             c.logo(Area(19, 22, 53, 24));
             c.text(Area(86, 12, w - 100, 40), &self.status(), 19, ink, 1);
-            self.connect(c, Area(18, 64, w - 36, 46));
+            if self.busy() {
+                c.button(Area(18, 64, w - 36, 46), "Отмена", Cmd::Cancel, true)
+            } else {
+                self.connect(c, Area(18, 64, w - 36, 46));
+            }
             for (i, (t, cmd)) in [
                 ("Развернуть", Cmd::Compact),
                 ("Поверх окон", Cmd::Pin),
@@ -199,14 +194,27 @@ impl App {
             let a = Area(12, 104 + 43 * i as i32, s - 24, 39);
             let selected =
                 self.page == *id || (*id == "Tools" && catalog::module(self.page).is_some());
-            let hover = c.hit(a, Cmd::Page(id));
-            if hover || selected {
-                c.panel(a, 10, raised, line)
+            c.hit(a, Cmd::Page(id));
+            if c.heat > 0. || selected {
+                c.panel(
+                    a,
+                    10,
+                    if selected {
+                        raised
+                    } else {
+                        draw::blend(side, raised, c.heat)
+                    },
+                    if selected {
+                        line
+                    } else {
+                        draw::blend(side, line, c.heat)
+                    },
+                )
             }
             if selected {
                 c.panel(Area(12, a.1 + 11, 3, 17), 2, ink, ink)
             }
-            let color = if hover || selected { ink } else { muted };
+            let color = if c.heat > 0. || selected { ink } else { muted };
             c.text(Area(20, a.1, 32, 39), glyph, 16, color, 10);
             if !self.layout.narrow {
                 c.text(Area(55, a.1, s - 65, 39), name, 14, color, 0)
@@ -230,6 +238,9 @@ impl App {
                 c.panel(a, 9, raised, line)
             }
             c.text(a, glyph, 16, ink, 10);
+            if i == 2 && self.unread > 0 {
+                c.panel(Area(a.0 + 27, a.1 + 4, 9, 9), 5, ink, side)
+            }
         }
         if !self.layout.narrow {
             c.text(
@@ -258,6 +269,15 @@ impl App {
         );
         if let Some(area) = self.input_box() {
             c.panel(area, 10, card, line);
+            if matches!(self.page, "Tools" | "Logs" | "notifications") {
+                c.text(
+                    Area(area.0 + 9, area.1, 28, area.3),
+                    "\u{e721}",
+                    16,
+                    muted,
+                    10,
+                );
+            }
         }
         if let Some(area) = self.report_box() {
             c.panel(area, 12, card, line);
@@ -325,27 +345,7 @@ impl App {
                     Cmd::Run("check"),
                     false,
                 );
-                for (i, (id, title, sub)) in CARDS
-                    .iter()
-                    .filter(|v| !self.layout.muted.iter().any(|key| key == v.0))
-                    .take(2)
-                    .enumerate()
-                {
-                    let b = x + (col + 12) * i as i32;
-                    let y = 382;
-                    let a = Area(b, y, col, (h - y - 61).min(193));
-                    let hover = c.hit(a, Cmd::Page(id));
-                    c.panel(a, 16, if hover { raised } else { card }, line);
-                    c.text(
-                        Area(b + 22, y + 17, col - 44, 32),
-                        if i == 0 { "\u{e945}" } else { "\u{e9d9}" },
-                        21,
-                        ink,
-                        8,
-                    );
-                    c.text(Area(b + 22, y + 54, col - 44, 30), title, 18, ink, 1);
-                    c.text(Area(b + 22, y + 91, col - 44, 54), sub, 14, muted, 4);
-                }
+                self.cards(c, x, col, h);
             }
             "Tools" | "Strategies" => {
                 let tools = self.page == "Tools";
@@ -379,8 +379,16 @@ impl App {
                         0,
                     );
                 }
-                let hits = catalog::search(&self.query, self.category, &self.layout.favorites);
-                let n = self.count();
+                let hits = if tools {
+                    catalog::search(&self.query, self.category, &self.layout.favorites)
+                } else {
+                    vec![]
+                };
+                let n = if tools {
+                    hits.len()
+                } else {
+                    connection::profiles().len()
+                };
                 if n == 0 {
                     c.text(
                         Area(x, y, width, 70),
@@ -413,8 +421,8 @@ impl App {
                             false,
                         )
                     };
-                    let hover = c.hit(Area(x, a.1, width - if tools { 54 } else { 0 }, 46), cmd);
-                    c.panel(a, 10, if hover { raised } else { card }, line);
+                    c.hit(Area(x, a.1, width - if tools { 54 } else { 0 }, 46), cmd);
+                    c.panel(a, 10, draw::blend(card, raised, c.heat), line);
                     c.text(Area(x + 18, a.1, width - 242, 46), name, 15, ink, 1);
                     c.text(Area(x + width - 207, a.1, 150, 46), category, 13, muted, 0);
                     if tools {
@@ -444,7 +452,9 @@ impl App {
             "Settings" | "welcome" => {
                 let items = [
                     (
-                        if self.light() {
+                        if self.opts["theme"] == "System" {
+                            "Тема · Как в Windows"
+                        } else if self.light() {
                             "Тема · Светлая"
                         } else {
                             "Тема · Тёмная"
@@ -460,7 +470,7 @@ impl App {
                         Cmd::Option("minimizeToTray"),
                     ),
                     ("Пользовательские списки", Cmd::Page("lists")),
-                    ("Порты для игр", Cmd::Page("ports")),
+                    ("Порты и пакеты", Cmd::Page("ports")),
                     (
                         &format!("IPSet · {}", self.opts["ipSet"].as_str().unwrap_or("None")),
                         Cmd::Option("ipSet"),
@@ -476,7 +486,7 @@ impl App {
                     ("Резервные копии", Cmd::Page("backups")),
                     ("Автозагрузка", Cmd::Page("startup-basic")),
                     ("Открыть папку данных", Cmd::Folder),
-                    ("Настроить обзор", Cmd::Page("dashboard")),
+                    ("Обслуживание сети", Cmd::Page("support")),
                     ("TG WS Proxy · Telegram", Cmd::Run("telegram")),
                     (
                         if self.opts["monitorConnection"] == true {
@@ -519,24 +529,7 @@ impl App {
                     )
                 }
             }
-            "dashboard" => {
-                c.text(
-                    Area(x, 80, width, 38),
-                    "В обзоре видны первые две включённые карточки.",
-                    14,
-                    muted,
-                    0,
-                );
-                for (i, (id, t, _)) in CARDS.iter().enumerate() {
-                    let show = !self.layout.muted.iter().any(|k| k == id);
-                    c.button(
-                        Area(x, 130 + i as i32 * 58, width, 48),
-                        &format!("{}   ·   {t}", if show { "Вкл." } else { "Выкл." }),
-                        Cmd::Option(id),
-                        show,
-                    )
-                }
-            }
+            "dashboard" => self.edit_cards(c, x, width),
             "ports" => {
                 c.text(
                     Area(x, 138, width, 38),
@@ -553,7 +546,25 @@ impl App {
                         self.list == i,
                     )
                 }
-                c.button(Area(x, 259, width, 44), "Сохранить", Cmd::Save, true);
+                c.button(Area(x, 259, width, 44), "Сохранить порты", Cmd::Save, true);
+                c.text(
+                    Area(x, 328, width, 36),
+                    "Нажмите, чтобы выбрать следующий пакет. Применяется при подключении.",
+                    14,
+                    muted,
+                    0,
+                );
+                for (i, (key, label)) in [("discordFake", "Discord"), ("gameFake", "Игры")]
+                    .iter()
+                    .enumerate()
+                {
+                    c.button(
+                        Area(x, 373 + 56 * i as i32, width, 46),
+                        &format!("{label}   ·   {}", self.opts[*key].as_str().unwrap_or("—")),
+                        Cmd::Option(key),
+                        false,
+                    )
+                }
             }
             "lists" => {
                 for (i, t) in ["Домены", "Исключения", "Исключения IP", "Добавить IP"]
@@ -577,7 +588,31 @@ impl App {
                 );
                 c.button(Area(x, h - 82, 158, 34), "Сохранить", Cmd::Save, true);
             }
-            "Logs" | "notifications" => c.button(
+            "notifications" => {
+                for (i, t) in workspace::CHANNELS.iter().enumerate() {
+                    let ww = (width + 6) / 3;
+                    let enabled = !self.layout.muted.iter().any(|s| s == t);
+                    c.button(
+                        Area(x + i as i32 % 3 * ww, 138 + i as i32 / 3 * 42, ww - 6, 36),
+                        &format!("{} {t}", if enabled { "✓" } else { "–" }),
+                        Cmd::Channel(t),
+                        enabled,
+                    )
+                }
+                c.button(
+                    Area(x, 225, 172, 36),
+                    "Только ошибки",
+                    Cmd::Filter,
+                    self.only_errors,
+                );
+                c.button(
+                    Area(x + 180, 225, 165, 36),
+                    "Очистить историю",
+                    Cmd::ClearNotices,
+                    false,
+                );
+            }
+            "Logs" => c.button(
                 Area(x, 141, 175, 38),
                 "Только ошибки",
                 Cmd::Filter,
@@ -587,7 +622,7 @@ impl App {
                 let hint = if let Some(m) = catalog::module(self.page) {
                     (m.hint)(self.page)
                 } else if self.page == "Tests" {
-                    "Для автоподбора нужны права администратора и отключённый обход. Проверьте рекомендацию в отчёте и выберите профиль вручную."
+                    "Нужны права администратора. Отключите фоновую службу. После сравнения клиент вернёт исходное подключение. Проверка может занять несколько минут."
                 } else {
                     "Служба запускает текущий профиль при загрузке Windows и работает после выхода. Для смены профиля отключите её. Требуются права администратора."
                 };

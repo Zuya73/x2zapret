@@ -103,16 +103,5 @@ pub fn extract(ctx: &Context, archive: &Path, digest: &str, target: &Path) -> Re
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    for name in [
-        "x2zapret-rust.exe",
-        "resources/catalogs/strategies.json",
-        "vendor/zapret/bin",
-    ] {
-        let path = target.join(name);
-        files::check(&path)?;
-        if !path.exists() {
-            return Err(format!("В архиве отсутствует {name}."));
-        }
-    }
-    Ok(())
+    super::updates::validate_extracted(target)
 }

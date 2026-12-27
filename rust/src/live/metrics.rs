@@ -1,9 +1,46 @@
 use crate::api::Report;
 use std::net::IpAddr;
 
+pub(super) fn describe_dns(line: &str) -> String {
+    let Some((adapter, addresses)) = line.rsplit_once(" · ") else {
+        return line.to_owned();
+    };
+    let servers = addresses
+        .split(", ")
+        .map(|value| {
+            let Ok(ip) = value.split('%').next().unwrap_or("").parse::<IpAddr>() else {
+                return value.to_owned();
+            };
+            let name = match ip.to_canonical().to_string().as_str() {
+                "1.1.1.1" | "1.0.0.1" | "2606:4700:4700::1111" | "2606:4700:4700::1001" => {
+                    "Cloudflare"
+                }
+                "8.8.8.8" | "8.8.4.4" | "2001:4860:4860::8888" | "2001:4860:4860::8844" => "Google",
+                "9.9.9.9" | "149.112.112.112" => "Quad9",
+                "77.88.8.8" | "77.88.8.1" => "Яндекс",
+                "94.140.14.14" | "94.140.15.15" => "AdGuard",
+                _ if match ip.to_canonical() {
+                    IpAddr::V4(v) => v.is_private() || v.is_link_local() || v.is_loopback(),
+                    IpAddr::V6(v) => {
+                        v.is_unique_local() || v.is_unicast_link_local() || v.is_loopback()
+                    }
+                } =>
+                {
+                    "локальный"
+                }
+                _ => "другой DNS",
+            };
+            format!("{value} ({name})")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{adapter} · {servers}")
+}
+
 pub(super) fn host(value: &str) -> Result<&str, String> {
     let s = value.trim();
     if let Ok(addr) = s.parse::<IpAddr>() {
+        let addr = addr.to_canonical();
         if addr.is_multicast()
             || addr.is_unspecified()
             || matches!(addr,IpAddr::V4(v) if v.is_broadcast())
@@ -30,13 +67,28 @@ pub(super) fn host(value: &str) -> Result<&str, String> {
     }
     Ok(s)
 }
-pub(super) fn plan<'a>(action: &str, input: &'a str) -> Result<(&'a str, u32), String> {
+// A gateway selector is an adapter index, never a second arbitrary probe target.
+pub(super) fn plan<'a>(action: &str, input: &'a str) -> Result<(&'a str, u32, &'a str), String> {
     let mut args = input.split_whitespace();
+    let mut gateway = "";
+    if let Some(token) = args.clone().next_back().and_then(|v| v.strip_prefix('@')) {
+        if token
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n <= i32::MAX as u32 && n.to_string() == token)
+            .is_none()
+        {
+            return Err("Для шлюза нужен @индекс из списка или @0.".into());
+        }
+        args.next_back();
+        gateway = token;
+    }
     let target = host(args.next().unwrap_or("1.1.1.1"))?;
     let seconds = match action {
         "quality" => 30,
         "short" => 60,
         "watch" => 300,
+        "quarter" => 900,
         "long" => 1800,
         "hour" => 3600,
         "custom" => {
@@ -51,7 +103,7 @@ pub(super) fn plan<'a>(action: &str, input: &'a str) -> Result<(&'a str, u32), S
     if args.next().is_some() {
         return Err("Лишние параметры. Укажите один адрес.".into());
     }
-    Ok((target, seconds))
+    Ok((target, seconds, gateway))
 }
 
 #[derive(Default, Debug)]
@@ -108,6 +160,8 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
     let mut has_gateway = false;
     let mut missing = 0;
     let mut start = "";
+    let mut start_ms = None;
+    let mut high = [0; 3];
     let mut gaps = Vec::new();
     let mut last = "";
     let mut sample_table = String::new();
@@ -115,10 +169,11 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
     let mut first = "";
     for line in rows.lines() {
         let parts = line.split('|').collect::<Vec<_>>();
-        if parts.len() != 10 || !parts[0].contains('T') {
+        if !(10..=11).contains(&parts.len()) || !parts[0].contains('T') {
             continue;
         }
         let parse = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.);
+        let elapsed = parts.get(10).and_then(|v| v.parse::<u64>().ok());
         let remote = parse(parts[1]);
         net.add(remote);
         series.push(remote);
@@ -126,8 +181,12 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
             has_gateway = true;
             local.add(parse(parts[2]));
         }
-        for (summary, val) in pc.iter_mut().zip(&parts[3..]) {
-            summary.add(parse(val));
+        for (index, (summary, val)) in pc.iter_mut().zip(&parts[3..10]).enumerate() {
+            let reading = parse(val);
+            if index < 3 && reading.is_some_and(|v| v >= [90., 90., 95.][index]) {
+                high[index] += 1;
+            }
+            summary.add(reading);
         }
         if first.is_empty() {
             first = parts[0];
@@ -136,18 +195,27 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
         if remote.is_none() {
             if missing == 0 {
                 start = last;
+                start_ms = elapsed;
             }
             missing += 1;
         } else {
             if missing >= 2 {
-                gaps.push(format!("{start} → {last} · {missing} подряд"));
+                let duration = elapsed
+                    .zip(start_ms)
+                    .and_then(|(end, begin)| end.checked_sub(begin))
+                    .map(|ms| format!(" · {:.1} с", ms as f64 / 1000.))
+                    .unwrap_or_default();
+                gaps.push(format!("{start} → {last}{duration} · {missing} подряд"));
             }
             missing = 0;
         }
-        if net.sent <= 30 || net.sent % 60 == 0 {
-            sample_table.push_str(&line.replace("none", "—").replace('|', "  ·  "));
-            sample_table.push('\n');
+        for (i, column) in parts[..10].iter().enumerate() {
+            if i > 0 {
+                sample_table.push_str(" | ");
+            }
+            sample_table.push_str(if *column == "none" { "—" } else { column });
         }
+        sample_table.push('\n');
     }
     if net.sent == 0 {
         return Err("Замеры не получены. Проверьте адрес и подключение.".into());
@@ -195,7 +263,14 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
             out.push_str("Шлюз отвечает стабильно.\n");
         }
     }
-    if net.peak > 0. {
+    if series.len() > 60 {
+        let mut recent = Summary::default();
+        for &sample in &series[series.len() - 60..] {
+            recent.add(sample);
+        }
+        out.push_str(&format!("Последние 60 · {}\n", recent.text()));
+    }
+    if net.sent > 0 {
         let graph = series
             .chunks(series.len().div_ceil(64))
             .map(|slice| {
@@ -203,7 +278,8 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
                     return '×';
                 }
                 let peak = slice.iter().flatten().copied().fold(0., f64::max);
-                ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][(peak / net.peak * 7.).round() as usize]
+                ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
+                    [(peak / net.peak.max(1.) * 7.).round() as usize]
             })
             .collect::<String>();
         out.push_str(&format!(
@@ -230,29 +306,42 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
     if pc[0].received > 0 && pc[3].received == 0 && pc[4].received == 0 {
         out.push_str("Температуры недоступны. Для чтения нужен работающий WMI-поставщик LibreHardwareMonitor или OpenHardwareMonitor.\n");
     }
-    if pc[0].avg().unwrap_or_default() >= 90. {
+    if high[0] >= 3 {
         out.push_str("Высокая загрузка CPU. Проверьте фоновые процессы.\n");
     }
-    if pc[1].avg().unwrap_or_default() >= 90. {
+    if high[1] >= 3 {
         out.push_str("Оперативная память почти занята. Закройте лишние программы.\n");
     }
-    if pc[2].avg().unwrap_or_default() >= 95. {
+    if high[2] >= 3 {
         out.push_str("Проверьте время кадра при меньшем разрешении.\n");
     }
     if pc[3].peak.max(pc[4].peak) >= 90. {
         out.push_str("Температура достигала 90 °C. Сверьте пределы для своей модели и проверьте охлаждение.\n");
     }
     out.push_str(&format!(
-        "\nСерии из двух и более пропусков · {} (последние 100)\n",
+        "\nСерии из двух и более пропусков · {}\n",
         gaps.len()
     ));
-    for g in gaps.iter().rev().take(100) {
+    for g in gaps.iter().rev() {
         out.push_str(g);
         out.push('\n');
     }
-    out.push_str("\nПервые 30 и каждый 60-й замер. Прочерк — нет данных.\nВремя · сервер мс · шлюз мс · CPU % · ОЗУ % · GPU % · CPU °C · GPU °C · приём и отдача Мбит/с\n");
+    out.push_str("\nВсе замеры. Прочерк — нет данных или нет нового показания датчика.\nВремя | сервер мс | шлюз мс | CPU % | ОЗУ % | GPU % | CPU °C | GPU °C | приём | отдача (Мбит/с)\n");
     out.push_str(&sample_table);
     Ok(out)
+}
+
+pub(super) fn transfer_blocks(full: bool) -> &'static [u32] {
+    const BLOCKS: [u32; 4] = [1_000_000, 5_000_000, 25_000_000, 100_000_000];
+    if full { &BLOCKS } else { &BLOCKS[..3] }
+}
+
+pub(super) fn megabits_per_second(bytes: u32, seconds: f64) -> f64 {
+    bytes as f64 * 8. / seconds / 1e6
+}
+
+pub(super) fn pcm_peak(samples: &[i16]) -> Option<u16> {
+    samples.iter().map(|sample| sample.unsigned_abs()).max()
 }
 
 pub(super) fn tone(left: bool) -> Vec<u8> {
@@ -280,10 +369,20 @@ pub(super) fn drift(x: i16, y: i16) -> f64 {
 mod tests {
     use super::*;
     #[test]
+    fn dns_labels_preserve_scope_and_unknown_resolvers() {
+        let row = describe_dns(
+            "Индекс 8 · VPN · 1.0.0.1, 2001:4860:4860::8888, fe80::1%8, 172.31.0.1, 172.32.0.1",
+        );
+        assert_eq!(
+            row,
+            "Индекс 8 · VPN · 1.0.0.1 (Cloudflare), 2001:4860:4860::8888 (Google), fe80::1%8 (локальный), 172.31.0.1 (локальный), 172.32.0.1 (другой DNS)"
+        );
+    }
+    #[test]
     fn bounds_and_single_target() {
         assert_eq!(
             plan("custom", "example.org 240").unwrap(),
-            ("example.org", 14400)
+            ("example.org", 14400, "")
         );
         for s in [
             "1.1.1.1 0",
@@ -297,6 +396,26 @@ mod tests {
             "0.0.0.0 2",
         ] {
             assert!(plan("custom", s).is_err());
+        }
+    }
+    #[test]
+    fn gateway_selector_is_an_index_only() {
+        assert_eq!(plan("short", "@0").unwrap(), ("1.1.1.1", 60, "0"));
+        assert_eq!(
+            plan("custom", "example.org 15 @8").unwrap(),
+            ("example.org", 900, "8")
+        );
+        assert_eq!(plan("quarter", "::1").unwrap(), ("::1", 900, ""));
+        for bad in [
+            "@127.0.0.1",
+            "@-1",
+            "@",
+            "@3 @2",
+            "@00",
+            "::ffff:224.0.0.1",
+            "@4294967295",
+        ] {
+            assert!(plan("watch", bad).is_err());
         }
     }
     #[test]
@@ -332,6 +451,22 @@ mod tests {
                 && text.contains("охлаждение")
         );
         assert!(summarize("Ошибка", false).is_err());
+    }
+    #[test]
+    fn all_rows_and_real_outage_duration_survive_export() {
+        let data = (0..121)
+            .map(|i| {
+                let rtt = if matches!(i, 1 | 2) { "—" } else { "0" };
+                let cpu = if i < 3 { 92 } else { 10 };
+                format!("T{i}|{rtt}|none|{cpu}|22|—|—|—|—|—|{}\n", i * 1200)
+            })
+            .collect::<String>();
+        let text = summarize(&data, false).unwrap();
+        assert!(text.contains("T1 → T3 · 2.4 с"));
+        assert!(text.contains("Последние 60 · ответы 60/60"));
+        assert!(text.contains("Высокая загрузка CPU"));
+        assert_eq!(text.lines().filter(|l| l.contains(" | ")).count(), 122);
+        assert!(!text.contains("144000"));
     }
     #[test]
     fn controller_and_calibration() {

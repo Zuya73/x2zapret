@@ -1,6 +1,6 @@
 use super::{Context, Report, check, io, stamp};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -91,6 +91,14 @@ pub(super) fn folder(path: &Path, modify: bool) -> Result<(), String> {
         return Err("Нужна существующая папка.".into());
     }
     if modify {
+        if path.components().any(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .starts_with(PREFIX)
+        }) {
+            return Err("Нельзя сканировать содержимое карантина повторно.".into());
+        }
         if path.parent().is_none() {
             return Err("Выберите папку, а не корень диска.".into());
         }
@@ -172,6 +180,7 @@ fn scan(id: &str, action: &str, root: &Path, review: &mut Review, ctx: &Context)
     let space = id == "space";
     folder(root, !space)?;
     let mut pending = vec![root.to_path_buf()];
+    let mut largest = BinaryHeap::new();
     let mut sizes: BTreeMap<PathBuf, u64> = BTreeMap::new();
     let mut list = Vec::new();
     let mut visited = 0;
@@ -203,7 +212,7 @@ fn scan(id: &str, action: &str, root: &Path, review: &mut Review, ctx: &Context)
                 continue;
             };
             let path = item.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
+            let Ok(meta) = item.metadata() else {
                 skipped += 1;
                 continue;
             };
@@ -226,11 +235,16 @@ fn scan(id: &str, action: &str, root: &Path, review: &mut Review, ctx: &Context)
                 continue;
             }
             let length = meta.len();
-            let Ok(modified) = meta.modified() else {
-                skipped += 1;
-                continue;
-            };
             if space {
+                total = total.saturating_add(length);
+                if action == "largest" {
+                    // Reverse keeps the smallest retained file on top.
+                    largest.push(std::cmp::Reverse((length, path)));
+                    if largest.len() > 100 {
+                        largest.pop();
+                    }
+                    continue;
+                }
                 let group = dir
                     .strip_prefix(root)
                     .ok()
@@ -239,7 +253,13 @@ fn scan(id: &str, action: &str, root: &Path, review: &mut Review, ctx: &Context)
                     .unwrap_or_else(|| root.to_path_buf());
                 let size = sizes.entry(group).or_default();
                 *size = size.saturating_add(length);
-            } else if (id == "cleanup" && modified >= cutoff)
+                continue;
+            }
+            let Ok(modified) = meta.modified() else {
+                skipped += 1;
+                continue;
+            };
+            if (id == "cleanup" && modified >= cutoff)
                 || (id == "duplicates" && length < if action == "large" { 1 << 20 } else { 1 })
             {
                 continue;
@@ -264,7 +284,10 @@ fn scan(id: &str, action: &str, root: &Path, review: &mut Review, ctx: &Context)
     );
     if space {
         let mut rows: Vec<_> = if action == "largest" {
-            list.into_iter().map(|f| (f.path, f.bytes)).collect()
+            largest
+                .into_iter()
+                .map(|std::cmp::Reverse((length, path))| (path, length))
+                .collect()
         } else {
             sizes.into_iter().collect()
         };
@@ -366,7 +389,7 @@ fn numbers(text: &str) -> Result<BTreeSet<usize>, String> {
     }
     Ok(set)
 }
-fn move_new(src: &Path, dest: &Path) -> Result<(), String> {
+pub(super) fn move_new(src: &Path, dest: &Path) -> Result<(), String> {
     if dest.try_exists().map_err(io)? {
         return Err("В папке назначения уже есть такой файл.".into());
     }
@@ -422,8 +445,12 @@ fn quarantine(review: &mut Review, input: &str, ctx: &Context) -> Report {
         "Карантин: {}\nКарта возврата: restore.jsonl. Место на диске не освобождено.",
         dest.display()
     );
+    let mut failed = false;
     for i in selected {
-        check(ctx)?;
+        if ctx.cancelled() {
+            review.listed.clear();
+            return Err(format!("{output}\nОстановлено. Проверьте карантин сеанса."));
+        }
         let mut item = review.listed[i].clone();
         let result = (|| -> Result<(), String> {
             let _retained = if let Some(hash) = item.hash {
@@ -444,6 +471,7 @@ fn quarantine(review: &mut Review, input: &str, ctx: &Context) -> Report {
             review.held.push(Some((item, path)));
             Ok(())
         })();
+        failed |= result.is_err();
         output.push_str(&format!(
             "\n{} · {}",
             i + 1,
@@ -451,7 +479,7 @@ fn quarantine(review: &mut Review, input: &str, ctx: &Context) -> Report {
         ));
     }
     review.listed.clear();
-    Ok(output)
+    if failed { Err(output) } else { Ok(output) }
 }
 
 fn restore(review: &mut Review, input: &str, ctx: &Context) -> Report {
@@ -585,7 +613,7 @@ mod tests {
             .unwrap();
         assert!(
             quarantine(&mut review, "1", &ctx)
-                .unwrap()
+                .unwrap_err()
                 .contains("изменилось")
         );
         assert!(review.held.is_empty() && original.exists());
@@ -630,6 +658,19 @@ mod tests {
         assert!(summary.contains("размер файлов: 8 Б"));
         assert!(!summary.contains(PREFIX));
         assert!(verified_path(&dir.0.join("../outside")).is_err());
+    }
+    #[test]
+    fn largest_keeps_only_top_100_and_protects_quarantine() {
+        let (dir, ctx, mut review) = fixture();
+        for n in 1..=125 {
+            fs::write(dir.0.join(format!("file-{n}.dat")), vec![0; n]).unwrap();
+        }
+        let text = scan("space", "largest", &dir.0, &mut review, &ctx).unwrap();
+        assert_eq!(text.matches(".dat").count(), 100);
+        assert!(text.contains("file-125.dat") && !text.contains("file-25.dat"));
+        let held = dir.0.join(format!("{PREFIX}tmp"));
+        fs::create_dir(&held).unwrap();
+        assert!(scan("duplicates", "scan", &held, &mut review, &ctx).is_err());
     }
     #[test]
     fn invalid_indices_fail_before_move() {

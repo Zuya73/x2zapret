@@ -1,0 +1,124 @@
+//! Exercise the real packaged renderer, including resource reuse, layout and hit testing.
+use super::*;
+use windows_sys::Win32::System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources};
+fn overlaps(a: Area, b: Area) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+impl App {
+    pub(super) fn check_layout(&self) -> Fallible<()> {
+        let caption = || {
+            format!(
+                "{} · {}×{} · узкое меню {}",
+                self.page, self.w, self.h, self.layout.narrow
+            )
+        };
+        if self.hits.is_empty() {
+            return Err(caption());
+        }
+        for (i, (a, cmd)) in self.hits.iter().enumerate() {
+            if a.0 < 0
+                || a.1 < 0
+                || a.2 <= 0
+                || a.3 <= 0
+                || a.0 + a.2 > self.w
+                || a.1 + a.3 > self.h
+            {
+                return Err(format!("{} · {cmd:?} {a:?}", caption()));
+            }
+            if self.at((a.0 + a.2 / 2, a.1 + a.3 / 2)) != Some(i) {
+                return Err(format!("{} · перекрыта кнопка {cmd:?}", caption()));
+            }
+            for (b, other) in self.hits.iter().skip(i + 1) {
+                if overlaps(*a, *b) {
+                    return Err(format!(
+                        "{} · пересекаются {cmd:?} {a:?} и {other:?} {b:?}",
+                        caption()
+                    ));
+                }
+            }
+            for edit in [self.input_box(), self.report_box()].into_iter().flatten() {
+                if overlaps(*a, edit) || edit.3 < 36 {
+                    return Err(format!("{} · ввод {edit:?} · {cmd:?} {a:?}", caption()));
+                }
+            }
+        }
+        for (key, _, _) in self.actions() {
+            if !self
+                .hits
+                .iter()
+                .any(|(_, cmd)| matches!(cmd,Cmd::Run(k) if *k==key))
+            {
+                return Err(format!("{} · нет кнопки {key}", caption()));
+            }
+        }
+        Ok(())
+    }
+    pub(super) unsafe fn stress(&mut self, pages: &[&'static str]) -> Fallible<Value> {
+        let screen = GetDC(self.hwnd);
+        let surface = draw::Surface::new(screen, 1600, 1000)
+            .ok_or("Недостаточно памяти для теста отрисовки")?;
+        ReleaseDC(self.hwnd, screen);
+        let mut layouts = 0;
+        let mut buttons = 0;
+        for &(width, height) in &[(908, 620), (1028, 719), (1366, 800), (1600, 1000)] {
+            for narrow in [false, true] {
+                self.layout.narrow = narrow;
+                for &page in pages {
+                    self.goto(page);
+                    (self.w, self.h) = if page == "compact" {
+                        (370, 176)
+                    } else {
+                        (width, height)
+                    };
+                    self.paint(surface.dc);
+                    self.check_layout()?;
+                    layouts += 1;
+                    buttons += self.hits.len();
+                }
+            }
+        }
+        self.layout.narrow = false;
+        self.w = 1028;
+        self.h = 719;
+        let mut times = vec![];
+        let gdi = || GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+        let mut before = 0;
+        for i in 0..420 {
+            if i == 20 {
+                GdiFlush();
+                before = gdi()
+            }
+            if i % 10 == 0 {
+                self.goto(
+                    [
+                        "Home",
+                        "Tools",
+                        "Strategies",
+                        "updates",
+                        "Settings",
+                        "sensors",
+                        "Logs",
+                    ][(i / 10) % 7],
+                );
+            }
+            self.pointer = (i as i32 * 41 % 1028, i as i32 * 31 % 719);
+            let start = Instant::now();
+            self.paint(surface.dc);
+            GdiFlush();
+            if i >= 20 {
+                times.push(start.elapsed().as_micros() as u64)
+            }
+        }
+        let after = gdi();
+        if after > before + 5 {
+            return Err(format!("Рост числа объектов GDI {before} → {after}"));
+        }
+        times.sort_unstable();
+        self.pointer = (-1, -1);
+        self.goto("Home");
+        self.arrange();
+        Ok(
+            json!({"layouts":layouts,"hitRegions":buttons,"frames":times.len(),"gdiBefore":before,"gdiAfter":after,"offscreenUs":{"p50":times[200],"p95":times[380],"p99":times[396],"maximum":times[399]}}),
+        )
+    }
+}

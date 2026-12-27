@@ -17,11 +17,25 @@ use windows_sys::{
     core::w,
 };
 
+mod window_smoke;
+
+pub(super) fn smoke() -> Report {
+    // Separate message queue: the CI checks never consume the main window's messages.
+    std::thread::Builder::new()
+        .name("live-window-check".into())
+        .spawn(window_smoke::check)
+        .map_err(|_| "Не удалось запустить проверку окон.")?
+        .join()
+        .map_err(|_| "Остановлена проверка окон.")?
+}
+
+const CLASS: *const u16 = w!("X2LivePeripheralWindow");
 const COLORS: [u32; 6] = [0x000000, 0xffffff, 0x0000ff, 0x00ff00, 0xff0000, 0x808080];
 
 struct Window {
     hwnd: HWND,
     hide_cursor: bool,
+    offscreen: bool,
 }
 impl Drop for Window {
     fn drop(&mut self) {
@@ -40,17 +54,16 @@ fn last_error() -> String {
     std::io::Error::last_os_error().to_string()
 }
 impl Window {
-    fn open(screen: bool) -> Result<Self, String> {
+    fn register() -> Result<HINSTANCE, String> {
         unsafe {
             let instance = GetModuleHandleW(null());
             if instance.is_null() {
                 return Err(last_error());
             }
-            let name = w!("X2LivePeripheralWindow");
             let class = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
                 hInstance: instance,
-                lpszClassName: name,
+                lpszClassName: CLASS,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
                 style: CS_DBLCLKS,
                 ..Default::default()
@@ -58,6 +71,13 @@ impl Window {
             if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err(last_error());
             }
+            Ok(instance)
+        }
+    }
+
+    fn open(screen: bool) -> Result<Self, String> {
+        let instance = Self::register()?;
+        unsafe {
             let mut cursor = POINT::default();
             if GetCursorPos(&mut cursor) == 0 {
                 return Err(last_error());
@@ -82,7 +102,7 @@ impl Window {
             }
             let hwnd = CreateWindowExW(
                 if screen { WS_EX_TOPMOST } else { 0 },
-                name,
+                CLASS,
                 w!("X2 Tools  ·  Проверка устройств"),
                 WS_VISIBLE
                     | if screen {
@@ -110,6 +130,7 @@ impl Window {
             Ok(Self {
                 hwnd,
                 hide_cursor: screen,
+                offscreen: false,
             })
         }
     }
@@ -121,7 +142,11 @@ impl Window {
                 return Err(last_error());
             }
             if rect.right < 1 || rect.bottom < 1 {
-                return Ok(());
+                return if self.offscreen {
+                    Err("У тестового окна нет клиентской области.".into())
+                } else {
+                    Ok(())
+                };
             }
             let dc = GetDC(self.hwnd);
             if dc.is_null() {
@@ -130,6 +155,16 @@ impl Window {
             // A memory DC avoids flicker while the meter or controller text changes.
             let mem = CreateCompatibleDC(dc);
             let bmp = CreateCompatibleBitmap(dc, rect.right, rect.bottom);
+            if self.offscreen && (mem.is_null() || bmp.is_null()) {
+                if !bmp.is_null() {
+                    DeleteObject(bmp);
+                }
+                if !mem.is_null() {
+                    DeleteDC(mem);
+                }
+                ReleaseDC(self.hwnd, dc);
+                return Err("Не удалось создать тестовый буфер.".into());
+            }
             let target = if mem.is_null() || bmp.is_null() {
                 dc
             } else {
@@ -172,13 +207,13 @@ impl Window {
                 area.right -= 26;
                 area.top += 24;
                 let chars = text.encode_utf16().collect::<Vec<_>>();
-                DrawTextW(
+                painted &= DrawTextW(
                     target,
                     chars.as_ptr(),
                     chars.len() as i32,
                     &mut area,
                     DT_LEFT | DT_NOPREFIX | DT_WORDBREAK,
-                );
+                ) != 0;
                 if !old.is_null() {
                     SelectObject(target, old);
                 }
@@ -187,7 +222,15 @@ impl Window {
                 }
             }
             if target == mem {
-                painted &= BitBlt(dc, 0, 0, rect.right, rect.bottom, mem, 0, 0, SRCCOPY) != 0;
+                if self.offscreen {
+                    // Verify only our own in-memory bitmap. Never read or write the desktop DC.
+                    let pixel = GetPixel(mem, 1, 1);
+                    painted &= !previous.is_null()
+                        && pixel != CLR_INVALID
+                        && pixel == GetNearestColor(mem, bg);
+                } else {
+                    painted &= BitBlt(dc, 0, 0, rect.right, rect.bottom, mem, 0, 0, SRCCOPY) != 0;
+                }
                 SelectObject(mem, previous);
             }
             if !bmp.is_null() {
@@ -213,7 +256,12 @@ struct Keyboard {
 }
 impl Keyboard {
     fn receive(&mut self, msg: &MSG) {
-        let key = ((msg.lParam as u32 >> 16) & 0x1ff).max(1);
+        let scan = (msg.lParam as u32 >> 16) & 0x1ff;
+        let key = if scan == 0 {
+            0x200 | msg.wParam as u32
+        } else {
+            scan
+        };
         match msg.message {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let mut chars = [0u16; 80];
@@ -252,6 +300,7 @@ struct Mouse {
     last: [Option<u32>; 5],
     doubles: u32,
     rapid: u32,
+    interval: Option<u32>,
     wheel: i64,
 }
 impl Mouse {
@@ -283,7 +332,8 @@ impl Mouse {
         ) {
             self.doubles += 1;
         }
-        if self.last[button].is_some_and(|t| msg.time.wrapping_sub(t) < 50) {
+        self.interval = self.last[button].map(|t| msg.time.wrapping_sub(t));
+        if self.interval.is_some_and(|t| t < 50) {
             self.rapid += 1;
         }
         self.last[button] = Some(msg.time);
@@ -300,7 +350,11 @@ impl Mouse {
         self.peak = self.peak.max(self.moves.len());
         let [l, r, m, x1, x2] = self.clicks;
         format!(
-            "Левая {l} · правая {r} · средняя {m} · X1 {x1} · X2 {x2}\nДвойные щелчки {} · повторы до 50 мс {} · колесо {:.1}\n\nСобытия движения за 1 с {} · пик {} Гц\nWindows может объединять события. Повторы не доказывают неисправность.",
+            "Всего {} · последний интервал {}\nЛевая {l} · правая {r} · средняя {m} · X1 {x1} · X2 {x2}\nДвойные щелчки {} · повторы до 50 мс {} · колесо {:.1}\n\nСобытия движения за 1 с {} · пик {} Гц\nWindows может объединять события. Повторы не доказывают неисправность.",
+            self.clicks.iter().sum::<u32>(),
+            self.interval
+                .map(|ms| format!("{ms} мс"))
+                .unwrap_or_else(|| "—".into()),
             self.doubles,
             self.rapid,
             self.wheel as f64 / 120.,
@@ -320,6 +374,9 @@ impl Pad {
     fn read(&mut self, index: u32, elapsed: Duration) -> Report {
         let mut state = XINPUT_STATE::default();
         let code = unsafe { XInputGetState(index, &mut state) };
+        self.decode(index, elapsed, code, state)
+    }
+    fn decode(&mut self, index: u32, elapsed: Duration, code: u32, state: XINPUT_STATE) -> Report {
         if code != 0 {
             return Err(format!(
                 "Геймпад {} недоступен. Код XInput {code}.",
@@ -336,7 +393,7 @@ impl Pad {
         } else {
             "Двигайте стики, нажимайте кнопки и курки.".into()
         };
-        self.seen |= p.wButtons;
+        self.seen |= p.wButtons & 0xf3ff;
         let names = [
             "↑", "↓", "←", "→", "Start", "Back", "LS", "RS", "LB", "RB", "", "", "A", "B", "X", "Y",
         ];
@@ -348,9 +405,13 @@ impl Pad {
             .collect::<Vec<_>>()
             .join(" + ");
         Ok(format!(
-            "{mode}\n\nСтики L {l:.1}%  R {r:.1}% · LT {:.0}%  RT {:.0}%\nКнопки {keys}\n\n{}",
+            "{mode}\n\nСтики L {l:.1}%  R {r:.1}% · LT {:.0}%  RT {:.0}%\nLX {} · LY {} · RX {} · RY {}\nКнопки {keys}\n\n{}",
             p.bLeftTrigger as f64 / 2.55,
             p.bRightTrigger as f64 / 2.55,
+            p.sThumbLX,
+            p.sThumbLY,
+            p.sThumbRX,
+            p.sThumbRY,
             self.summary()
         ))
     }
@@ -361,6 +422,21 @@ impl Pad {
             self.right,
             self.seen.count_ones()
         )
+    }
+}
+
+fn screen_event(msg: &MSG, color: usize) -> Option<usize> {
+    let key = msg.message == WM_KEYDOWN && msg.lParam & (1 << 30) == 0;
+    if msg.message == WM_RBUTTONDOWN || key && msg.wParam == VK_ESCAPE as usize {
+        None
+    } else if key && msg.wParam == VK_LEFT as usize {
+        Some((color + COLORS.len() - 1) % COLORS.len())
+    } else if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+        || key && (msg.wParam == VK_RIGHT as usize || msg.wParam == VK_SPACE as usize)
+    {
+        Some((color + 1) % COLORS.len())
+    } else {
+        Some(color)
     }
 }
 
@@ -381,12 +457,23 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
         None
     };
     let screen = id == "screen";
+    let mut color = if screen && !input.is_empty() {
+        input
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=COLORS.len()).contains(n))
+            .ok_or("Укажите номер цвета от 1 до 6.")?
+            - 1
+    } else {
+        0
+    };
     let window = Window::open(screen)?;
     let start = Instant::now();
     let mut keyboard = Keyboard::default();
     let mut mouse = Mouse::default();
     let mut pad = Pad::default();
-    let mut color = 0;
+    let mut draw_at = start;
+    let mut viewed = 0u8;
     let mut dirty = true;
     let mut previous = String::new();
     let mut msg = MSG::default();
@@ -397,8 +484,15 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
     {
         // Process only this window's messages. No global input hooks or recording.
         for _ in 0..256 {
-            if unsafe { PeekMessageW(&mut msg, window.hwnd, 0, 0, PM_REMOVE) } == 0 {
+            if unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } == 0 {
                 break;
+            }
+            // Service system helper windows on this thread without inspecting their input.
+            if msg.hwnd != window.hwnd && msg.message != WM_QUIT {
+                unsafe {
+                    DispatchMessageW(&msg);
+                }
+                continue;
             }
             let key = msg.message == WM_KEYDOWN && msg.lParam & (1 << 30) == 0;
             if matches!(msg.message, WM_QUIT | WM_CLOSE) || key && msg.wParam == VK_ESCAPE as usize
@@ -409,24 +503,17 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
                 dirty = true;
             }
             match id {
+                "keyboard" if msg.message == WM_RBUTTONDOWN => keyboard = Keyboard::default(),
                 "keyboard" => keyboard.receive(&msg),
+                "mouse" if key && msg.wParam == VK_R as usize => mouse = Mouse::default(),
                 "mouse" => mouse.receive(&msg),
-                "screen" => {
-                    if msg.message == WM_RBUTTONDOWN {
-                        break 'poll;
+                "screen" => match screen_event(&msg, color) {
+                    None => break 'poll,
+                    Some(next) => {
+                        dirty |= next != color;
+                        color = next;
                     }
-                    if key && msg.wParam == VK_LEFT as usize {
-                        color = (color + 5) % 6;
-                        dirty = true;
-                    }
-                    if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
-                        || key
-                            && (msg.wParam == VK_RIGHT as usize || msg.wParam == VK_SPACE as usize)
-                    {
-                        color = (color + 1) % 6;
-                        dirty = true;
-                    }
-                }
+                },
                 _ => {}
             }
             unsafe {
@@ -439,10 +526,24 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
         if unsafe { GetFocus() } != window.hwnd {
             keyboard.held.clear();
         }
+        // Drain movement messages at their arrival rate. Redraw only at the UI cadence.
+        let now = Instant::now();
+        if !dirty && now < draw_at {
+            let timeout = (draw_at - now).as_millis() as u32 + 1;
+            if unsafe {
+                MsgWaitForMultipleObjectsEx(0, null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            } == WAIT_FAILED
+            {
+                return Err(last_error());
+            }
+            continue;
+        }
+        draw_at = now + Duration::from_millis(32);
         let text = match id {
             "keyboard" => format!(
-                "Клавиатура   ·   Esc — закончить\n\n{}\n\nНажаты  {}",
+                "Клавиатура · Esc — выход · правая кнопка — сброс\n\n{}\n\nНажаты ({})  {}",
                 keyboard.summary(),
+                keyboard.held.len(),
                 keyboard
                     .held
                     .values()
@@ -450,7 +551,7 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
                     .collect::<Vec<_>>()
                     .join(" + ")
             ),
-            "mouse" => format!("Мышь   ·   Esc — закончить\n\n{}", mouse.read()),
+            "mouse" => format!("Мышь   ·   Esc — выход   ·   R — сброс\n\n{}", mouse.read()),
             "gamepad" => format!(
                 "XInput   ·   Esc — закончить\n\n{}",
                 pad.read(index, start.elapsed())?
@@ -472,10 +573,12 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
         };
         if dirty || text != previous {
             window.draw(if screen { COLORS[color] } else { 0x101010 }, &text)?;
+            if screen {
+                viewed |= 1 << color;
+            }
             previous = text;
             dirty = false;
         }
-        std::thread::sleep(Duration::from_millis(32));
     }
     match id {
         "audio" => {
@@ -498,6 +601,56 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
         "gamepad" => Ok(pad.summary()),
         "mouse" => Ok(mouse.read()),
         "keyboard" => Ok(keyboard.summary()),
-        _ => Ok("Проверка экрана завершена. Для оценки осмотрите пиксели на каждом цвете.".into()),
+        _ => Ok(format!(
+            "Показано цветов {} из 6. Оцените пиксели визуально на каждом цвете.",
+            viewed.count_ones()
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn click_intervals_are_per_button_and_survive_timer_wrap() {
+        let mut mouse = Mouse::default();
+        for (message, time) in [
+            (WM_LBUTTONDOWN, u32::MAX - 10),
+            (WM_RBUTTONDOWN, 1),
+            (WM_LBUTTONDBLCLK, 10),
+            (WM_LBUTTONDOWN, 60),
+        ] {
+            mouse.receive(&MSG {
+                message,
+                time,
+                ..Default::default()
+            });
+        }
+        assert_eq!(mouse.clicks, [3, 1, 0, 0, 0]);
+        assert_eq!(mouse.interval, Some(50));
+        assert_eq!(mouse.doubles, 1);
+        assert_eq!(mouse.rapid, 1);
+    }
+    #[test]
+    fn keyboard_repeats_and_extended_scan_codes() {
+        let mut keys = Keyboard::default();
+        for scan in [0x1c, 0x1c, 0x11c] {
+            keys.receive(&MSG {
+                message: WM_KEYDOWN,
+                lParam: scan << 16,
+                ..Default::default()
+            });
+        }
+        assert_eq!(
+            (keys.held.len(), keys.maximum, keys.unique.len()),
+            (2, 2, 2)
+        );
+        keys.receive(&MSG {
+            message: WM_KEYUP,
+            lParam: 0x11c << 16,
+            ..Default::default()
+        });
+        assert!(keys.held.contains_key(&0x1c));
+        assert_eq!(keys.held.len(), 1);
     }
 }

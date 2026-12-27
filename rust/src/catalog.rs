@@ -8,6 +8,7 @@ pub enum Host {
     System,
     Live,
     Maintenance,
+    Support,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -285,6 +286,13 @@ pub const ALL: &[Entry] = &[
         host: Host::Live,
         terms: "дрейф стики контроллер",
     },
+    Entry {
+        id: "support",
+        title: "Обслуживание сети",
+        category: "Сеть",
+        host: Host::Support,
+        terms: "кэш Discord IPSet hosts Flowseal временные метки TCP",
+    },
 ];
 
 fn fold(text: &str) -> String {
@@ -294,27 +302,30 @@ pub fn find(id: &str) -> Option<&'static Entry> {
     ALL.iter().find(|e| e.id == id)
 }
 pub fn search(query: &str, category: &str, stars: &[String]) -> Vec<&'static Entry> {
-    let q = fold(query);
-    let mut hits: Vec<_> = ALL
-        .iter()
-        .filter(|e| {
-            if !category.is_empty()
-                && category != e.category
-                && !(category == "Избранное" && stars.iter().any(|id| id == e.id))
-            {
-                return false;
-            }
-            let index = fold(&format!("{} {} {} {}", e.title, e.category, e.terms, e.id));
-            q.split_whitespace().all(|w| index.contains(w))
-        })
-        .collect();
-    hits.sort_by_key(|e| {
-        (
-            !fold(e.title).starts_with(q.trim()),
-            !stars.iter().any(|s| s == e.id),
-        )
+    static INDEX: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        ALL.iter()
+            .map(|e| {
+                (
+                    fold(e.title),
+                    fold(&format!("{} {} {} {}", e.title, e.category, e.terms, e.id)),
+                )
+            })
+            .collect()
     });
-    hits
+    let q = fold(query.trim());
+    let mut groups: [Vec<&Entry>; 4] = Default::default();
+    for (e, (title, text)) in ALL.iter().zip(index) {
+        let favorite = stars.iter().any(|id| id == e.id);
+        if !category.is_empty() && category != e.category && !(category == "Избранное" && favorite)
+        {
+            continue;
+        }
+        if q.split_whitespace().all(|word| text.contains(word)) {
+            groups[2 * usize::from(!title.starts_with(&q)) + usize::from(!favorite)].push(e);
+        }
+    }
+    groups.into_iter().flatten().collect()
 }
 
 #[derive(Clone, Copy)]
@@ -326,6 +337,11 @@ pub struct Module {
 pub fn module(id: &str) -> Option<Module> {
     use crate::{live, maintenance, system};
     match find(id)?.host {
+        Host::Support => Some(Module {
+            actions: crate::support::actions,
+            hint: crate::support::hint,
+            run: crate::support::run,
+        }),
         Host::Live => Some(Module {
             actions: live::actions,
             hint: live::hint,
@@ -387,7 +403,7 @@ mod tests {
                 assert!(!(m.hint)(e.id).is_empty(), "{}", e.id);
             }
         }
-        assert_eq!(ids.len(), 38);
+        assert_eq!(ids.len(), 39);
     }
     #[test]
     fn search_and_stars() {
@@ -401,5 +417,72 @@ mod tests {
         }
         assert_eq!(search("", "Избранное", &["space".into()]).len(), 1);
         assert!(search("Wi-Fi", "Система", &[]).is_empty());
+    }
+}
+
+/// Exercise the routing and cancellation contract without invoking any operating-system action.
+pub fn verify_contract(ctx: &Context) -> Result<serde_json::Value, String> {
+    let guard = Context {
+        data: ctx.data.clone(),
+        bundle: ctx.bundle.clone(),
+        confirmed: false,
+        cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    };
+    let mut rows = std::collections::BTreeMap::new();
+    let mut count = 0;
+    let mut protected = 0;
+    for entry in ALL {
+        let Some(m) = module(entry.id) else { continue };
+        let mut keys = vec![];
+        for (key, label, changes) in (m.actions)(entry.id) {
+            if label.is_empty() || keys.contains(&key) {
+                return Err(format!("Некорректная команда {key}"));
+            }
+            keys.push(key);
+            let expected = if changes {
+                "Требуется подтверждение"
+            } else {
+                "Отменено"
+            };
+            let rejection = dispatch(entry.id, key, "", &guard);
+            if rejection.as_ref().err().map(String::as_str) != Some(expected) {
+                return Err(format!("Ошибка маршрута {}/{key}", entry.id));
+            }
+            if changes {
+                protected += 1;
+            }
+            count += 1;
+        }
+        rows.insert(entry.id, keys);
+    }
+    Ok(serde_json::json!({"routed":count,"confirmationRequired":protected,"guardChecks":rows}))
+}
+#[cfg(test)]
+mod coverage {
+    use super::*;
+    #[test]
+    fn every_route_rejects_cancelled_or_unconfirmed() {
+        let ctx = Context {
+            data: Default::default(),
+            bundle: Default::default(),
+            confirmed: false,
+            cancel: Default::default(),
+        };
+        let report = verify_contract(&ctx).unwrap();
+        assert!(report["routed"].as_u64().unwrap() > 100);
+        assert_eq!(report["guardChecks"].as_object().unwrap().len(), 29);
+    }
+    #[test]
+    fn search_categories_and_localization() {
+        for e in ALL {
+            assert!(
+                search(e.title, e.category, &[])
+                    .iter()
+                    .any(|v| v.id == e.id),
+                "{}",
+                e.id
+            );
+            assert_eq!(search("", "Избранное", &[e.id.into()])[0].id, e.id);
+        }
     }
 }

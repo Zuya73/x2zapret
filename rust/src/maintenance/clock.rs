@@ -38,7 +38,14 @@ pub fn parse(input: &str) -> Option<u64> {
     if !input.is_ascii() || input.len() < 20 {
         return None;
     }
-    let n = |a: usize, b: usize| input.get(a..b)?.parse::<u64>().ok();
+    let n = |a: usize, b: usize| {
+        let field = input.get(a..b)?;
+        field
+            .bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| field.parse::<u64>().ok())
+            .flatten()
+    };
     let (y, m, d, h, mi, s) = (
         n(0, 4)?,
         n(5, 7)?,
@@ -61,6 +68,9 @@ pub fn parse(input: &str) -> Option<u64> {
     let mut zone = &input[19..];
     if let Some(frac) = zone.strip_prefix('.') {
         zone = frac.trim_start_matches(|c: char| c.is_ascii_digit());
+        if !(1..=16).contains(&(frac.len() - zone.len())) {
+            return None;
+        }
     }
     let offset = if zone == "Z" {
         0
@@ -68,9 +78,16 @@ pub fn parse(input: &str) -> Option<u64> {
         if zone.len() != 6 || &zone[3..4] != ":" {
             return None;
         }
+        if !zone[1..3]
+            .bytes()
+            .chain(zone[4..].bytes())
+            .all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
         let hour = zone[1..3].parse::<i64>().ok()?;
         let minute = zone[4..].parse::<i64>().ok()?;
-        if !(0..=14).contains(&hour) || !(0..60).contains(&minute) {
+        if !(0..=14).contains(&hour) || !(0..60).contains(&minute) || (hour == 14 && minute != 0) {
             return None;
         }
         (hour * 3600 + minute * 60)

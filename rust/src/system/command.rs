@@ -39,6 +39,26 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<std::io::Re
         Ok(bytes)
     })
 }
+#[cfg(windows)]
+fn oem(data: &[u8]) -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MultiByteToWideChar(
+            code: u32,
+            flags: u32,
+            input: *const u8,
+            len: i32,
+            output: *mut u16,
+            capacity: i32,
+        ) -> i32;
+    }
+    let size = i32::try_from(data.len()).ok()?;
+    let mut wide = vec![0u16; data.len()];
+    // SAFETY: input and output are disjoint, initialized and both contain size elements.
+    // CP_OEMCP is used only for legacy Windows console output rejected by the UTF-8 decoder.
+    let len = unsafe { MultiByteToWideChar(1, 0, data.as_ptr(), size, wide.as_mut_ptr(), size) };
+    (len > 0).then(|| String::from_utf16_lossy(&wide[..len as usize]))
+}
 fn decode(data: Vec<u8>) -> String {
     if data.starts_with(&[255, 254]) || data.get(1) == Some(&0) {
         String::from_utf16_lossy(
@@ -48,7 +68,16 @@ fn decode(data: Vec<u8>) -> String {
                 .collect::<Vec<_>>(),
         )
     } else {
-        String::from_utf8_lossy(&data).into_owned()
+        match String::from_utf8(data) {
+            Ok(text) => text,
+            Err(error) => {
+                #[cfg(windows)]
+                if let Some(text) = oem(error.as_bytes()) {
+                    return text.trim().to_owned();
+                }
+                String::from_utf8_lossy(error.as_bytes()).into_owned()
+            }
+        }
     }
     .trim_start_matches('\u{feff}')
     .trim()
@@ -137,5 +166,62 @@ pub(super) fn ps(script: &str, action: &str, input: &str, changing: bool, ctx: &
     ])
     .env("X2_ACTION", action)
     .env("X2_INPUT", input);
-    execute(&mut cmd, ctx, 90, changing)
+    execute(
+        &mut cmd,
+        ctx,
+        if action == "sample" { 240 } else { 90 },
+        changing,
+    )
+}
+
+#[test]
+fn command_output_encodings() {
+    let utf16 = "\u{feff}Проверка"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(decode(utf16), "Проверка");
+    assert_eq!(decode("\u{feff}Тест\r\n".as_bytes().to_vec()), "Тест");
+}
+
+// Parse only. No script is executed, including those for shutdown, the registry and repairs.
+#[cfg(all(test, windows))]
+#[test]
+fn windows_powershell_scripts_parse() {
+    let ctx = Context {
+        data: Default::default(),
+        bundle: Default::default(),
+        cancel: Default::default(),
+        confirmed: false,
+    };
+    for group in [
+        vec![include_str!("queries/pc.ps1")],
+        vec![
+            include_str!("queries/header.ps1"),
+            include_str!("queries/health.ps1"),
+            include_str!("queries/drivers.ps1"),
+            include_str!("queries/driverlog.ps1"),
+            include_str!("queries/drives.ps1"),
+            include_str!("queries/software.ps1"),
+            include_str!("queries/errors.ps1"),
+            include_str!("queries/tasks.ps1"),
+            include_str!("queries/sample.ps1"),
+        ],
+        vec![
+            include_str!("queries/tray.ps1"),
+            include_str!("queries/timer.ps1"),
+            include_str!("queries/startup.ps1"),
+            include_str!("queries/delay.ps1"),
+        ],
+    ] {
+        let mut buffer = String::new();
+        for script in group {
+            assert!(!script.lines().any(|line| line.starts_with("'@")));
+            buffer.push_str("$src=@'\n");
+            buffer.push_str(script);
+            buffer.push_str("\n'@\n$tokens=$null; $err=$null; [void][Management.Automation.Language.Parser]::ParseInput($src,[ref]$tokens,[ref]$err); if($err.Count){throw ($err -join ' ')}\n");
+        }
+        buffer.push_str("'Parsed'");
+        assert_eq!(ps(&buffer, "validate", "", false, &ctx).unwrap(), "Parsed");
+    }
 }

@@ -194,13 +194,20 @@ impl Client {
             let count = (*list).dwNumberOfItems as usize;
             let interfaces = (&raw const (*list).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>();
             let mut rows = Vec::new();
+            let mut failures = Vec::new();
             for index in 0..count.min(64) {
                 let adapter = &*interfaces.add(index);
                 if adapter.isState != wlan_interface_state_connected {
                     continue;
                 }
                 let id = &adapter.InterfaceGuid;
-                let connection = self.current(id)?;
+                let connection = match self.current(id) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        failures.push((index + 1, error));
+                        continue;
+                    }
+                };
                 let a = connection.wlanAssociationAttributes;
                 let channel = self
                     .channel(id)
@@ -228,8 +235,17 @@ impl Client {
                     if a.wlanSignalQuality<45{" · слабый сигнал, сравните ближе к роутеру"}else{""}));
             }
             if rows.is_empty() {
-                return Err("Активное подключение Wi-Fi не найдено.".into());
+                return Err(failures
+                    .into_iter()
+                    .next()
+                    .map(|(_, reason)| reason)
+                    .unwrap_or_else(|| "Активное подключение Wi-Fi не найдено.".into()));
             }
+            rows.extend(
+                failures
+                    .into_iter()
+                    .map(|(index, reason)| format!("Адаптер {index} · {reason}")),
+            );
             Ok(rows.join("\n"))
         }
     }

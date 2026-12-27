@@ -16,94 +16,307 @@ pub fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+use crate::maintenance::files;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
 pub fn save(path: &Path, bytes: &[u8]) -> Fallible<()> {
-    let parent = path.parent().ok_or("Не задана папка")?;
-    fs::create_dir_all(parent).map_err(err)?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
+    files::check(path)?;
+    let (mut output, temp) = files::temporary(path.parent().ok_or("Не задана папка")?)?;
+    output
+        .write_all(bytes)
+        .and_then(|_| output.sync_all())
         .map_err(err)?;
-    let saved = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)
-    })();
-    if saved.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    saved.map_err(err)
-}
-fn read(path: &Path) -> Fallible<Vec<u8>> {
-    let meta = path.symlink_metadata().map_err(err)?;
-    if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
-        return Err("Некорректный файл данных".into());
-    }
-    fs::read(path).map_err(err)
+    drop(output);
+    files::check(path)?;
+    fs::rename(&temp.0, path).map_err(err)
 }
 
-pub fn initialize(data: &Path, old: &Path, bundle: &Path) -> Fallible<()> {
-    fs::create_dir_all(data.join("lists")).map_err(err)?;
-    let defaults = json!({"strategyId":"general","ipSet":"None","gameFilter":"Disabled","tcpPorts":"1024-65535","udpPorts":"1024-65535",
+fn read(path: &Path) -> Fallible<Vec<u8>> {
+    files::read(path)?.ok_or_else(|| format!("Файл не найден: {}", path.display()))
+}
+
+fn defaults() -> Value {
+    json!({"strategyId":"general","ipSet":"None","gameFilter":"Disabled","tcpPorts":"1024-65535","udpPorts":"1024-65535",
  "discordFake":"quic_initial_steamcommunity_com.bin","gameFake":"quic_initial_4pda_to.bin",
  "minimizeToTray":true,"startup":"Disabled","autoUpdate":false,"monitorConnection":true,"autoReconnect":false,
- "sensorAlerts":[],"advancedTools":false,"overheatAlert":false,"theme":"Dark"});
-    let first = !data.join("settings.json").exists();
-    for name in LISTS.into_iter().chain([
+ "sensorAlerts":[],"advancedTools":false,"overheatAlert":false,"theme":"Dark"})
+}
+
+fn enum_text<'a>(v: &Value, names: &'a [&'a str]) -> Option<&'a str> {
+    let numeric = v
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .or_else(|| v.as_str()?.trim().parse::<usize>().ok());
+    if let Some(i) = numeric {
+        return names.get(i).copied();
+    }
+    let text = v.as_str()?.trim();
+    names.iter().copied().find(|s| s.eq_ignore_ascii_case(text))
+}
+
+// System.Text.Json accepts case-insensitive property names and numeric enum representations.
+// GameFilterMode follows the original C# declaration order, not the order of buttons in the Rust UI.
+pub(crate) fn canonical_fields(value: &mut Value) {
+    let Some(fields) = value.as_object_mut() else {
+        return;
+    };
+    for standard in defaults().as_object().unwrap().keys() {
+        let aliases: Vec<_> = fields
+            .keys()
+            .filter(|s| *s != standard && s.eq_ignore_ascii_case(standard))
+            .cloned()
+            .collect();
+        for alias in aliases {
+            if let Some(previous) = fields.remove(&alias) {
+                fields.entry(standard.clone()).or_insert(previous);
+            }
+        }
+    }
+    for (key, names) in [
+        ("ipSet", &["None", "Loaded", "Any"][..]),
+        ("gameFilter", &["Disabled", "TcpAndUdp", "Tcp", "Udp"][..]),
+        ("startup", &["Disabled", "Tray", "TrayAndConnect"][..]),
+    ] {
+        if let Some(raw) = fields.get_mut(key) {
+            if let Some(name) = enum_text(raw, names) {
+                *raw = json!(name);
+            }
+        }
+    }
+    if let Some(items) = fields.get_mut("sensorAlerts").and_then(Value::as_array_mut) {
+        for alert in items.iter_mut().filter_map(Value::as_object_mut) {
+            for key in ["sensorId", "above"] {
+                if let Some(alias) = alert
+                    .keys()
+                    .find(|k| *k != key && k.eq_ignore_ascii_case(key))
+                    .cloned()
+                {
+                    let old = alert.remove(&alias).unwrap();
+                    alert.entry(key).or_insert(old);
+                }
+            }
+        }
+    }
+    for key in ["tcpPorts", "udpPorts"] {
+        if let Some(raw) = fields.get_mut(key) {
+            if let Some(s) = raw.as_str().filter(|s| valid_ports(s)) {
+                *raw = json!(s.split(',').map(str::trim).collect::<Vec<_>>().join(","));
+            }
+        }
+    }
+}
+
+fn migrate(mut value: Value, bundle: &Path) -> Fallible<Value> {
+    canonical_fields(&mut value);
+    let mut result = defaults();
+    if let Some(saved) = value.as_object() {
+        for (key, v) in saved {
+            let valid = match key.as_str() {
+                "ipSet" => matches!(v.as_str(), Some("None" | "Loaded" | "Any")),
+                "gameFilter" => {
+                    matches!(v.as_str(), Some("Disabled" | "TcpAndUdp" | "Tcp" | "Udp"))
+                }
+                "startup" => matches!(v.as_str(), Some("Disabled" | "Tray" | "TrayAndConnect")),
+                "theme" => matches!(v.as_str(), Some("Light" | "Dark" | "System")),
+                "tcpPorts" | "udpPorts" => v.as_str().is_some_and(valid_ports),
+                "sensorAlerts" => {
+                    if let Some(items) = v.as_array() {
+                        result[key] = Value::Array(
+                            items
+                                .iter()
+                                .filter(|item| {
+                                    item["sensorId"]
+                                        .as_str()
+                                        .is_some_and(|s| !s.trim().is_empty())
+                                        && item["above"]
+                                            .as_f64()
+                                            .is_some_and(|n| n.abs() <= 1_000_000_000.)
+                                })
+                                .cloned()
+                                .collect(),
+                        );
+                    }
+                    continue;
+                }
+                "discordFake" | "gameFake" => v.as_str().is_some_and(|s| {
+                    s.ends_with(".bin")
+                        && !s.to_ascii_uppercase().starts_with("ACTIVE_")
+                        && s.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+                        && bundle.join("vendor/zapret/bin").join(s).is_file()
+                }),
+                "strategyId" => v
+                    .as_str()
+                    .is_some_and(|id| crate::connection::profiles().iter().any(|p| p.id == id)),
+                _ => !result[key].is_boolean() || v.is_boolean(),
+            };
+            if valid {
+                result[key] = v.clone();
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn content_hash(bytes: &[u8]) -> String {
+    let data = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let normalized = String::from_utf8_lossy(data).replace("\r\n", "\n");
+    format!("{:X}", Sha256::digest(normalized.as_bytes()))
+}
+
+fn seed_hashes(path: &Path) -> Fallible<BTreeMap<String, String>> {
+    Ok(files::read(path)?
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default())
+}
+
+fn sync_lists(data: &Path, old: &Path, bundle: &Path, first: bool) -> Fallible<()> {
+    let dir = data.join("lists");
+    files::create_dir(&dir)?;
+    for name in LISTS {
+        let path = dir.join(name);
+        files::check(&path)?;
+        if path.try_exists().map_err(err)? {
+            continue;
+        }
+        let previous = if first {
+            files::read(&old.join("lists").join(name))?
+        } else {
+            None
+        };
+        let bytes = previous.as_deref().unwrap_or(b"# x2zapret\n");
+        save(&path, bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?;
+    }
+    let receipt = data.join("seed-list-receipt.json");
+    let known = seed_hashes(&receipt)?;
+    let prior = if first {
+        seed_hashes(&old.join("seed-list-receipt.json"))?
+    } else {
+        BTreeMap::new()
+    };
+    let legacy = seed_hashes(&bundle.join("resources/catalogs/legacy-seed-hashes.json"))?;
+    let mut next = BTreeMap::new();
+    for name in [
         "ipset-all.txt.backup",
         "ipset-exclude.txt",
         "list-general.txt",
         "list-exclude.txt",
         "list-google.txt",
-    ]) {
-        let dest = data.join("lists").join(name);
-        if dest.exists() {
-            continue;
-        }
-        let prior = old.join("lists").join(name);
-        let bytes = if first && prior.is_file() {
-            read(&prior)?
-        } else if LISTS.contains(&name) {
-            b"# x2zapret\n".to_vec()
+    ] {
+        let path = dir.join(name);
+        let incoming = read(&bundle.join("resources/lists").join(name))?;
+        let latest = content_hash(&incoming);
+        let local = files::read(&path)?;
+        let from_old = local.is_none() && first;
+        let existing = if from_old {
+            files::read(&old.join("lists").join(name))?
         } else {
-            read(&bundle.join("resources/lists").join(name))?
+            local
         };
-        save(&dest, &bytes)?;
-    }
-    if first {
-        let mut value = defaults;
-        if old.join("settings.json").exists() {
-            let bytes = read(&old.join("settings.json"))?;
-            let obj: Value =
-                serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                    .map_err(err)?;
-            value
-                .as_object_mut()
-                .unwrap()
-                .extend(obj.as_object().ok_or("Некорректные настройки")?.clone());
+        let old_hash = if from_old {
+            prior.get(name)
+        } else {
+            known.get(name)
         }
-        save(
-            &data.join("settings.json"),
-            &serde_json::to_vec_pretty(&value).map_err(err)?,
-        )?;
+        .or_else(|| legacy.get(name));
+        let current = existing.as_deref().map(content_hash);
+        let candidate = dir.join(format!("{name}.upstream"));
+        let custom = current.as_ref().is_some_and(|hash| {
+            hash != &latest && !old_hash.is_some_and(|v| v.eq_ignore_ascii_case(hash))
+        });
+        if custom {
+            if from_old {
+                save(&path, existing.as_deref().unwrap())?;
+            }
+            if known.get(name) != Some(&latest) || !candidate.try_exists().map_err(err)? {
+                save(&candidate, &incoming)?;
+            }
+        } else {
+            if from_old || current.as_ref() != Some(&latest) {
+                save(&path, &incoming)?;
+            }
+            if let Some(bytes) = files::read(&candidate)? {
+                if known.get(name) == Some(&content_hash(&bytes)) {
+                    fs::remove_file(candidate).map_err(err)?;
+                }
+            }
+        }
+        next.insert(name.to_string(), latest);
+    }
+    if known != next {
+        save(&receipt, &serde_json::to_vec_pretty(&next).map_err(err)?)?;
+    }
+    Ok(())
+}
+
+pub fn initialize(data: &Path, old: &Path, bundle: &Path) -> Fallible<()> {
+    files::create_dir(data)?;
+    let path = data.join("settings.json");
+    let local = files::read(&path)?;
+    let first = local.is_none();
+    let input = if first {
+        files::read(&old.join("settings.json"))?
+    } else {
+        local
+    };
+    let previous = input
+        .as_ref()
+        .and_then(|raw| {
+            serde_json::from_slice::<Value>(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw)).ok()
+        })
+        .filter(Value::is_object);
+    let normalized = migrate(previous.clone().unwrap_or_else(defaults), bundle)?;
+    let changed = previous.as_ref() != Some(&normalized);
+    if changed && let Some(raw) = &input {
+        let marker = if previous.is_some() {
+            "before-migration"
+        } else {
+            "damaged"
+        };
+        let backup = data.join(format!("settings.json.{marker}-{}", files::nonce()));
+        save(&backup, raw)?;
+    }
+    sync_lists(data, old, bundle, first)?;
+    // The Rust preview did not migrate the workspace or update channel.
+    // Backfill each missing file independently of the initial settings import.
+    {
+        for (from, name) in [
+            (old, "update-preferences.json"),
+            (data.parent().unwrap_or(data), "workspace.json"),
+        ] {
+            let target = data.join(name);
+            if !target.try_exists().map_err(err)?
+                && let Some(bytes) = files::read(&from.join(name))?
+            {
+                save(
+                    &target,
+                    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
+                )?;
+            }
+        }
+    }
+    if changed || first {
+        save(&path, &serde_json::to_vec_pretty(&normalized).map_err(err)?)?;
     }
     Ok(())
 }
 
 pub fn load(data: &Path) -> Fallible<Value> {
     let bytes = read(&data.join("settings.json"))?;
-    let val: Value = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-        .map_err(err)?;
+    let mut val: Value =
+        serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+            .map_err(err)?;
     if !val.is_object() {
         return Err("Формат настроек не поддерживается".into());
     }
+    canonical_fields(&mut val);
     Ok(val)
 }
 pub fn change(data: &Path, key: &str, v: Value) -> Fallible<()> {
     let mut opts = load(data)?;
     opts[key] = v;
+    canonical_fields(&mut opts);
     save(
         &data.join("settings.json"),
         &serde_json::to_vec_pretty(&opts).map_err(err)?,
@@ -113,7 +326,7 @@ pub fn change(data: &Path, key: &str, v: Value) -> Fallible<()> {
 pub fn valid_ports(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 1024
-        && s.split(',').all(|part| {
+        && s.split(',').map(str::trim).all(|part| {
             let mut nums = part.split('-');
             let parse = |s: &str| {
                 s.bytes()
@@ -129,22 +342,35 @@ pub fn valid_ports(s: &str) -> bool {
         })
 }
 pub fn validate_list(list: usize, text: &str) -> Fallible<()> {
-    if list >= LISTS.len() || text.len() > 1_000_000 {
+    if text.len() > 1_000_000 {
+        return Err("Список слишком большой для редактора.".into());
+    }
+    validate_list_content(list, text)
+}
+
+pub(crate) fn validate_list_content(list: usize, text: &str) -> Fallible<()> {
+    if list >= LISTS.len() || text.len() as u64 > files::LIMIT || text.contains('\0') {
         return Err("Список слишком большой или неизвестен".into());
     }
     for (i, s) in text.lines().enumerate() {
-        let s = s.trim();
+        let s = s.trim_start_matches('\u{feff}').trim();
         if s.is_empty() || s.starts_with('#') {
             continue;
         }
         let valid = if list < 2 {
+            let s = s
+                .trim_start_matches('^')
+                .strip_suffix('.')
+                .unwrap_or(s.trim_start_matches('^'));
             s.len() <= 253
+                && s.contains('.')
                 && s.split('.').all(|p| {
                     !p.is_empty()
                         && p.len() <= 63
                         && !p.starts_with('-')
                         && !p.ends_with('-')
-                        && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        && p.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
                 })
         } else {
             let mut parts = s.split('/');
@@ -178,17 +404,40 @@ impl Layout {
     pub fn load(data: &Path) -> Self {
         let mut obj: Self = read(&data.join("workspace.json"))
             .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| {
+                serde_json::from_slice(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).ok()
+            })
             .unwrap_or_default();
         obj.favorites
             .retain(|id| crate::catalog::find(id).is_some());
         obj
     }
     pub fn save(&self, data: &Path) -> Fallible<()> {
-        save(
-            &data.join("workspace.json"),
-            &serde_json::to_vec_pretty(self).map_err(err)?,
-        )
+        let path = data.join("workspace.json");
+        let mut next = serde_json::to_value(self).map_err(err)?;
+        if let Some(raw) = files::read(&path)? {
+            if let Ok(Value::Object(previous)) =
+                serde_json::from_slice::<Value>(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw))
+            {
+                if serde_json::from_value::<Self>(Value::Object(previous.clone())).is_err() {
+                    save(
+                        &data.join(format!("workspace.json.damaged-{}", files::nonce())),
+                        &raw,
+                    )?;
+                }
+                for (key, value) in previous {
+                    if next.get(&key).is_none() {
+                        next[key] = value;
+                    }
+                }
+            } else {
+                save(
+                    &data.join(format!("workspace.json.damaged-{}", files::nonce())),
+                    &raw,
+                )?;
+            }
+        }
+        save(&path, &serde_json::to_vec_pretty(&next).map_err(err)?)
     }
 }
 
@@ -237,5 +486,131 @@ mod tests {
         assert_eq!(v["future"], 42);
         assert_eq!(fs::read(path).unwrap(), orig);
         fs::remove_dir_all(tmp).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    fn repo() -> &'static Path {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+    }
+    fn tmp() -> PathBuf {
+        std::env::temp_dir().join(format!("x2-settings-{}", files::nonce()))
+    }
+    #[test]
+    fn migrates_numeric_and_case_insensitive_wpf_names_without_dropping_unknown_fields() {
+        let value=migrate(json!({"IpSet":1,"GameFilter":"1","STARTUP":"trayandconnect","TcpPorts":"80, 443","future":{"k":2},
+            "SensorAlerts":[null,{"sensorId":"gpu","above":91}],"discordFake":"../foreign.bin","theme":"System"}),repo()).unwrap();
+        assert_eq!(value["ipSet"], "Loaded");
+        assert_eq!(value["gameFilter"], "TcpAndUdp");
+        assert_eq!(value["startup"], "TrayAndConnect");
+        assert_eq!(value["tcpPorts"], "80,443");
+        assert_eq!(value["future"]["k"], 2);
+        assert_eq!(value["theme"], "System");
+        assert_eq!(value["sensorAlerts"].as_array().unwrap().len(), 1);
+        assert_eq!(value["discordFake"], defaults()["discordFake"]);
+        assert_eq!(migrate(value.clone(), repo()).unwrap(), value);
+        assert_eq!(
+            migrate(json!({"gameFilter":2}), repo()).unwrap()["gameFilter"],
+            "Tcp"
+        );
+        assert_eq!(
+            migrate(json!({"gameFilter":3}), repo()).unwrap()["gameFilter"],
+            "Udp"
+        );
+    }
+    #[test]
+    fn backfill_workspace_preferences_and_preserve_local_changes() {
+        let root = tmp();
+        let old = root.join("legacy");
+        let data = root.join("rust");
+        save(&root.join("workspace.json"),json!({"narrow":true,"visibleCards":["profile","telegram"],"muted":["Обновления"],"future":42}).to_string().as_bytes()).unwrap();
+        save(&old.join("update-preferences.json"), br#"{"channel":1}"#).unwrap();
+        save(&data.join("settings.json"), br#"{"theme":"Light"}"#).unwrap();
+        initialize(&data, &old, repo()).unwrap();
+        let mut layout = Layout::load(&data);
+        assert!(layout.narrow);
+        assert_eq!(layout.visible_cards, ["profile", "telegram"]);
+        assert_eq!(layout.muted, ["Обновления"]);
+        layout.narrow = false;
+        layout.save(&data).unwrap();
+        initialize(&data, &old, repo()).unwrap();
+        assert!(!Layout::load(&data).narrow);
+        let value: Value =
+            serde_json::from_slice(&read(&data.join("workspace.json")).unwrap()).unwrap();
+        assert_eq!(value["future"], 42);
+        assert_eq!(
+            read(&data.join("update-preferences.json")).unwrap(),
+            br#"{"channel":1}"#
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn preserves_corrupt_settings_before_default_recovery() {
+        let root = tmp();
+        let data = root.join("rust");
+        let raw = br#"{"startup":"#;
+        save(&data.join("settings.json"), raw).unwrap();
+        initialize(&data, &root.join("old"), repo()).unwrap();
+        assert_eq!(load(&data).unwrap()["startup"], "Disabled");
+        let copy = fs::read_dir(&data)
+            .unwrap()
+            .flatten()
+            .find(|f| {
+                f.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.damaged-")
+            })
+            .unwrap();
+        assert_eq!(read(&copy.path()).unwrap(), raw);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn refreshes_untouched_seeds_and_retains_modified_and_personal_lists() {
+        let root = tmp();
+        let old = root.join("old");
+        let data = root.join("new");
+        let lists = data.join("lists");
+        let source = root.join("resources/lists");
+        let personal = lists.join(LISTS[0]);
+        for name in [
+            "ipset-all.txt.backup",
+            "ipset-exclude.txt",
+            "list-general.txt",
+            "list-exclude.txt",
+            "list-google.txt",
+        ] {
+            save(&source.join(name), b"first\n").unwrap();
+        }
+        let seeds = lists.join("list-general.txt");
+        save(
+            &old.join("lists").join(LISTS[0]),
+            b"\xef\xbb\xbfexample.org\n",
+        )
+        .unwrap();
+        sync_lists(&data, &old, &root, true).unwrap();
+        assert_eq!(read(&personal).unwrap(), b"example.org\n");
+        save(&personal, b"foo.example.org").unwrap();
+        save(&seeds, b"first\r\n").unwrap();
+        save(&source.join("list-general.txt"), b"second").unwrap();
+        sync_lists(&data, &old, &root, false).unwrap();
+        assert_eq!(read(&seeds).unwrap(), b"second");
+        save(&seeds, b"custom").unwrap();
+        save(&source.join("list-general.txt"), b"third").unwrap();
+        sync_lists(&data, &old, &root, false).unwrap();
+        assert_eq!(read(&seeds).unwrap(), b"custom");
+        assert_eq!(
+            read(&lists.join("list-general.txt.upstream")).unwrap(),
+            b"third"
+        );
+        assert_eq!(read(&personal).unwrap(), b"foo.example.org");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn wpf_addresses() {
+        assert!(validate_list(0, "# example\n^foo.example.org\n_srv.example.org\n").is_ok());
+        assert!(validate_list(1, "a..example.org").is_err());
+        assert!(validate_list(2, "# bad\0").is_err());
     }
 }

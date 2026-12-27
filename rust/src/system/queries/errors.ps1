@@ -1,5 +1,7 @@
 try {
-  $events=Get-WinEvent -FilterHashtable @{LogName='System';Level=1,2;StartTime=(Get-Date).AddDays(-14)} -MaxEvents 500
+  $filter=@{LogName='System';Level=1,2;StartTime=(Get-Date).AddDays(-14)}
+  if($env:X2_ACTION -eq 'bsod'){$filter.Id=@(41,6008,1001)}
+  $events=Get-WinEvent -FilterHashtable $filter -MaxEvents 500
   foreach($evt in $events) {
     $label=if ($evt.Id -eq 41 -and $evt.ProviderName -eq 'Microsoft-Windows-Kernel-Power') {'Внезапная перезагрузка'}
       elseif ($evt.Id -eq 6008 -and $evt.ProviderName -eq 'EventLog') {'Неожиданное отключение'}
