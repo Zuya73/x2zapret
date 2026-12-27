@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zuya73/x2zapret/releases/tag/rust-v0.4.2"><b>Скачать Rust для Windows</b></a> ·
+  <a href="https://github.com/Zuya73/x2zapret/releases/tag/rust-v0.4.3"><b>Скачать Rust для Windows</b></a> ·
   <a href="https://github.com/Zuya73/x2zapret/releases/tag/desktop-v0.3.0">Стабильная версия 0.3.0</a> ·
   <a href="docs/USER-GUIDE.md">Руководство</a> ·
   <a href="docs/releases/0.3.0.md">Что нового в 0.3.0</a> ·
@@ -14,11 +14,15 @@
 
 ## Клиент Rust для Windows x64
 
-[Скачать ZIP 0.4.2](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.2/x2zapret-rust-0.4.2-win-x64.zip) · [Инструкция и ограничения](rust/README.md) · [Проверки Windows](https://github.com/Zuya73/x2zapret/actions/workflows/rust-desktop.yml)
+[Скачать ZIP 0.4.3](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.3/x2zapret-rust-0.4.3-win-x64.zip) · [Инструкция и ограничения](rust/README.md) · [Проверки Windows](https://github.com/Zuya73/x2zapret/actions/workflows/rust-desktop.yml)
 
 Это предварительная версия. Распакуйте архив целиком в новую папку. Если включено фоновое подключение прежнего клиента, сначала отключите его в этом клиенте. Закройте прежнюю версию и запустите `x2zapret-rust.exe`. Для подключения нужны права администратора. Клиент при первом запуске копирует настройки и списки в `%LocalAppData%\x2zapret\rust`. Для установки фоновой службы откройте «Диагностику». Автоматической замены прежнего приложения нет.
 
-[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.2/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.2/Tools-light.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.2/smoke.json)
+[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.3/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.3/Tools-light.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v0.4.3/smoke.json)
+
+### Возврат к стабильной версии
+
+Если в Rust была включена фоновая служба, откройте «Диагностику» и удалите её. Затем отключите автозапуск Rust, если он включён, и завершите работу через меню в трее. Запустите прежний клиент. Сохранённые в Rust изменения не переносятся обратно автоматически.
 
 ## Стабильный клиент 0.3.0 на WPF
 
