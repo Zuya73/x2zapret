@@ -112,6 +112,9 @@ fn mouse_check() -> Result<(), String> {
 
 fn screen_check() -> Result<(), String> {
     let win = Fixture::new()?;
+    for pattern in 0..3 {
+        win.0.paint(0, "", Some(pattern))?;
+    }
     let mut color = 0;
     for (index, expected) in [0x000000, 0xffffff, 0x0000ff, 0x00ff00, 0xff0000, 0x808080]
         .into_iter()
@@ -126,13 +129,13 @@ fn screen_check() -> Result<(), String> {
             1 => win.event(WM_LBUTTONDOWN, 0, 0)?,
             _ => win.event(WM_KEYDOWN, VK_RIGHT as usize, 0)?,
         };
-        color = screen_event(&msg, color).ok_or("Экран · раннее завершение.")?;
+        color = screen_event(&msg, color, 6).ok_or("Экран · раннее завершение.")?;
     }
     if color != 0
-        || screen_event(&win.event(WM_KEYDOWN, VK_LEFT as usize, 0)?, 0) != Some(5)
-        || screen_event(&win.event(WM_KEYDOWN, VK_RIGHT as usize, 1 << 30)?, 5) != Some(5)
-        || screen_event(&win.event(WM_RBUTTONDOWN, 0, 0)?, 0).is_some()
-        || screen_event(&win.event(WM_KEYDOWN, VK_ESCAPE as usize, 0)?, 0).is_some()
+        || screen_event(&win.event(WM_KEYDOWN, VK_LEFT as usize, 0)?, 0, 6) != Some(5)
+        || screen_event(&win.event(WM_KEYDOWN, VK_RIGHT as usize, 1 << 30)?, 5, 6) != Some(5)
+        || screen_event(&win.event(WM_RBUTTONDOWN, 0, 0)?, 0, 6).is_some()
+        || screen_event(&win.event(WM_KEYDOWN, VK_ESCAPE as usize, 0)?, 0, 6).is_some()
     {
         return Err("Экран · ошибка навигации.".into());
     }
@@ -171,7 +174,7 @@ pub(super) fn check() -> Report {
     mouse_check()?;
     screen_check()?;
     controller_check()?;
-    Ok("Клавиатура · скрытое окно, сочетание, повтор и отпускание\nМышь · скрытое окно, пять кнопок, двойной щелчок, движение и колесо\nЭкран · шесть заливок в памяти, переключение и выход\nГеймпад · синтетический XInput, отключение, дрейф, кнопки и курок\nПропущено · физические устройства и осмотр монитора".into())
+    Ok("Клавиатура · скрытое окно, сочетание, повтор и отпускание\nМышь · скрытое окно, пять кнопок, двойной щелчок, движение и колесо\nЭкран · шесть заливок и три шаблона в памяти, переключение и выход\nГеймпад · синтетический XInput, отключение, дрейф, кнопки и курок\nПропущено · физические устройства и осмотр монитора".into())
 }
 
 #[cfg(test)]

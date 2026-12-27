@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-pub(super) fn system_dir() -> Result<PathBuf, String> {
+pub(crate) fn system_dir() -> Result<PathBuf, String> {
     use std::os::windows::ffi::OsStringExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -21,11 +21,11 @@ pub(super) fn system_dir() -> Result<PathBuf, String> {
     Ok(std::ffi::OsString::from_wide(&buffer[..len]).into())
 }
 #[cfg(not(windows))]
-pub(super) fn system_dir() -> Result<PathBuf, String> {
+pub(crate) fn system_dir() -> Result<PathBuf, String> {
     Err("Для операции необходима Windows.".into())
 }
 
-pub(super) fn system(name: &str) -> Result<Command, String> {
+pub(crate) fn system(name: &str) -> Result<Command, String> {
     let dir = system_dir()?;
     let mut c = Command::new(dir.join(name));
     c.current_dir(&dir);
@@ -142,7 +142,7 @@ pub(super) fn execute(cmd: &mut Command, ctx: &Context, timeout: u64, changing: 
     })
 }
 
-pub(super) fn ps(script: &str, action: &str, input: &str, changing: bool, ctx: &Context) -> Report {
+pub(crate) fn ps(script: &str, action: &str, input: &str, changing: bool, ctx: &Context) -> Report {
     let mut cmd = system(r"WindowsPowerShell\v1.0\powershell.exe")?;
     let dir = system_dir()?;
     let mut modules = vec![dir.join(r"WindowsPowerShell\v1.0\Modules")];

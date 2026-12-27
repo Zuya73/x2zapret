@@ -34,7 +34,7 @@ if (!$p.WaitForExit(300000)) { $p.Kill(); throw 'Desktop smoke timeout' }
 if (Test-Path "$stage/smoke-error.txt") { Get-Content "$stage/smoke-error.txt" }
 if ($p.ExitCode -ne 0) { throw "Desktop error $($p.ExitCode)" }
 $report = Get-Content "$check/smoke.json" -Raw | ConvertFrom-Json
-if ($report.offlineProfiles -ne 48 -or $report.frames -ne 90 -or $report.stress.layouts -ne 360 -or $report.stress.busyLayouts -ne 48 -or !$report.diagnostics.gpu -or !$report.diagnostics.observation -or $report.stress.reportLayouts -lt 250 -or $report.stress.morePages -lt 45 -or $report.stress.frames -lt 400 -or $report.commands.routed -lt 100 -or $report.version -ne $v) { throw 'Incomplete smoke run' }
+if ($report.offlineProfiles -ne 48 -or $report.frames -ne 96 -or $report.stress.layouts -ne 384 -or $report.stress.busyLayouts -ne 432 -or $report.diagnostics.memoryProfiles.Count -ne 3 -or !$report.diagnostics.health -or !$report.diagnostics.timeline -or !$report.diagnostics.gpu -or !$report.diagnostics.observation -or $report.stress.reportLayouts -lt 250 -or $report.stress.morePages -lt 45 -or $report.stress.frames -lt 400 -or $report.commands.routed -lt 100 -or $report.version -ne $v) { throw 'Incomplete smoke run' }
 Get-Content "$check/smoke.json"
 Copy-Item "$check/smoke.json" $out
 Add-Type -AssemblyName System.Drawing

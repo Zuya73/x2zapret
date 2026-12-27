@@ -112,7 +112,7 @@ impl App {
             self.click(Cmd::Page(page))
         }
     }
-    unsafe fn keyboard(&mut self, v: u16) -> bool {
+    pub(super) unsafe fn keyboard(&mut self, v: u16) -> bool {
         let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
         if ctrl && (v == VK_K || v == VK_F) {
             if v == VK_K {
@@ -264,6 +264,9 @@ impl App {
                 self.dirty()
             }
             WM_COMMAND if l as HWND == self.field && (w >> 16) as u32 == EN_CHANGE => {
+                if self.has_presets() {
+                    self.dirty();
+                }
                 if matches!(self.page, "Tools" | "Logs" | "notifications") {
                     self.query = get(self.field);
                     self.offset = 0;
@@ -553,6 +556,13 @@ pub fn start() -> Fallible<()> {
             let code = GetMessageW(&mut msg, null_mut(), 0, 0);
             if code <= 0 {
                 break;
+            }
+            // Holding Esc after a fast cancellation must not also leave the tool.
+            if msg.message == WM_KEYDOWN
+                && msg.wParam == VK_ESCAPE as usize
+                && msg.lParam & (1 << 30) != 0
+            {
+                continue;
             }
             if msg.message == WM_KEYDOWN
                 && APP.with(|cell| {

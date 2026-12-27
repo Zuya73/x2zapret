@@ -1,6 +1,6 @@
 mod archive;
 mod backup;
-mod clock;
+pub(crate) mod clock;
 pub(crate) mod files;
 #[cfg(any(test, windows))]
 mod smoke_checks;

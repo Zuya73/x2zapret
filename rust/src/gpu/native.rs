@@ -53,6 +53,35 @@ fn adapters() -> ResultOf<Vec<(String, IDXGIAdapter)>> {
         Ok(cards)
     }
 }
+const MIB: u32 = 1 << 20;
+fn compile(device: &ID3D11Device, source: &[u8], entry: PCSTR) -> ResultOf<ID3D11ComputeShader> {
+    // SAFETY: source and entry are embedded literals. The bytecode is retained until shader creation.
+    unsafe {
+        let mut blob = None;
+        D3DCompile(
+            source.as_ptr().cast(),
+            source.len(),
+            PCSTR::null(),
+            None,
+            None,
+            entry,
+            s!("cs_5_0"),
+            0,
+            0,
+            &mut blob,
+            None,
+        )
+        .map_err(detail)?;
+        let blob = required(blob)?;
+        let code =
+            std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+        let mut shader = None;
+        device
+            .CreateComputeShader(code, None, Some(&mut shader))
+            .map_err(detail)?;
+        required(shader)
+    }
+}
 struct Session {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -60,10 +89,18 @@ struct Session {
     readback: ID3D11Buffer,
     view: ID3D11UnorderedAccessView,
     expected: Vec<u32>,
+    shaders: Vec<ID3D11ComputeShader>,
+    mib: u32,
 }
 impl Session {
-    fn new(adapter: Option<&IDXGIAdapter>) -> ResultOf<Self> {
-        let lanes = if adapter.is_some() { 131072u32 } else { 1024 };
+    fn new(adapter: Option<&IDXGIAdapter>, mib: u32) -> ResultOf<Self> {
+        let lanes = if mib > 0 {
+            mib * MIB / 4
+        } else if adapter.is_some() {
+            131072u32
+        } else {
+            1024
+        };
         let driver = if adapter.is_some() {
             D3D_DRIVER_TYPE_UNKNOWN
         } else {
@@ -87,32 +124,15 @@ impl Session {
             .map_err(detail)?;
             let device = required(device)?;
             let context = required(context)?;
-            let source = include_bytes!("check.hlsl");
-            let mut blob = None;
-            D3DCompile(
-                source.as_ptr().cast(),
-                source.len(),
-                PCSTR::null(),
-                None,
-                None,
-                s!("main"),
-                s!("cs_5_0"),
-                0,
-                0,
-                &mut blob,
-                None,
-            )
-            .map_err(detail)?;
-            let blob = required(blob)?;
-            let code = std::slice::from_raw_parts(
-                blob.GetBufferPointer().cast::<u8>(),
-                blob.GetBufferSize(),
-            );
-            let mut shader = None;
-            device
-                .CreateComputeShader(code, None, Some(&mut shader))
-                .map_err(detail)?;
-            let shader = required(shader)?;
+            let shaders = if mib == 0 {
+                vec![compile(&device, include_bytes!("check.hlsl"), s!("main"))?]
+            } else {
+                let source = include_bytes!("memory.hlsl");
+                vec![
+                    compile(&device, source, s!("writeBase"))?,
+                    compile(&device, source, s!("writeInverse"))?,
+                ]
+            };
             let mut output = None;
             let mut readback = None;
             let bytes = lanes * 4;
@@ -132,7 +152,7 @@ impl Session {
             device
                 .CreateBuffer(
                     &D3D11_BUFFER_DESC {
-                        ByteWidth: bytes,
+                        ByteWidth: bytes.min(MIB),
                         Usage: D3D11_USAGE_STAGING,
                         CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
                         ..Default::default()
@@ -158,29 +178,79 @@ impl Session {
                 .CreateUnorderedAccessView(&output, Some(&desc), Some(&mut view))
                 .map_err(detail)?;
             let view = required(view)?;
-            context.CSSetShader(&shader, None);
-            context.CSSetUnorderedAccessViews(0, 1, Some(&Some(view.clone())), None);
+
             Ok(Self {
                 device,
                 context,
                 output,
                 readback,
                 view,
-                expected: (0..lanes).map(reference).collect(),
+                expected: if mib == 0 {
+                    (0..lanes).map(reference).collect()
+                } else {
+                    Vec::new()
+                },
+                shaders,
+                mib,
             })
         }
     }
-    fn pass(&self, ctx: &Context) -> ResultOf<()> {
+    fn pass(&self, ctx: &Context, pass: u64) -> ResultOf<()> {
         if ctx.cancelled() {
             return Err("Отменено".into());
         }
-        // SAFETY: dispatch writes exactly ByteWidth / 4 values. Mapping is read-only,
-        // consumes a complete copy of the same size, and never outlives Unmap.
+        let inverse = self.mib > 0 && pass % 2 == 1;
+        // SAFETY: Both kernels dispatch exactly ByteWidth / 4 threads. The memory
+        // kernel uses 65536 words per row, and buffers are multiples of one MiB.
         unsafe {
             self.context
-                .ClearUnorderedAccessViewUint(&self.view, &[0; 4]);
-            self.context.Dispatch(self.expected.len() as u32 / 64, 1, 1);
-            self.context.CopyResource(&self.readback, &self.output);
+                .CSSetShader(&self.shaders[usize::from(inverse)], None);
+            self.context
+                .CSSetUnorderedAccessViews(0, 1, Some(&Some(self.view.clone())), None);
+            if self.mib == 0 {
+                self.context
+                    .ClearUnorderedAccessViewUint(&self.view, &[0; 4]);
+                self.context.Dispatch(self.expected.len() as u32 / 64, 1, 1);
+            } else {
+                self.context.Dispatch(1024, self.mib * 4, 1);
+            }
+            self.context
+                .CSSetUnorderedAccessViews(0, 1, Some(&None), None);
+        }
+        for chunk in 0..self.mib.max(1) {
+            if ctx.cancelled() {
+                return Err("Отменено".into());
+            }
+            self.read_chunk(ctx, chunk, inverse)?;
+        }
+        Ok(())
+    }
+    fn read_chunk(&self, ctx: &Context, chunk: u32, inverse: bool) -> ResultOf<()> {
+        // SAFETY: readback holds one MiB or all compute results, whichever is
+        // smaller. Unmap occurs before the next copy even on comparison failure.
+        unsafe {
+            if self.mib == 0 {
+                self.context.CopyResource(&self.readback, &self.output);
+            } else {
+                let region = D3D11_BOX {
+                    left: chunk * MIB,
+                    top: 0,
+                    front: 0,
+                    right: (chunk + 1) * MIB,
+                    bottom: 1,
+                    back: 1,
+                };
+                self.context.CopySubresourceRegion(
+                    &self.readback,
+                    0,
+                    0,
+                    0,
+                    0,
+                    &self.output,
+                    0,
+                    Some(&region),
+                );
+            }
             self.context.Flush();
             let start = Instant::now();
             let mut data = D3D11_MAPPED_SUBRESOURCE::default();
@@ -207,6 +277,12 @@ impl Session {
             }
             let result = if data.pData.is_null() {
                 Err("Пустой ответ Direct3D.".into())
+            } else if self.mib > 0 {
+                check_memory(
+                    chunk * MIB / 4,
+                    inverse,
+                    std::slice::from_raw_parts(data.pData.cast::<u32>(), (MIB / 4) as usize),
+                )
             } else {
                 compare(
                     &self.expected,
@@ -235,27 +311,86 @@ pub(super) fn run(action: &str, input: &str, ctx: &Context) -> Report {
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    let (index, seconds) = options(input)?;
+    let (params, policy) = crate::loadtest::thermal::parameters(input, action == "combined")?;
+    let (index, seconds, mib) = config(action, params)?;
     let (name, adapter) = cards
         .get(index)
         .ok_or("Адаптер не найден. Обновите список.")?;
-    let session = Session::new(Some(adapter))?;
-    let start = Instant::now();
-    let mut passes = 0u64;
-    while start.elapsed() < Duration::from_secs(seconds) {
-        session.pass(ctx)?;
-        passes += 1;
+    if mib > 0 {
+        check_budget(adapter, mib)?
     }
-    Ok(format!(
-        "{name}\nDirectCompute · {:.2} с · {passes} проходов\nСверено {} значений. Расхождений нет.\nПроверены целочисленные вычисления и возврат буфера. Тест не проверяет всю видеопамять, температуру или стабильность в играх.",
-        start.elapsed().as_secs_f64(),
-        passes * session.expected.len() as u64
-    ))
+    let session = Session::new(Some(adapter), mib)?;
+    let groups: &[&str] = if action == "combined" {
+        &["CPU", "GPU"]
+    } else {
+        &["GPU"]
+    };
+    let mut passes = 0;
+    let mut result = crate::loadtest::thermal::guarded(
+        ctx,
+        groups,
+        cards.len(),
+        policy,
+        |local, _, temp| {
+            crate::loadtest::graphics(local, action, seconds, temp, |load| {
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(seconds) {
+                    session.pass(load, passes)?;
+                    passes += 1;
+                }
+                let elapsed = start.elapsed().as_secs_f64();
+                if mib > 0 {
+                    let verified = passes * u64::from(mib);
+                    let patterns = passes.min(2);
+                    return Ok(format!(
+                        "{name}\nVRAM · {elapsed:.2} с · {mib} МиБ · проходов {passes} · шаблонов {patterns} из 2. Сверено блоков по 1 МиБ · {verified}. Расхождений нет.\nПроверен буфер Direct3D. Windows управляет его размещением. Тест не проверяет все физические ячейки."
+                    ));
+                }
+                Ok(format!(
+                    "{name}\nDirectCompute · {elapsed:.2} с · {passes} проходов\nСверено {} значений. Расхождений нет.\nПроверены целочисленные вычисления и возврат буфера. Тест не проверяет всю видеопамять или стабильность в играх.",
+                    passes * session.expected.len() as u64
+                ))
+            })
+        },
+    )?;
+    if action != "combined" {
+        let profile = name.split(" · ").next().unwrap_or(name);
+        let kind = if mib > 0 { "VRAM" } else { "GPU" };
+        result.push_str(&crate::bench::record(
+            ctx,
+            kind,
+            profile,
+            seconds,
+            1,
+            mib.into(),
+            passes,
+        ));
+    }
+    Ok(result)
+}
+fn check_budget(adapter: &IDXGIAdapter, mib: u32) -> ResultOf<()> {
+    let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+    let v3: IDXGIAdapter3 = adapter.cast().map_err(detail)?;
+    // SAFETY: adapter remains alive and info is an initialized writable DXGI struct.
+    let dedicated = unsafe {
+        v3.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info)
+            .map_err(detail)?;
+        adapter.GetDesc().map_err(detail)?.DedicatedVideoMemory as u64
+    };
+    let bytes = u64::from(mib) * u64::from(MIB);
+    if dedicated / 4 < bytes || info.Budget.saturating_sub(info.CurrentUsage) < bytes * 2 {
+        return Err("Недостаточно выделенной видеопамяти или доступного бюджета DXGI. Уменьшите объём или закройте игры.".into());
+    }
+    Ok(())
 }
 pub(super) fn smoke(ctx: &Context) -> Report {
-    let session = Session::new(None)?;
-    for _ in 0..2 {
-        session.pass(ctx)?;
+    let session = Session::new(None, 0)?;
+    for pass in 0..2 {
+        session.pass(ctx, pass)?
     }
-    Ok("Direct3D 11 WARP · 2 × 1024 значения сверены с CPU. Физическая видеокарта не задействована.".into())
+    let memory = Session::new(None, 2)?;
+    for pass in 0..2 {
+        memory.pass(ctx, pass)?
+    }
+    Ok("Direct3D 11 WARP · 2 × 1024 значения сверены с CPU. Буфер VRAM · два шаблона по 2 МиБ. Физическая видеокарта не задействована.".into())
 }

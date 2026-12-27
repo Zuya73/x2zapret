@@ -32,17 +32,23 @@ impl App {
         };
         if confirm {
             let details = match key {
-                "cpu" | "ram" if id == "loadtest" => {
-                    "Тест нагружает компьютер на срок до 60 секунд. Сохраните работу. Автоостановки по температуре нет. При сильном нагреве или нестабильности нажмите «Отмена»."
+                "combined" if id == "gpu-test" => {
+                    "Одновременная нагрузка CPU и GPU требует датчики обоих компонентов. Сохраните работу. Это косвенная проверка стабильности. Для остановки нажмите «Стоп» или Esc."
                 }
-                "gpu" if id == "gpu-test" => {
-                    "До 30 секунд нагрузки на видеокарту. Сохраните работу и закройте игры. Температура не контролируется автоматически. При перегреве или артефактах нажмите «Отмена»."
+                _ if matches!(id, "gpu-test" | "loadtest") => {
+                    "Сохраните работу. Без доступного датчика обычный режим не сможет остановить тест по температуре. В строгом режиме датчик обязателен. Следите за нагревом. Для остановки нажмите «Стоп» или Esc. Числовой результат сохраняется локально."
+                }
+                "record" if id == "timeline" => {
+                    "До 30 минут наблюдения. Последние пять минут и сводка сохраняются на этом ПК. Если указан адрес, к нему отправляются запросы ping. Для завершения и сохранения нажмите «Стоп» или Esc."
                 }
                 "integrity" if id == "disk" => {
                     "В выбранной папке будет создан временный файл. Клиент запишет и сверит тестовые данные, затем удалит свой файл. Проверка не охватывает весь диск."
                 }
                 "seq" | "random" | "all" if id == "disk" => {
                     "DiskSpd многократно перезаписывает временный файл. Общий объём записи может значительно превышать размер файла. Не прерывайте питание и следите за температурой накопителя."
+                }
+                "mic" if id == "audio" => {
+                    "Микрофон будет активен до 20 секунд. Сначала соблюдайте тишину 3 секунды, затем говорите. Аудио не сохраняется."
                 }
                 "service-on" => {
                     "Windows будет запускать сетевой модуль при загрузке компьютера от имени системы. Он продолжит работу после выхода из приложения. Для отключения выберите «Удалить фоновую службу»."
@@ -76,7 +82,9 @@ impl App {
                 }
                 _ => &input,
             };
-            let params = if !input.is_empty() && matches!(id, "disk" | "gpu-test" | "loadtest") {
+            let params = if !input.is_empty()
+                && matches!(id, "disk" | "gpu-test" | "loadtest" | "timeline")
+            {
                 format!("\n\nПараметры · {input}")
             } else {
                 String::new()
@@ -150,13 +158,25 @@ impl App {
             if job.id == "Diagnostics" {
                 self.background = connection::background_running();
             }
-            let bad = result.is_err();
+            let cancelled = self.cancel.load(Ordering::Relaxed)
+                && result.as_ref().err().is_some_and(|e| {
+                    e.starts_with("Отменено")
+                        || e.starts_with("Проверка отменена")
+                        || e.starts_with("Проверка остановлена пользователем")
+                });
+            let bad = result.is_err() && !cancelled;
             if bad && job.id == "Home" && unsafe { IsWindowVisible(self.hwnd) == 0 } {
                 unsafe {
                     ShowWindow(self.hwnd, SW_RESTORE);
                 }
             }
-            let msg = result.unwrap_or_else(|e| format!("Ошибка · {e}"));
+            let msg = result.unwrap_or_else(|e| {
+                if cancelled {
+                    "Остановлено по запросу.".into()
+                } else {
+                    format!("Ошибка · {e}")
+                }
+            });
             if !msg.is_empty() {
                 self.notice(job.id, bad, &format!("{}  ·  {}", job.label, msg));
                 self.say(bad, format!("{}  ·  {}", job.label, msg));
@@ -182,6 +202,9 @@ impl App {
             self.tick = Instant::now() - Duration::from_secs(1);
             self.arrange();
             self.dirty()
+        }
+        if self.has_presets() && self.busy() {
+            self.dirty();
         }
         if self.tick.elapsed() < Duration::from_secs(1) {
             return;

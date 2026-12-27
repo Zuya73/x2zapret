@@ -1,4 +1,4 @@
-use super::{Checked, Context, Report, Session, check};
+use super::{Checked, Context, Session, check};
 use std::time::{Duration, Instant};
 
 const MIB: usize = 1024 * 1024;
@@ -34,6 +34,9 @@ impl Memory {
             && self.virtual_free >= COMMIT_RESERVE
     }
     pub(super) fn choose(self, requested: Option<usize>) -> Checked<usize> {
+        self.choose_preset(requested, DEFAULT)
+    }
+    pub(super) fn choose_preset(self, requested: Option<usize>, preset: usize) -> Checked<usize> {
         validate(requested)?;
         let limit = self.maximum();
         if limit < MIN {
@@ -42,7 +45,7 @@ impl Memory {
                 self.summary()
             ));
         }
-        let mib = requested.unwrap_or(DEFAULT.min(limit));
+        let mib = requested.unwrap_or(preset.min(limit));
         if mib > limit {
             return Err(format!(
                 "Указано {mib} МиБ. {} Уменьшите объём.",
@@ -181,7 +184,12 @@ impl Guard<'_> {
     }
 }
 
-pub(super) fn run(mib: usize, initial: Memory, session: &Session, ctx: &Context) -> Report {
+pub(super) fn run(
+    mib: usize,
+    initial: Memory,
+    session: &Session,
+    ctx: &Context,
+) -> Checked<(String, u64)> {
     check(ctx)?;
     // Recheck headroom just before reserving; the UI's earlier estimate may be stale.
     memory()?.choose(Some(mib))?;
@@ -237,8 +245,11 @@ pub(super) fn run(mib: usize, initial: Memory, session: &Session, ctx: &Context)
             "{text}\nПолный проход не завершён. Уменьшите буфер или увеличьте время."
         ));
     }
-    Ok(format!(
-        "{text}\nВ проверенных данных расхождений нет. Измеряется только выделенный буфер процесса. Windows может использовать кэш и подкачку. Для проверки всей физической памяти нужна отдельная диагностика."
+    Ok((
+        format!(
+            "{text}\nВ проверенных данных расхождений нет. Измеряется только выделенный буфер процесса. Windows может использовать кэш и подкачку. Для проверки всей физической памяти нужна отдельная диагностика."
+        ),
+        pass as u64,
     ))
 }
 
@@ -277,6 +288,11 @@ mod tests {
             ..plenty
         };
         assert_eq!(near.choose(None), Ok(32));
+        for preset in [64, 128, 256] {
+            assert_eq!(near.choose_preset(None, preset), Ok(32));
+            assert_eq!(plenty.choose_preset(None, preset), Ok(preset));
+            assert_eq!(plenty.choose_preset(Some(512), preset), Ok(512));
+        }
         assert!(near.choose(Some(33)).is_err());
         let quarter = Memory {
             total: 4096,

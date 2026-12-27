@@ -1,4 +1,4 @@
-use super::{Checked, Context, Report, Session, check};
+use super::{Checked, Context, Session, check};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -159,12 +159,15 @@ fn measure(count: usize, session: &Session, ctx: &Context, one_batch: bool) -> C
     Ok(counts)
 }
 
-pub(super) fn run(count: usize, session: &Session, ctx: &Context) -> Report {
+pub(super) fn run(count: usize, session: &Session, ctx: &Context) -> Checked<(String, u64)> {
     let counts = measure(count, session, ctx, false)?;
     let blocks = counts.iter().sum::<u64>() * REFERENCE.len() as u64;
-    Ok(format!(
-        "CPU · {:.2} с · потоков {count}\nПроверено наборов по 512 шагов: {blocks}. Целочисленные вычисления и суммы квадратов совпали с эталонами. Расхождений не обнаружено.\nТест не проверяет все инструкции или каждое ядро отдельно. Температура не измерялась. Короткий прогон не гарантирует стабильность.",
-        session.start.elapsed().as_secs_f64()
+    Ok((
+        format!(
+            "CPU · {:.2} с · потоков {count}\nПроверено наборов по 512 шагов: {blocks}. Целочисленные вычисления и суммы квадратов совпали с эталонами. Расхождений не обнаружено.\nТест не проверяет все инструкции или каждое ядро отдельно. Короткий прогон не гарантирует стабильность.",
+            session.start.elapsed().as_secs_f64()
+        ),
+        blocks,
     ))
 }
 #[cfg(test)]

@@ -53,6 +53,16 @@ impl App {
                 }
             }
         }
+        if self.busy() {
+            if self
+                .hits
+                .iter()
+                .any(|(_, cmd)| matches!(cmd, Cmd::Run(_) | Cmd::Preset(_)))
+            {
+                return Err(format!("{} · возможен повторный запуск", caption()));
+            }
+            return Ok(());
+        }
         for (key, _, _) in self.actions() {
             if !self
                 .hits
@@ -101,32 +111,60 @@ impl App {
                     }
                     if matches!(
                         page,
-                        "loadtest" | "gpu-test" | "miner" | "disk" | "Tests" | "Diagnostics"
+                        "loadtest"
+                            | "gpu-test"
+                            | "miner"
+                            | "disk"
+                            | "Tests"
+                            | "Diagnostics"
+                            | "timeline"
+                            | "health"
+                            | "bench"
                     ) {
-                        let (key, label, _) =
-                            self.actions().get(1).copied().ok_or("Нет действия")?;
-                        self.job = Some(Job {
-                            id: page,
-                            key,
-                            label,
-                            started: Instant::now(),
-                            worker: thread::spawn(|| Ok(String::new())),
-                        });
-                        self.paint(surface.dc);
-                        self.check_layout()?;
-                        if !self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Cancel))
-                            || self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Export))
-                        {
-                            return Err(format!("Неверные кнопки во время задачи {page}"));
+                        for (key, label, _) in self.actions() {
+                            (self.w, self.h) = (width, height);
+                            self.cancel = Arc::default();
+                            self.job = Some(Job {
+                                id: page,
+                                key,
+                                label,
+                                started: Instant::now(),
+                                worker: thread::spawn(|| Ok(String::new())),
+                            });
+                            self.paint(surface.dc);
+                            self.check_layout()?;
+                            if !self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Cancel))
+                                || self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Export))
+                            {
+                                return Err(format!("Неверные кнопки во время задачи {page}"));
+                            }
+                            let stop = self
+                                .hits
+                                .iter()
+                                .find(|(area, cmd)| {
+                                    matches!(cmd, Cmd::Cancel) && area.1 < self.h - 46
+                                })
+                                .ok_or("Нет кнопки Стоп вместо запущенного действия")?
+                                .1
+                                .clone();
+                            buttons += self.hits.len();
+                            if narrow {
+                                self.handle(stop)?;
+                            } else {
+                                self.keyboard(VK_ESCAPE);
+                            }
+                            if !self.cancel.load(Ordering::Relaxed) || self.page != page {
+                                return Err(format!("Сбой остановки {page}"));
+                            }
+                            self.cancel = Arc::default();
+                            self.job
+                                .take()
+                                .unwrap()
+                                .worker
+                                .join()
+                                .map_err(|_| "Ошибка проверки задачи")??;
+                            busy_layouts += 1;
                         }
-                        self.job
-                            .take()
-                            .unwrap()
-                            .worker
-                            .join()
-                            .map_err(|_| "Ошибка проверки задачи")??;
-                        busy_layouts += 1;
-                        buttons += self.hits.len();
                     }
                     if matches!(page, "Tools" | "Strategies" | "Home") {
                         let count = self.count();

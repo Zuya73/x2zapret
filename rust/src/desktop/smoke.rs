@@ -42,6 +42,9 @@ impl App {
                         | "gpu-test"
                         | "miner"
                         | "disk"
+                        | "timeline"
+                        | "health"
+                        | "bench"
                 ) {
                     let mut info = BITMAPINFO::default();
                     let size = (self.w * self.h * 4) as usize;
@@ -262,12 +265,28 @@ fn check_diagnostics(ctx: &Context) -> Fallible<Value> {
     let vectors = loadtest::smoke(ctx)?;
     let cpu = catalog::dispatch("loadtest", "cpu", "1|1", &small)?;
     let ram = catalog::dispatch("loadtest", "ram", "1|16", &small)?;
+    let mut memory = vec![];
+    for key in ["ddr3", "ddr4", "ddr5"] {
+        memory.push(catalog::dispatch("loadtest", key, "1|16", &small)?);
+    }
+    let history = catalog::dispatch("bench", "history", "", ctx)?;
+    if !history.contains("CPU") || !history.contains("RAM") {
+        return Err("Нет данных завершённых тестов".into());
+    }
+    let health = x2zapret_rust::health::smoke(ctx)?;
+    let timeline = x2zapret_rust::timeline::smoke(ctx)?;
     let compute = gpu::smoke(ctx)?;
     let observation = miner::smoke(ctx)?;
     for (id, key) in [
         ("loadtest", "cpu"),
         ("loadtest", "ram"),
         ("gpu-test", "gpu"),
+        ("gpu-test", "vram"),
+        ("gpu-test", "combined"),
+        ("timeline", "record"),
+        ("loadtest", "ddr3"),
+        ("loadtest", "ddr4"),
+        ("loadtest", "ddr5"),
         ("disk", "integrity"),
         ("disk", "all"),
     ] {
@@ -276,5 +295,7 @@ fn check_diagnostics(ctx: &Context) -> Fallible<Value> {
             return Err(format!("Нет подтверждения {id}/{key}"));
         }
     }
-    Ok(json!({"cpu":cpu,"ram":ram,"vectors":vectors,"gpu":compute,"observation":observation}))
+    Ok(
+        json!({"health":health,"timeline":timeline,"memoryProfiles":memory,"cpu":cpu,"ram":ram,"vectors":vectors,"gpu":compute,"observation":observation}),
+    )
 }

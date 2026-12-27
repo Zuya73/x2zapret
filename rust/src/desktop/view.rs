@@ -65,7 +65,7 @@ impl App {
         let w = self.w - x - 32;
         let y = match self.page {
             "Tools" | "Logs" | "notifications" | "ports" => 88,
-            "miner" => return None,
+            "miner" | "health" | "bench" => return None,
             id if catalog::module(id).is_some() => 138,
             _ => return None,
         };
@@ -81,6 +81,7 @@ impl App {
             "Diagnostics" => 235,
             id if catalog::module(id).is_some() => {
                 (if self.input_box().is_some() { 200 } else { 147 })
+                    + if self.has_presets() { 42 } else { 0 }
                     + 42 * self.actions().len().div_ceil(3) as i32
             }
             _ => return None,
@@ -132,11 +133,18 @@ impl App {
                         12
                     };
                     if hwnd == self.field {
+                        SendMessageW(
+                            hwnd,
+                            EM_SETREADONLY,
+                            (self.running_here() && self.has_presets()) as usize,
+                            0,
+                        );
                         let cue = match self.page {
                             "Tools" => "Найти инструмент",
                             "Logs" => "Поиск в журнале",
                             "notifications" => "Поиск в уведомлениях",
-                            "gpu-test" => "Номер видеокарты | секунды",
+                            "gpu-test" => "Номер GPU | секунды | МиБ для VRAM",
+                            "timeline" => "Адрес для пинга или путь к CSV для разбора кадров",
                             "loadtest" => "Секунды | потоки CPU или объём RAM в МиБ",
                             _ => "",
                         };
@@ -241,7 +249,7 @@ impl App {
             c.logo(Area(19, 22, 53, 24));
             c.text(Area(86, 12, w - 100, 40), &self.status(), 19, ink, 1);
             if self.busy() {
-                c.button(Area(18, 64, w - 36, 46), "Отмена", Cmd::Cancel, true)
+                c.button(Area(18, 64, w - 36, 46), "Стоп · Esc", Cmd::Cancel, true)
             } else {
                 self.connect(c, Area(18, 64, w - 36, 46));
             }
@@ -420,6 +428,17 @@ impl App {
                     muted,
                     6,
                 );
+                if self.has_presets()
+                    && let Some(part) = x2zapret_rust::loadtest::fraction()
+                {
+                    let span = (width - 82).min(390);
+                    let left = x + (width - span) / 2;
+                    let done = (span as f32 * part) as i32;
+                    c.panel(Area(left, center + 49, span, 5), 2, raised, raised);
+                    if done >= 5 {
+                        c.panel(Area(left, center + 49, done, 5), 2, ink, ink);
+                    }
+                }
             } else if !self.has_report && self.page != "lists" {
                 let center = area.1 + area.3 / 2;
                 c.text(
@@ -432,8 +451,8 @@ impl App {
                 c.text(
                     Area(x + 24, center + 2, width - 48, 52),
                     match self.page{
-                        "loadtest"=>"Выберите тест CPU или RAM и подтвердите запуск. Здесь появятся результаты.",
-                        "gpu-test"=>"Откройте список видеокарт, затем выберите «Запустить тест GPU».",
+                        "loadtest"=>"Выберите время, затем CPU, автоопределение RAM или профиль DDR. Строгий режим требует датчик температуры.",
+                        "gpu-test"=>"Выберите видеокарту и тест. Для совместной нагрузки нужны датчики CPU и GPU.",
                         "miner"=>"Для первого отчёта запустите короткий замер нагрузки.",
                         _=>self.empty_report_hint(),
                     },
@@ -817,23 +836,36 @@ impl App {
                 c.text(Area(x, 72, width, 64), hint, 13, muted, 4);
                 let actions = self.actions();
                 let n = actions.len();
-                let top = if self.input_box().is_some() { 192 } else { 139 };
+                let top = if self.has_presets() {
+                    self.preset_row(c, x, width);
+                    234
+                } else if self.input_box().is_some() {
+                    192
+                } else {
+                    139
+                };
                 for (i, (key, label, _)) in actions.into_iter().enumerate() {
                     let slots = (n - (i / 3) * 3).min(3);
                     let cw = (width + 6) / slots as i32;
                     let (label, primary) = match (self.page, key) {
-                        ("loadtest", "cpu") => ("Запустить тест CPU", true),
-                        ("loadtest", "ram") => ("Запустить тест RAM", true),
-                        ("gpu-test", "gpu") => ("Запустить тест GPU", true),
+                        ("loadtest", "cpu") => ("Старт CPU", true),
+                        ("loadtest", "ram") => ("Старт RAM · авто", true),
+                        ("gpu-test", "gpu") => ("Старт GPU", true),
                         ("gpu-test", "adapters") | ("loadtest", "info") => (label, false),
                         _ => (label, i == 0),
                     };
-                    c.button(
-                        Area(x + i as i32 % 3 * cw, top + i as i32 / 3 * 42, cw - 6, 36),
-                        label,
-                        Cmd::Run(key),
-                        primary,
-                    )
+                    let area = Area(x + i as i32 % 3 * cw, top + i as i32 / 3 * 42, cw - 6, 36);
+                    if self.running_here() && self.job.as_ref().is_some_and(|job| job.key == key) {
+                        if self.cancel.load(Ordering::Relaxed) {
+                            c.text(area, "Останавливаем…", 14, muted, 2);
+                        } else {
+                            c.button(area, "Стоп  ·  Esc", Cmd::Cancel, true);
+                        }
+                    } else if self.busy() {
+                        c.text(area, label, 14, muted, 2);
+                    } else {
+                        c.button(area, label, Cmd::Run(key), primary);
+                    }
                 }
             }
         }
@@ -877,7 +909,11 @@ impl App {
             }
             c.button(
                 Area(w - 144, h - 40, 112, 32),
-                "Отмена  Esc",
+                if stop {
+                    "Остановка…"
+                } else {
+                    "Стоп  ·  Esc"
+                },
                 Cmd::Cancel,
                 false,
             )
@@ -917,7 +953,8 @@ fn tool_icon(id: &str) -> &'static str {
         "loadtest" => "\u{e945}",
         "gpu-test" => "\u{e7f4}",
         "miner" => "\u{ea18}",
-        "pc-health" => "\u{e95e}",
+        "bench" | "timeline" => "\u{e9d2}",
+        "pc-health" | "health" => "\u{e95e}",
         "pc" => "\u{e7f8}",
         "drivers" => "\u{e964}",
         "sensors" => "\u{e9d2}",

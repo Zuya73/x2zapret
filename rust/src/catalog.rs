@@ -12,6 +12,9 @@ pub enum Host {
     LoadTest,
     Gpu,
     Miner,
+    Health,
+    Timeline,
+    Bench,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -119,21 +122,42 @@ pub const ALL: &[Entry] = &[
         title: "Нагрузочные тесты CPU и RAM",
         category: "Диагностика",
         host: Host::LoadTest,
-        terms: "процессор оперативная память озу цп стресс тест стабильность ошибки нагрузка",
+        terms: "процессор DDR3 DDR4 DDR5 оперативная память озу цп стресс тест стабильность ошибки нагрузка",
     },
     Entry {
         id: "gpu-test",
         title: "Проверка видеокарты GPU",
         category: "Диагностика",
         host: Host::Gpu,
-        terms: "графика гпу видеочип стресс тест нагрузка стабильность вычисления direct3d",
+        terms: "блок питания CPU GPU VRAM видеопамять графика гпу видеочип стресс тест нагрузка стабильность вычисления direct3d",
     },
     Entry {
         id: "miner",
         title: "Поиск признаков майнинга",
         category: "Диагностика",
         host: Host::Miner,
-        terms: "майнеры скрытый майнер miner mining нагрузка подозрительные процессы defender защитник",
+        terms: "майнеры скрытый майнер miner mining нагрузка подозрительные процессы defender защитник подписи фоновые программы история нагрузки",
+    },
+    Entry {
+        id: "health",
+        title: "Экспресс-диагностика ПК",
+        category: "Диагностика",
+        host: Host::Health,
+        terms: "загрузка Windows медленный старт SMART износ SSD история автозагрузка сценарии фоновые программы",
+    },
+    Entry {
+        id: "timeline",
+        title: "Регистратор фризов и вылетов",
+        category: "Игровые",
+        host: Host::Timeline,
+        terms: "лагает фризы fps presentmon кадры игра вылеты сбои разгон стабильность недели WHEA задержки события история",
+    },
+    Entry {
+        id: "bench",
+        title: "Сравнение тестов",
+        category: "Диагностика",
+        host: Host::Bench,
+        terms: "история измерения до после до и после отчёт техподдержка поддержка CPU RAM GPU VRAM",
     },
     Entry {
         id: "lag",
@@ -280,21 +304,21 @@ pub const ALL: &[Entry] = &[
         title: "Тест клавиатуры",
         category: "Игровые",
         host: Host::Live,
-        terms: "клавиши",
+        terms: "клавиши задержка ввода",
     },
     Entry {
         id: "mouse",
         title: "Тест мыши",
         category: "Игровые",
         host: Host::Live,
-        terms: "клик частота",
+        terms: "клик частота задержка ввода",
     },
     Entry {
         id: "screen",
         title: "Тест монитора",
         category: "Игровые",
         host: Host::Live,
-        terms: "битые пиксели экран",
+        terms: "битые пиксели экран градиент резкость контраст",
     },
     Entry {
         id: "audio",
@@ -366,6 +390,21 @@ pub struct Module {
 pub fn module(id: &str) -> Option<Module> {
     use crate::{live, maintenance, system};
     match find(id)?.host {
+        Host::Health => Some(Module {
+            actions: crate::health::actions,
+            hint: crate::health::hint,
+            run: crate::health::run,
+        }),
+        Host::Timeline => Some(Module {
+            actions: crate::timeline::actions,
+            hint: crate::timeline::hint,
+            run: crate::timeline::run,
+        }),
+        Host::Bench => Some(Module {
+            actions: crate::bench::actions,
+            hint: crate::bench::hint,
+            run: crate::bench::run,
+        }),
         Host::LoadTest => Some(Module {
             actions: crate::loadtest::actions,
             hint: crate::loadtest::hint,
@@ -447,7 +486,7 @@ mod tests {
                 assert!(!(m.hint)(e.id).is_empty(), "{}", e.id);
             }
         }
-        assert_eq!(ids.len(), 42);
+        assert_eq!(ids.len(), 45);
     }
     #[test]
     fn search_and_stars() {
@@ -461,6 +500,13 @@ mod tests {
             ("оперативная память тест", "loadtest"),
             ("GPU стресс", "gpu-test"),
             ("стресс диск", "disk"),
+            ("DDR5", "loadtest"),
+            ("DDR3", "loadtest"),
+            ("ddr4", "loadtest"),
+            ("VRAM", "gpu-test"),
+            ("whea", "timeline"),
+            ("износ ssd история", "health"),
+            ("техподдержка", "bench"),
         ] {
             assert_eq!(search(q, "", &[])[0].id, id)
         }
@@ -519,7 +565,7 @@ mod coverage {
         };
         let report = verify_contract(&ctx).unwrap();
         assert!(report["routed"].as_u64().unwrap() > 100);
-        assert_eq!(report["guardChecks"].as_object().unwrap().len(), 32);
+        assert_eq!(report["guardChecks"].as_object().unwrap().len(), 35);
     }
     #[test]
     fn search_categories_and_localization() {

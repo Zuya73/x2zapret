@@ -17,6 +17,7 @@ use windows_sys::{
     core::w,
 };
 
+mod patterns;
 mod window_smoke;
 
 pub(super) fn smoke() -> Report {
@@ -136,6 +137,9 @@ impl Window {
     }
 
     fn draw(&self, bg: u32, text: &str) -> Result<(), String> {
+        self.paint(bg, text, None)
+    }
+    fn paint(&self, bg: u32, text: &str, pattern: Option<usize>) -> Result<(), String> {
         unsafe {
             let mut rect = RECT::default();
             if GetClientRect(self.hwnd, &mut rect) == 0 {
@@ -178,6 +182,9 @@ impl Window {
             let brush = GetStockObject(DC_BRUSH);
             SetDCBrushColor(target, bg);
             let mut painted = FillRect(target, &rect, brush) != 0;
+            if let Some(index) = pattern {
+                painted &= patterns::draw(target, rect, index);
+            }
             if !text.is_empty() {
                 let font = CreateFontW(
                     -21,
@@ -227,7 +234,7 @@ impl Window {
                     let pixel = GetPixel(mem, 1, 1);
                     painted &= !previous.is_null()
                         && pixel != CLR_INVALID
-                        && pixel == GetNearestColor(mem, bg);
+                        && (pattern.is_some() || pixel == GetNearestColor(mem, bg));
                 } else {
                     painted &= BitBlt(dc, 0, 0, rect.right, rect.bottom, mem, 0, 0, SRCCOPY) != 0;
                 }
@@ -425,16 +432,16 @@ impl Pad {
     }
 }
 
-fn screen_event(msg: &MSG, color: usize) -> Option<usize> {
+fn screen_event(msg: &MSG, color: usize, count: usize) -> Option<usize> {
     let key = msg.message == WM_KEYDOWN && msg.lParam & (1 << 30) == 0;
     if msg.message == WM_RBUTTONDOWN || key && msg.wParam == VK_ESCAPE as usize {
         None
     } else if key && msg.wParam == VK_LEFT as usize {
-        Some((color + COLORS.len() - 1) % COLORS.len())
+        Some((color + count - 1) % count)
     } else if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
         || key && (msg.wParam == VK_RIGHT as usize || msg.wParam == VK_SPACE as usize)
     {
-        Some((color + 1) % COLORS.len())
+        Some((color + 1) % count)
     } else {
         Some(color)
     }
@@ -456,12 +463,14 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
     } else {
         None
     };
-    let screen = id == "screen";
+    let screen = matches!(id, "screen" | "patterns");
+    let count = if id == "patterns" { 3 } else { COLORS.len() };
+    let mut delay = super::quality::Delay::default();
     let mut color = if screen && !input.is_empty() {
         input
             .parse::<usize>()
             .ok()
-            .filter(|n| (1..=COLORS.len()).contains(n))
+            .filter(|n| (1..=count).contains(n))
             .ok_or("Укажите номер цвета от 1 до 6.")?
             - 1
     } else {
@@ -502,12 +511,34 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
             if matches!(msg.message, WM_PAINT | WM_SIZE) {
                 dirty = true;
             }
+            if (id == "keyboard" && key)
+                || (id == "mouse"
+                    && matches!(
+                        msg.message,
+                        WM_MOUSEMOVE
+                            | WM_LBUTTONDOWN
+                            | WM_RBUTTONDOWN
+                            | WM_MBUTTONDOWN
+                            | WM_XBUTTONDOWN
+                            | WM_MOUSEWHEEL
+                    ))
+            {
+                delay.push(msg.time, unsafe {
+                    windows_sys::Win32::System::SystemInformation::GetTickCount()
+                });
+            }
             match id {
-                "keyboard" if msg.message == WM_RBUTTONDOWN => keyboard = Keyboard::default(),
+                "keyboard" if msg.message == WM_RBUTTONDOWN => {
+                    keyboard = Keyboard::default();
+                    delay = Default::default();
+                }
                 "keyboard" => keyboard.receive(&msg),
-                "mouse" if key && msg.wParam == VK_R as usize => mouse = Mouse::default(),
+                "mouse" if key && msg.wParam == VK_R as usize => {
+                    mouse = Mouse::default();
+                    delay = Default::default();
+                }
                 "mouse" => mouse.receive(&msg),
-                "screen" => match screen_event(&msg, color) {
+                "screen" | "patterns" => match screen_event(&msg, color, count) {
                     None => break 'poll,
                     Some(next) => {
                         dirty |= next != color;
@@ -539,7 +570,7 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
             continue;
         }
         draw_at = now + Duration::from_millis(32);
-        let text = match id {
+        let mut text = match id {
             "keyboard" => format!(
                 "Клавиатура · Esc — выход · правая кнопка — сброс\n\n{}\n\nНажаты ({})  {}",
                 keyboard.summary(),
@@ -561,7 +592,8 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
                 audio.poll()?;
                 let bar = (audio.current * 0.4).round() as usize;
                 format!(
-                    "Микрофон   ·   Esc — закончить\n\nГоворите ещё {} с\nУровень {:.1}% · пик {:.1}%\n\n{}{}",
+                    "Микрофон   ·   Esc — закончить\n\n{} Осталось {} с\nУровень {:.1}% · пик {:.1}%\n\n{}{}",
+                    audio.levels.instruction(),
                     20u64.saturating_sub(start.elapsed().as_secs()),
                     audio.current,
                     audio.peak,
@@ -571,8 +603,15 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
             }
             _ => String::new(),
         };
+        if matches!(id, "mouse" | "keyboard") {
+            text += &format!("\n\n{}", delay.report());
+        }
         if dirty || text != previous {
-            window.draw(if screen { COLORS[color] } else { 0x101010 }, &text)?;
+            if id == "patterns" {
+                window.paint(0, "", Some(color))?;
+            } else {
+                window.draw(if screen { COLORS[color] } else { 0x101010 }, &text)?;
+            }
             if screen {
                 viewed |= 1 << color;
             }
@@ -593,14 +632,22 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
             } else {
                 "Сигнал зарегистрирован."
             };
-            Ok(format!("Пик {:.1}%. {note}", mic.peak))
+            Ok(format!(
+                "Пик {:.1}%. {note}\n{}",
+                mic.peak,
+                mic.levels.report()
+            ))
         }
         "gamepad" if start.elapsed().as_secs() < 5 => {
             Ok("Замер дрейфа остановлен до завершения 5 секунд.".into())
         }
         "gamepad" => Ok(pad.summary()),
-        "mouse" => Ok(mouse.read()),
-        "keyboard" => Ok(keyboard.summary()),
+        "mouse" => Ok(format!("{}\n{}", mouse.read(), delay.report())),
+        "keyboard" => Ok(format!("{}\n{}", keyboard.summary(), delay.report())),
+        "patterns" => Ok(format!(
+            "Показано шаблонов {} из 3. Оцените равномерность градиента, различимость тёмных и светлых оттенков, чёткость полос при родном разрешении экрана.",
+            viewed.count_ones()
+        )),
         _ => Ok(format!(
             "Показано цветов {} из 6. Оцените пиксели визуально на каждом цвете.",
             viewed.count_ones()

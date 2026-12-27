@@ -38,6 +38,7 @@ fn wide(s: &str) -> Vec<u16> {
 enum Cmd {
     Page(&'static str),
     Run(&'static str),
+    Preset(u8),
     Category(&'static str),
     Star(&'static str),
     Profile(usize),
@@ -88,6 +89,7 @@ pub fn fatal(e: &str) {
 mod events;
 mod jobs;
 mod pages;
+mod presets;
 mod shell;
 mod smoke;
 mod stress;
@@ -97,7 +99,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn diagnostic_progress() -> Option<String> {
-    x2zapret_rust::loadtest::progress().or_else(x2zapret_rust::miner::progress)
+    x2zapret_rust::loadtest::progress()
+        .or_else(x2zapret_rust::miner::progress)
+        .or_else(x2zapret_rust::timeline::progress)
 }
 struct Job {
     started: Instant,
@@ -266,7 +270,7 @@ impl App {
                     | Cmd::Export
             )
         {
-            return Err("Дождитесь завершения операции или нажмите «Отмена».".into());
+            return Err("Дождитесь завершения операции или нажмите «Стоп» или Esc.".into());
         }
         self.focus = None;
         match cmd {
@@ -299,6 +303,14 @@ impl App {
                 }
             }
             Cmd::Run(key) => self.launch(key, false)?,
+            Cmd::Preset(n) => {
+                if self.has_presets() {
+                    set(
+                        self.field,
+                        &presets::preset(&get(self.field), self.page == "gpu-test", n),
+                    );
+                }
+            }
             Cmd::Star(id) => {
                 toggle(&mut self.layout.favorites, id);
                 self.layout.save(&self.data)?;

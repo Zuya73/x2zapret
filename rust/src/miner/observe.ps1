@@ -8,7 +8,7 @@ $anonymous=$env:X2_OBSERVE_REDACT -eq '1'
 $result=@{
   antivirus=$null; realtime=$null; age=$null
   history=$null; active=0; related=0; related_active=0
-  startup=$false; cores=[Environment]::ProcessorCount
+  startup=$false; services=$false; tasks=$false; cores=[Environment]::ProcessorCount
   gpu_samples=0; unavailable=0; samples=@()
 }
 $matched=@{}
@@ -58,6 +58,30 @@ try {
   }
   $result.startup=$true
 } catch { $targets=@{} }
+$services=@{}
+try {
+  foreach ($service in @(Get-CimInstance Win32_Service -Filter "StartMode='Auto'" -Property PathName -OperationTimeoutSec 4)) {
+    $line=[Environment]::ExpandEnvironmentVariables([string]$service.PathName)
+    if ($line -match '^\s*(?:"(?<exe>[a-z]:\\[^"\r\n]+\.exe)"|(?<exe>[a-z]:\\[^"\s]+\.exe))(?:\s|$)') {
+      $services[$Matches.exe]=$true
+    }
+  }
+  $result.services=$true
+} catch { $services=@{} }
+$tasks=@{}
+try {
+  foreach ($task in @(Get-CimInstance -Namespace root/Microsoft/Windows/TaskScheduler -ClassName MSFT_ScheduledTask -Property Actions,Triggers,Settings -OperationTimeoutSec 5)) {
+    if (!$task.Settings.Enabled) {continue}
+    foreach ($trigger in $task.Triggers) {
+      if (!$trigger.Enabled -or $trigger.CimClass.CimClassName -notin 'MSFT_TaskLogonTrigger','MSFT_TaskBootTrigger') {continue}
+      foreach ($action in $task.Actions) {
+        $exe=[Environment]::ExpandEnvironmentVariables([string]$action.Execute).Trim('"')
+        if ($exe -match '^[a-z]:\\[^"\r\n]+\.exe$') { $tasks[$exe]=$true }
+      }
+    }
+  }
+  $result.tasks=$true
+} catch { $tasks=@{} }
 try {
   $count=(Get-CimInstance Win32_ComputerSystem -Property NumberOfLogicalProcessors -OperationTimeoutSec 3).NumberOfLogicalProcessors
   if ($count -gt 0) { $result.cores=[int]$count }
@@ -69,7 +93,7 @@ $next=0
 for ($index=0; $index -le 36; $index++) {
   $wait=$next-$clock.ElapsedMilliseconds
   if ($wait -gt 0) { [Threading.Thread]::Sleep([int]$wait) }
-  $list=@(Get-CimInstance Win32_Process -Property ProcessId,Name,CreationDate,ExecutablePath,KernelModeTime,UserModeTime -OperationTimeoutSec 5)
+  $list=@(Get-CimInstance Win32_Process -Property ProcessId,Name,CreationDate,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime -OperationTimeoutSec 5)
   $at=$clock.ElapsedMilliseconds
   if ($index -eq 0) {
     $end=$at+$seconds*1000
@@ -108,13 +132,16 @@ for ($index=0; $index -le 36; $index++) {
       continue
     }
     $row=@{
-      pid=$key; born=$proc.CreationDate.Ticks
+      pid=$key; born=$proc.CreationDate.ToUniversalTime().ToFileTimeUtc()
       ticks=([uint64]$proc.KernelModeTime+[uint64]$proc.UserModeTime)
       gpu=$gpu[$key]
     }
     if ($last) {
       $path=[string]$proc.ExecutablePath
       $row.name=if ($anonymous) { 'sample.exe' } else { [string]$proc.Name }
+      $row.ram=$proc.WorkingSetSize
+      $row.service=$services.ContainsKey($path)
+      $row.task=$tasks.ContainsKey($path)
       $row.visible=$visible[$key]
       $row.path_known=[bool]$path
       $row.autorun=$targets.ContainsKey($path)

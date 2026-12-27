@@ -4,15 +4,17 @@ use crate::api::{Action, Context, Report};
 mod audio;
 #[cfg(windows)]
 mod devices;
-mod frames;
+pub(crate) mod frames;
 #[cfg(any(windows, test))]
 mod smoke;
 #[cfg(windows)]
 pub use smoke::smoke;
 #[cfg(any(windows, test))]
-mod metrics;
+pub(crate) mod metrics;
 #[cfg(windows)]
 mod net;
+#[cfg(any(windows, test))]
+mod quality;
 #[cfg(windows)]
 mod speed;
 #[cfg(windows)]
@@ -66,13 +68,19 @@ pub fn actions(id: &str) -> Vec<Action> {
             ("frames", "Импорт PresentMon CSV", false),
             ("merge", "Сессия + FPS из CSV", false),
         ],
-        "keyboard" => vec![("test", "Проверить клавиши", false)],
-        "mouse" => vec![("test", "Клики и частота", false)],
-        "screen" => vec![("test", "Проверить пиксели", false)],
+        "keyboard" => vec![("test", "Клавиши и задержка", false)],
+        "mouse" => vec![("test", "Клики и задержка", false)],
+        "screen" => vec![
+            ("test", "Проверить пиксели", false),
+            ("gradient", "Градиент", false),
+            ("contrast", "Контраст", false),
+            ("sharp", "Резкость", false),
+        ],
         "audio" => vec![
             ("left", "Левый канал", false),
             ("right", "Правый канал", false),
             ("mic", "Микрофон · 20 с", true),
+            ("devices", "Звуковые устройства", false),
         ],
         "gamepad" => vec![("test", "Стики и кнопки", false)],
         _ => vec![],
@@ -103,16 +111,16 @@ pub fn hint(id: &str) -> &'static str {
             "Только текущее Wi-Fi-подключение. Если Windows ограничила доступ, проверьте разрешение на местоположение."
         }
         "keyboard" => {
-            "Только в тестовом окне. Проверяйте одновременные нажатия. Текст не записывается. Esc завершает тест."
+            "Проверьте сочетания клавиш и задержку очереди событий Windows в тестовом окне. Нажатия не сохраняются. Esc завершает тест."
         }
         "mouse" => {
-            "Двигайте мышь и нажимайте кнопки в тестовом окне. Считаются события окна, не частота опроса USB. Esc — выход."
+            "Двигайте мышь и нажимайте кнопки в тестовом окне. Измеряется частота событий и время в очереди Windows. Esc — выход."
         }
         "screen" => {
-            "Монитор под курсором. Введите цвет 1–6 (чёрный, белый, красный, зелёный, синий, серый). Щелчок, пробел или стрелки меняют цвет. Esc или правая кнопка — выход."
+            "Пиксели · цвет 1–6. Другие тесты · плавность переходов, 16 оттенков, полосы в один пиксель. Стрелки или щелчок меняют картинку. Esc — выход."
         }
         "audio" => {
-            "Уменьшите громкость. Проверяются устройства Windows по умолчанию. С микрофона измеряется уровень, звук не записывается на диск и не отправляется в сеть."
+            "Уменьшите громкость. Тесты используют устройства по умолчанию. Для микрофона сначала 3 с тишины, затем говорите. Аудио не сохраняется."
         }
         "gamepad" => {
             "Номер XInput 1–4, по умолчанию 1. Первые 5 секунд не трогайте стики. Затем проверьте кнопки. Esc завершает тест."
@@ -174,6 +182,16 @@ pub fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report {
             }
             "wifi" => wlan::report(action == "signal", ctx),
             "speed" => speed::measure(action == "full", ctx),
+            "audio" if action == "devices" => audio::devices(),
+            "screen" if action != "test" => devices::test(
+                "patterns",
+                match action {
+                    "gradient" => "1",
+                    "contrast" => "2",
+                    _ => "3",
+                },
+                ctx,
+            ),
             "audio" if action != "mic" => audio::tone(action == "left"),
             _ => devices::test(id, input, ctx),
         }

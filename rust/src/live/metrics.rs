@@ -37,7 +37,7 @@ pub(super) fn describe_dns(line: &str) -> String {
     format!("{adapter} · {servers}")
 }
 
-pub(super) fn host(value: &str) -> Result<&str, String> {
+pub(crate) fn host(value: &str) -> Result<&str, String> {
     let s = value.trim();
     if let Ok(addr) = s.parse::<IpAddr>() {
         let addr = addr.to_canonical();

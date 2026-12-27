@@ -32,7 +32,7 @@ pub(super) fn read(input: &str, ctx: &Context) -> Report {
 }
 
 // PresentMon writes one frame per line. Quoted commas and doubled quotes may occur in application names.
-fn fields(line: &str, sep: char) -> Result<Vec<Cow<'_, str>>, String> {
+pub(crate) fn fields(line: &str, sep: char) -> Result<Vec<Cow<'_, str>>, String> {
     if line.len() > 65536 {
         return Err("Слишком длинная строка CSV.".into());
     }

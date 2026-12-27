@@ -36,6 +36,7 @@ pub(super) struct Mic {
     pub peak: f64,
     pub current: f64,
     pub samples: usize,
+    pub levels: super::quality::Levels,
 }
 
 fn check(code: u32) -> Result<(), String> {
@@ -75,6 +76,7 @@ impl Mic {
                 peak: 0.,
                 current: 0.,
                 samples: 0,
+                levels: Default::default(),
             };
             for _ in 0..6 {
                 // Addresses are stable while the driver owns the queued header and its sample buffer.
@@ -110,6 +112,7 @@ impl Mic {
                 let n = ((*h).dwBytesRecorded as usize / 2).min(N);
                 let samples = &(*block).data;
                 peak = peak.max(super::metrics::pcm_peak(&samples[..n]));
+                self.levels.push(&samples[..n]);
                 self.samples += n;
                 check(waveInAddBuffer(self.input, h, HEADER))?;
             }
@@ -135,4 +138,40 @@ impl Drop for Mic {
             waveInClose(self.input);
         }
     }
+}
+
+pub(super) fn devices() -> Report {
+    let mut list = vec!["Звуковые устройства Windows · WinMM".to_string()];
+    fn name(buf: [u16; 32]) -> String {
+        String::from_utf16_lossy(&buf[..buf.iter().position(|v| *v == 0).unwrap_or(buf.len())])
+    }
+    // Devices are enumerated by index, without opening a stream.
+    unsafe {
+        for i in 0..waveInGetNumDevs().min(128) {
+            let mut d = WAVEINCAPSW::default();
+            if waveInGetDevCapsW(i as usize, &mut d, size_of::<WAVEINCAPSW>() as u32) == 0 {
+                let channels = d.wChannels;
+                list.push(format!(
+                    "Вход {} · {} · каналов {channels}",
+                    i + 1,
+                    name(d.szPname)
+                ));
+            }
+        }
+        for i in 0..waveOutGetNumDevs().min(128) {
+            let mut d = WAVEOUTCAPSW::default();
+            if waveOutGetDevCapsW(i as usize, &mut d, size_of::<WAVEOUTCAPSW>() as u32) == 0 {
+                let channels = d.wChannels;
+                list.push(format!(
+                    "Выход {} · {} · каналов {channels}",
+                    i + 1,
+                    name(d.szPname)
+                ));
+            }
+        }
+    }
+    if list.len() == 1 {
+        list.push("Нет доступных устройств WinMM.".into());
+    }
+    Ok(list.join("\n"))
 }

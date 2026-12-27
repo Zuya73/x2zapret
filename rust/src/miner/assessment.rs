@@ -13,6 +13,10 @@ pub(super) struct Data {
     related: u32,
     related_active: u32,
     startup: bool,
+    #[serde(default)]
+    services: bool,
+    #[serde(default)]
+    tasks: bool,
     cores: u32,
     gpu_samples: usize,
     unavailable: u32,
@@ -33,6 +37,11 @@ struct Row {
     #[serde(default)]
     name: String,
     visible: Option<bool>,
+    ram: Option<u64>,
+    #[serde(default)]
+    task: bool,
+    #[serde(default)]
+    service: bool,
     #[serde(default)]
     path_known: bool,
     #[serde(default)]
@@ -135,8 +144,16 @@ fn evaluate(row: &Row, stats: Stats, duration: u64) -> Finding<'_> {
             score += 10;
         }
     }
-    if row.autorun {
-        notes.push("точное совпадение пути с записью автозапуска");
+    if row.autorun || row.task || row.service {
+        if row.autorun {
+            notes.push("точное совпадение пути с записью автозапуска");
+        }
+        if row.task {
+            notes.push("путь совпал с задачей при входе или старте Windows");
+        }
+        if row.service {
+            notes.push("путь совпал со службой с автоматическим запуском");
+        }
         if sustained {
             score += 15
         }
@@ -195,7 +212,14 @@ fn evaluate(row: &Row, stats: Stats, duration: u64) -> Finding<'_> {
     if let Some(message) = context {
         notes.push(message);
         // Context explains load, but an app name never cancels independent indicators.
-        if sustained && !known && !row.flagged && !row.temporary && !row.autorun {
+        if sustained
+            && !known
+            && !row.flagged
+            && !row.temporary
+            && !row.autorun
+            && !row.task
+            && !row.service
+        {
             score = score.saturating_sub(15);
         }
     }
@@ -212,6 +236,9 @@ fn evaluate(row: &Row, stats: Stats, duration: u64) -> Finding<'_> {
 }
 
 fn rank(data: &Data) -> Result<Vec<Finding<'_>>, String> {
+    rank_for(data, false)
+}
+fn rank_for(data: &Data, background: bool) -> Result<Vec<Finding<'_>>, String> {
     let samples = &data.samples;
     if samples.len() < 2 || samples.len() > 37 || data.cores == 0 || data.cores > 65_536 {
         return Err("Недостаточно данных Windows для сравнения нагрузки.".into());
@@ -268,7 +295,13 @@ fn rank(data: &Data) -> Result<Vec<Finding<'_>>, String> {
             let stats = usage.remove(&(row.pid, row.born)).unwrap_or_default();
             evaluate(row, stats, span)
         })
-        .filter(|r| r.score > 0 || r.stats.cpu.peak >= 5. || r.stats.gpu.peak >= 10.)
+        .filter(|r| {
+            if background {
+                r.row.visible == Some(false) && (r.stats.cpu.samples > 0 || r.stats.gpu.samples > 0)
+            } else {
+                r.score > 0 || r.stats.cpu.peak >= 5. || r.stats.gpu.peak >= 10.
+            }
+        })
         .collect();
     rows.sort_unstable_by(|a, b| {
         b.score
@@ -280,6 +313,7 @@ fn rank(data: &Data) -> Result<Vec<Finding<'_>>, String> {
                     .max(b.stats.gpu.mean())
                     .total_cmp(&a.stats.cpu.mean().max(a.stats.gpu.mean()))
             })
+            .then_with(|| b.row.ram.cmp(&a.row.ram))
             .then_with(|| a.row.pid.cmp(&b.row.pid))
     });
     Ok(rows)
@@ -327,17 +361,39 @@ fn defender(d: &Data) -> String {
     out
 }
 
-pub(super) fn report(d: &Data, seconds: u64) -> Report {
+#[cfg(test)]
+fn report(d: &Data, seconds: u64) -> Report {
+    analyze(d, seconds, false, None)
+}
+
+fn percentage(load: &Load) -> String {
+    if load.samples > 0 {
+        format!("{:.1}%", load.mean())
+    } else {
+        "—".into()
+    }
+}
+
+pub(super) fn analyze(
+    d: &Data,
+    seconds: u64,
+    background: bool,
+    ctx: Option<&super::Context>,
+) -> Report {
     if seconds == 0 {
         return Ok(defender(d));
     }
-    let ranked = rank(d)?;
+    let ranked = rank_for(d, background)?;
     let last = &d.samples[d.samples.len() - 1];
     let span = last.ms - d.samples[0].ms;
-    let headline = match ranked.first().map_or(0, |r| r.score) {
-        65.. => "Есть процессы с высоким приоритетом проверки.",
-        35.. => "Стоит перепроверить нагрузку в простое.",
-        _ => "Сильного сочетания признаков в этой серии не обнаружено.",
+    let headline = if background {
+        "Фоновые процессы без основного окна в конце замера. Сначала показаны совпадения, затем самые загруженные процессы."
+    } else {
+        match ranked.first().map_or(0, |r| r.score) {
+            65.. => "Есть процессы с высоким приоритетом проверки.",
+            35.. => "Стоит перепроверить нагрузку в простое.",
+            _ => "Сильного сочетания признаков в этой серии не обнаружено.",
+        }
     };
     let mut out = format!(
         "{headline}\nБаллы из 100 задают порядок проверки. По ним нельзя подтвердить или исключить заражение.\nДлительность {:.1} с · интервалов {} · процессов в конце {}\n",
@@ -355,7 +411,13 @@ pub(super) fn report(d: &Data, seconds: u64) -> Report {
     }
     out.push_str("CPU — доля всех логических процессоров. GPU — самый занятый движок процесса. Высокая нагрузка в таблице начинается с 25% CPU или 55% GPU.\n");
     if !d.startup {
-        out.push_str("Автозапуск недоступен. Совпадения не оценивались.\n");
+        out.push_str("Автозапуск недоступен. Сведения о программах входа не оценивались.\n");
+    }
+    if !d.services {
+        out.push_str("Список автоматически запускаемых служб недоступен.\n");
+    }
+    if !d.tasks {
+        out.push_str("Задачи при входе или старте Windows недоступны.\n");
     }
     if d.gpu_samples == 0 {
         out.push_str("Счётчики GPU недоступны.\n");
@@ -384,7 +446,33 @@ pub(super) fn report(d: &Data, seconds: u64) -> Report {
             ranked.len()
         );
     }
-    for r in ranked.iter().take(20) {
+    let mode = if background {
+        "Фон"
+    } else {
+        "Общая нагрузка"
+    };
+    let mut summary = format!(
+        "{mode} · {:.1} с · отобрано {}",
+        span as f64 / 1000.,
+        ranked.len()
+    );
+    if !ranked.is_empty() {
+        out.push_str("Встроенные подписи проверяются локально, без проверки отзыва. Отдельная подпись каталога Windows не учитывается.\n");
+    }
+    for (index, r) in ranked.iter().take(20).enumerate() {
+        if ctx.is_some_and(|c| c.cancelled()) {
+            return Err("Проверка остановлена.".into());
+        }
+        if index < 5 {
+            let _ = write!(
+                summary,
+                "\n{} · PID {} · CPU {} · GPU {}",
+                clean_name(&r.row.name),
+                r.row.pid,
+                percentage(&r.stats.cpu),
+                percentage(&r.stats.gpu)
+            );
+        }
         let _ = writeln!(
             out,
             "\n{} / 100 · {} · PID {}\nCPU · {}\nGPU · {}",
@@ -394,12 +482,29 @@ pub(super) fn report(d: &Data, seconds: u64) -> Report {
             r.stats.cpu.text(),
             r.stats.gpu.text()
         );
-        if r.notes.is_empty() {
+        if let Some(bytes) = r.row.ram {
+            let _ = writeln!(out, "Рабочий набор · {} МиБ", bytes / (1024 * 1024));
+        }
+        #[cfg(windows)]
+        if ctx.is_some() {
+            let _ = writeln!(
+                out,
+                "Подпись · {}",
+                super::signature::status(r.row.pid, r.row.born)
+            );
+        }
+        if r.notes.is_empty() && !background {
             out.push_str("Эпизодическая нагрузка, дополнительных признаков нет.\n");
         }
         for note in &r.notes {
             let _ = writeln!(out, "• {note}");
         }
+    }
+    if let Some(c) = ctx {
+        if c.cancelled() {
+            return Err("Проверка остановлена.".into());
+        }
+        super::history::remember(summary);
     }
     out.push_str("\nСравните с повторным замером после выхода из игр и завершения тяжёлых задач. Название и отсутствие окна сами по себе ничего не доказывают. Учитываются доступные записи автозапуска с прямым путём к программе. Подробности — «Как читать отчёт».");
     Ok(out)
@@ -411,6 +516,8 @@ pub(super) fn smoke_summary(data: &Data) -> Report {
     for (name, available) in [
         ("GPU", data.gpu_samples > 0),
         ("Автозапуск", data.startup),
+        ("Службы", data.services),
+        ("Задачи при входе", data.tasks),
         ("Состояние Defender", data.antivirus.is_some()),
         ("История Defender", data.history.is_some()),
     ] {
@@ -422,6 +529,18 @@ pub(super) fn smoke_summary(data: &Data) -> Report {
             } else {
                 "пропущено, источник недоступен"
             }
+        );
+    }
+    #[cfg(windows)]
+    if let Some(client) = data
+        .samples
+        .last()
+        .and_then(|frame| frame.rows.iter().find(|row| row.pid == std::process::id()))
+    {
+        let _ = write!(
+            result,
+            "\nВстроенная подпись текущего клиента · {}",
+            super::signature::status(client.pid, client.born)
         );
     }
     Ok(result)
@@ -497,6 +616,20 @@ pub(super) fn self_check() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn background_only_and_startup_sources_do_not_stack() {
+        let mut d = simulation();
+        d.samples[6].rows[0].service = true;
+        d.samples[6].rows[0].task = true;
+        d.samples[6].rows[0].ram = Some(1024 * 1024 * 42);
+        let text = analyze(&d, 10, true, None).unwrap();
+        assert!(text.contains("службой") && text.contains("задачей") && text.contains("42 МиБ"));
+        assert!(!text.contains("game.exe") && !text.contains("burst.exe"));
+        assert_eq!(
+            rank(&d).unwrap()[0].score,
+            rank(&simulation()).unwrap()[0].score
+        );
+    }
     #[test]
     fn prioritizes_repeated_activity_and_handles_reused_pid() {
         self_check().unwrap()
