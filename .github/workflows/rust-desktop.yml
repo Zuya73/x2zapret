@@ -52,7 +52,7 @@ jobs:
       - run: cargo test --manifest-path rust/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
       - name: Test client, render previews and verify installation, rollback and removal
         run: ./rust/package.ps1
-      - name: Publish new Rust preview after successful tests
+      - name: Publish stable x2zapret release after successful tests
         if: >-
           github.workflow == 'Rust desktop' && !inputs.source_ref &&
           github.ref == 'refs/heads/main' &&
@@ -66,4 +66,4 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           if ($existing.tagName -contains $tag) { Write-Host "Release already exists"; exit 0 }
           $assets = (Get-ChildItem artifacts/publish -File).FullName
-          gh release create $tag @assets --target $env:GITHUB_SHA --prerelease --title "x2zapret Rust $v · Windows x64" --notes-file rust/RELEASE.md
+          gh release create $tag @assets --target $env:GITHUB_SHA --latest --title "x2zapret $v · Windows x64" --notes-file rust/RELEASE.md
