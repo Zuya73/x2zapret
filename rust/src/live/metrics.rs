@@ -258,15 +258,17 @@ pub(super) fn summarize(rows: &str, partial: bool) -> Report {
         } else {
             out.push_str("Серьёзных скачков задержки до сервера в этой серии нет.\n");
         }
-        if local.received == 0 {
-            out.push_str("Участок до шлюза оценить не удалось.\n");
-        } else if local.loss() > 2.
-            || local.avg().unwrap_or_default() > 20.
-            || local.jitter().unwrap_or_default() > 10.
-        {
-            out.push_str("Есть задержки до шлюза. Сравните Wi-Fi и кабель. Роутер может снижать приоритет ICMP.\n");
-        } else {
-            out.push_str("Шлюз отвечает стабильно.\n");
+        if has_gateway {
+            if local.received == 0 {
+                out.push_str("Участок до шлюза оценить не удалось.\n");
+            } else if local.loss() > 2.
+                || local.avg().unwrap_or_default() > 20.
+                || local.jitter().unwrap_or_default() > 10.
+            {
+                out.push_str("Есть задержки до шлюза. Сравните Wi-Fi и кабель. Роутер может снижать приоритет ICMP.\n");
+            } else {
+                out.push_str("Шлюз отвечает стабильно.\n");
+            }
         }
     }
     if series.len() > 60 {
@@ -423,6 +425,21 @@ mod tests {
         ] {
             assert!(plan("watch", bad).is_err());
         }
+    }
+    #[test]
+    fn skipped_gateway_is_distinct_from_unanswered_probes() {
+        let report = |gateway: &str| {
+            let rows = (0..5)
+                .map(|i| format!("T{i}|0|{gateway}|50|40|—|—|—|—|—\n"))
+                .collect::<String>();
+            summarize(&rows, false).unwrap()
+        };
+        // sample.ps1 emits "none" for @0 and a dash for a failed probe.
+        let skipped = report("none");
+        assert!(skipped.contains("Сервер · ответы 5/5"));
+        assert!(!skipped.contains("Шлюз ·") && !skipped.contains("до шлюза"));
+        assert!(report("—").contains("Участок до шлюза оценить не удалось"));
+        assert!(report("1").contains("Шлюз отвечает стабильно"));
     }
     #[test]
     fn losses_break_jitter() {
