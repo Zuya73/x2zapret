@@ -10,11 +10,11 @@ public partial class MainWindow
     private const string RecycleId = "recycle-bin";
     private IReadOnlyList<CleanupTarget> cleanupTargets = [];
     private readonly Dictionary<string, (CheckBox Box, TextBlock Size)> cleanupRows = new();
-    private readonly Dictionary<string, long> cleanupSizes = new();
+    private DateTimeOffset? cleanupEstimatedAt;
 
     private void InitializeCleanup()
     {
-        cleanupTargets = DiskCleanup.Targets(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar),
+        cleanupTargets = DiskCleanup.Targets(Path.TrimEndingDirectorySeparator(Path.GetTempPath()),
             Environment.GetFolderPath(Environment.SpecialFolder.Windows), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         foreach (var (id, title, description) in cleanupTargets.Select(t => (t.Id, t.Title, t.Description))
             .Append((RecycleId, "Корзина", "Файлы, которые вы уже удалили. Восстановить их после очистки будет нельзя.")))
@@ -42,25 +42,34 @@ public partial class MainWindow
     internal async Task EstimateCleanupAsync()
     {
         if (busy || preview) return;
+        cleanupEstimatedAt = null;
+        foreach (var row in cleanupRows.Values) row.Size.Text = "—";
         await Execute(async token =>
         {
             var now = DateTimeOffset.UtcNow;
+            long total = 0;
             foreach (var target in cleanupTargets)
             {
                 cleanupRows[target.Id].Size.Text = "…";
                 var estimate = await Task.Run(() => DiskCleanup.Measure(target, now, token), token);
-                cleanupSizes[target.Id] = estimate.Bytes; cleanupRows[target.Id].Size.Text = CleanupSize(estimate.Bytes);
+                total += estimate.Bytes; cleanupRows[target.Id].Size.Text = CleanupSize(estimate.Bytes);
             }
             var bin = RecycleBin.Query();
-            cleanupSizes[RecycleId] = bin.Bytes; cleanupRows[RecycleId].Size.Text = CleanupSize(bin.Bytes);
-            CleanupStatusText.Text = $"Можно освободить до {CleanupSize(cleanupSizes.Values.Sum())}. Отметьте нужное и нажмите «Очистить выбранное».";
+            token.ThrowIfCancellationRequested();
+            cleanupRows[RecycleId].Size.Text = CleanupSize(bin.Bytes);
+            CleanupStatusText.Text = $"Можно освободить до {CleanupSize(total + bin.Bytes)}. Отметьте нужное и нажмите «Очистить выбранное».";
+            cleanupEstimatedAt = now;
         }, "Считаем, сколько места можно освободить…");
-        CleanupButton.IsEnabled = cleanupSizes.Count > 0 && !busy;
+        if (cleanupEstimatedAt == null)
+        {
+            foreach (var row in cleanupRows.Values) row.Size.Text = "—";
+            CleanupStatusText.Text = "Подсчёт не завершён. Нажмите «Посчитать» ещё раз.";
+        }
     }
 
     private async void Cleanup_Click(object sender, RoutedEventArgs e)
     {
-        if (busy || preview) return;
+        if (busy || preview || cleanupEstimatedAt is not { } estimatedAt) return;
         var chosen = cleanupRows.Where(r => r.Value.Box.IsChecked == true).Select(r => r.Key).ToArray();
         if (chosen.Length == 0) { CleanupStatusText.Text = "Отметьте хотя бы один пункт."; return; }
         string list = string.Join(", ", chosen.Select(id => id == RecycleId ? "корзина" : cleanupTargets.First(t => t.Id == id).Title.ToLowerInvariant()));
@@ -68,13 +77,13 @@ public partial class MainWindow
             MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         long freed = 0;
         bool completed = false;
+        cleanupEstimatedAt = null;
         await Execute(async token =>
         {
-            var now = DateTimeOffset.UtcNow;
             foreach (var target in cleanupTargets.Where(t => chosen.Contains(t.Id)))
             {
                 CleanupStatusText.Text = "Очищаем: " + target.Title.ToLowerInvariant() + "…";
-                freed += await Task.Run(() => DiskCleanup.Clean(target, now, token), token);
+                freed += await Task.Run(() => DiskCleanup.Clean(target, estimatedAt, token), token);
             }
             if (chosen.Contains(RecycleId))
             {
@@ -90,8 +99,10 @@ public partial class MainWindow
             CleanupStatusText.Text = "Очистка прервана. Часть файлов могла быть удалена.";
             return;
         }
+        if (exitRequested) return;
         await EstimateCleanupAsync();
-        CleanupStatusText.Text = $"Освобождено {CleanupSize(freed)}. Файлы, занятые другими программами, пропущены.";
+        if (cleanupEstimatedAt != null)
+            CleanupStatusText.Text = $"Освобождено {CleanupSize(freed)}. Файлы, занятые другими программами, пропущены.";
     }
 
     private void RefreshSpaceDrives()

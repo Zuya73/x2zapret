@@ -117,14 +117,13 @@ def bump_version(tag):
     if not match: raise ValueError('Invalid desktop version.')
     major, minor, patch = map(int, match.groups())
     new = f'{major}.{minor}.{patch + 1}'
-    for name in ['Directory.Build.props', 'src/Zapret.Desktop/app.manifest', 'docs/USER-GUIDE.md']:
+    # Match complete version numbers only. In particular, 0.2.2 is a prefix of 0.2.24.
+    version = re.compile(r'(?<![0-9.])' + re.escape(old) + r'(?![0-9])')
+    for name in ['Directory.Build.props', 'src/Zapret.Desktop/app.manifest', 'docs/USER-GUIDE.md',
+                 'README.md', '.github/ISSUE_TEMPLATE/bug_report.yml']:
         path = ROOT / name
-        path.write_text(path.read_text(encoding='utf-8').replace(old, new), encoding='utf-8')
-    readme = ROOT / 'README.md'
-    readme.write_text(readme.read_text(encoding='utf-8')
-                      .replace(f'docs/releases/{old}.md', f'docs/releases/{new}.md')
-                      .replace(f'Ветка `main` содержит версию **{old}**', f'Ветка `main` содержит версию **{new}**'),
-                      encoding='utf-8')
+        text = path.read_text(encoding='utf-8')
+        path.write_text(version.sub(new, text), encoding='utf-8')
     (ROOT / f'docs/releases/{new}.md').write_text(
         f'x2zapret {new}\n\n- Обновлены компоненты Flowseal до {tag}: движок, профили и стандартные списки.\n'
         '- Настройки и пользовательские списки сохраняются.\n\n'

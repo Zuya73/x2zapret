@@ -86,6 +86,30 @@ class FlowsealSyncTests(unittest.TestCase):
         with directory, mock.object(importer, 'ROOT', root):
             with self.assertRaises(ValueError): importer.generate()
 
+    def test_version_bump_updates_visible_release_link_and_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'docs/releases').mkdir(parents=True)
+            (root / 'src/Zapret.Desktop').mkdir(parents=True)
+            (root / '.github/ISSUE_TEMPLATE').mkdir(parents=True)
+            files = {
+                'Directory.Build.props': '<Project><Version>0.2.2</Version></Project>',
+                'src/Zapret.Desktop/app.manifest': '<assemblyIdentity version="0.2.2.0" />',
+                'docs/USER-GUIDE.md': '0.2.2 and 192.0.2.2',
+                'README.md': '<a href="docs/releases/0.2.2.md">Что нового в 0.2.2</a> **0.2.2** 0.2.24',
+                '.github/ISSUE_TEMPLATE/bug_report.yml': 'placeholder: x2zapret 0.2.2',
+            }
+            for name, content in files.items():
+                (root / name).write_text(content, encoding='utf-8')
+            with mock.object(sync, 'ROOT', root):
+                sync.bump_version('2.0.0')
+            self.assertTrue((root / 'docs/releases/0.2.3.md').is_file())
+            self.assertEqual((root / 'README.md').read_text(encoding='utf-8'),
+                             '<a href="docs/releases/0.2.3.md">Что нового в 0.2.3</a> **0.2.3** 0.2.24')
+            self.assertEqual((root / 'docs/USER-GUIDE.md').read_text(encoding='utf-8'), '0.2.3 and 192.0.2.2')
+            self.assertIn('version="0.2.3.0"', (root / 'src/Zapret.Desktop/app.manifest').read_text())
+            self.assertIn('<Version>0.2.3</Version>', (root / 'Directory.Build.props').read_text())
+
     def test_retagged_release_cannot_silently_replace_a_pinned_version(self):
         with tempfile.TemporaryDirectory() as directory:
             lock = Path(directory) / 'lock.json'

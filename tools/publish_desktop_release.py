@@ -25,7 +25,10 @@ def publish():
     checksums = directory / 'SHA256SUMS.txt'
     sums = dict((name, digest.lower()) for digest, name in
                 (line.split(None, 1) for line in checksums.read_text().splitlines() if line.strip()))
-    for path in [installer, portable]:
+    packages = {p.name: p for p in directory.iterdir() if p.suffix in {'.exe', '.zip'}}
+    if not {installer.name, portable.name} <= packages.keys() or packages.keys() != sums.keys():
+        raise ValueError('Package list differs from the tested checksums.')
+    for path in packages.values():
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sums.get(path.name):
             raise ValueError(f'Missing or corrupt tested asset: {path.name}')
     releases = json.loads(gh('api', f'repos/{repo}/releases?per_page=100'))
@@ -50,14 +53,20 @@ def publish():
         gh('release', 'upload', tag, *map(str, files), '--clobber')
         draft = next(release for release in json.loads(gh('api', f'repos/{repo}/releases?per_page=100'))
                      if release['tag_name'] == tag)
-        asset = next(asset for asset in draft['assets'] if asset['name'] == installer.name)
-        if asset.get('digest') != 'sha256:' + sums[installer.name] or asset['size'] != installer.stat().st_size:
-            raise ValueError('GitHub installer digest/size do not match the tested installer; keep release hidden.')
+        assets = {asset['name']: asset for asset in draft['assets']}
+        # A retried upload may have left old packages in the draft.
+        if {name for name in assets if name.endswith(('.exe', '.zip'))} != packages.keys():
+            raise ValueError('GitHub package list differs from the tested files; keep release hidden.')
+        for path in [*packages.values(), checksums]:
+            asset = assets.get(path.name, {})
+            digest = sums.get(path.name) or hashlib.sha256(path.read_bytes()).hexdigest()
+            if asset.get('digest') != 'sha256:' + digest or asset.get('size') != path.stat().st_size:
+                raise ValueError(f'GitHub digest/size mismatch for {path.name}; keep release hidden.')
         newer = any(re.fullmatch(r'desktop-v\d+\.\d+\.\d+', release['tag_name']) and
                     tuple(map(int, release['tag_name'][9:].split('.'))) > tuple(map(int, version.split('.')))
                     for release in releases if not release['draft'] and not release['prerelease'])
         gh('release', 'edit', tag, '--draft=false', '--latest=' + str(not newer).lower())
-        print(f'Published {tag} with verified installer SHA256.')
+        print(f'Published {tag} with verified package checksums.')
     # Store exactly the public list consumed by UpdateManifest.Parse, without credentials.
     public = json.loads(gh('api', f'repos/{repo}/releases?per_page=30'))
     (directory / 'published-releases.json').write_text(json.dumps([r for r in public if not r['draft']]))

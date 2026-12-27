@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -17,7 +16,6 @@ using Validation = Zapret.Core.Validation;
 
 namespace Zapret.Desktop;
 
-public sealed record RecoveryRecord(EngineSnapshot Snapshot, AppSettings Settings);
 public sealed record ProbeRow(string Strategy, string Target, string Protocol, string Status, string Latency, string Detail);
 
 public partial class MainWindow : Window
@@ -125,7 +123,7 @@ public partial class MainWindow : Window
                 StrategyDescription.Text = "Подберите профиль для своей сети и включайте обход одной кнопкой.";
                 return;
             }
-            settings = ReadSettings();
+            settings = SettingsRecovery.ReadSettings(paths.Settings, Log);
             var bundleFakes = paths.AvailableFakes();
             var migrated = SettingsMigration.ForBundle(settings, strategies, bundleFakes);
             if (migrated != settings)
@@ -156,20 +154,21 @@ public partial class MainWindow : Window
             {
                 await Execute(async token =>
                 {
-                    var record = AtomicFile.ReadJson<RecoveryRecord>(paths.Recovery)
-                        ?? throw new InvalidDataException("Не удалось прочитать сведения о прерванной проверке. Сохраните журнал программы, чтобы разобраться в ошибке.");
-                    await engine.StopAsync(token);
+                    var record = SettingsRecovery.ReadJournal(paths.Recovery, Log);
+                    if (record == null) return;
                     var recovered = SettingsMigration.ForBundle(record.Settings, strategies, bundleFakes);
                     var snapshot = startupLaunch && recovered.Startup == StartupMode.Tray
                         ? record.Snapshot with { WasRunning = false } : record.Snapshot;
                     if (snapshot.WasRunning && !strategies.Any(x => x.Id == snapshot.StrategyId))
                         snapshot = snapshot with { StrategyId = recovered.StrategyId };
+                    await engine.StopAsync(token);
                     await engine.RestoreAsync(snapshot, recovered, token);
-                    settings = recovered; AtomicFile.WriteJson(paths.Settings, settings); LoadSettings();
+                    CommitSettings(recovered);
+                    LoadSettings();
                     activeStrategy = snapshot.StrategyId;
                     File.Delete(paths.Recovery);
                     Log("Восстановление после прерванной проверки завершено.");
-                }, "Восстановление после прерванной проверки");
+                }, "Восстановление после прерванной проверки", writesSettings: true);
             }
             if (paths.PreservedSeedLists.Count > 0)
                 Log("Изменённые стандартные списки сохранены: " + string.Join(", ", paths.PreservedSeedLists) + ". Версии Flowseal находятся рядом с расширением .upstream.");
@@ -187,7 +186,6 @@ public partial class MainWindow : Window
             ShowError(UserMessages.Error(error));
             StatusText.Text = "Не удалось запустить клиент. Откройте «Диагностику» и нажмите «Запустить диагностику».";
             SetBusy(true);
-            CancelTestsButton.IsEnabled = false;
             SetHeaderStatus("ОШИБКА ЗАПУСКА", false);
         }
         finally { UpdateDiagnosticControls(); }
@@ -213,19 +211,6 @@ public partial class MainWindow : Window
         }
         if (File.Exists(paths.Recovery))
             throw new InvalidOperationException("Файлы движка готовы. Перезапустите x2zapret, чтобы восстановить подключение после прерванной проверки.");
-    }
-
-    private AppSettings ReadSettings()
-    {
-        try { return AtomicFile.ReadJson<AppSettings>(paths.Settings) ?? new(); }
-        catch (JsonException)
-        {
-            // A damaged settings file must not lock the user out: keep a copy for diagnosis and start with defaults.
-            string copy = paths.Settings + ".damaged-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            try { File.Move(paths.Settings, copy, overwrite: true); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            Log("Файл настроек повреждён. Используются стандартные настройки; прежний файл сохранён: " + copy);
-            return new();
-        }
     }
 
     internal async Task ConnectOnStartupAsync()
@@ -336,11 +321,11 @@ public partial class MainWindow : Window
         });
     }
 
-    private async Task Execute(Func<CancellationToken, Task> action, string stage)
+    private async Task Execute(Func<CancellationToken, Task> action, string stage, bool writesSettings = false)
     {
         if (busy) return;
         InvalidateConnectionHealth();
-        SetBusy(true);
+        SetBusy(true, writesSettings);
         ErrorBanner.Visibility = Visibility.Collapsed;
         StatusText.Text = stage;
         operationCancellation = new CancellationTokenSource();
@@ -356,7 +341,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SetBusy(bool value)
+    private void SetBusy(bool value, bool writesSettings = false)
     {
         busy = value;
         if (value) { graphCancellation?.Cancel(); graphHardware.Stop(); }
@@ -365,8 +350,11 @@ public partial class MainWindow : Window
             SaveListButton, UserListPicker, UpdateIpSetButton, UpdateHostsButton, RemoveHostsButton, CheckUpdatesButton,
             TimestampsButton, IpSetPicker, GameFilterPicker, TcpPortsBox, UdpPortsBox, DiscordFakePicker, GameFakePicker, TrayCheck, StartupSwitch, SaveStartupButton, AutoUpdateSwitch, SaveAutoUpdateButton, HomeCheckButton, NetServicesButton })
             control.IsEnabled = !value;
+        // An async settings transaction commits a snapshot. Prevent concurrent preference edits from being lost.
+        ThemePicker.IsEnabled = AdvancedToolsButton.IsEnabled = OverheatCheck.IsEnabled = !writesSettings;
+        SaveSensorAlertButton.IsEnabled = !value;
         StartupConnectSwitch.IsEnabled = !value && StartupSwitch.IsChecked == true;
-        CancelTestsButton.IsEnabled = value && TestsPanel.Visibility == Visibility.Visible;
+        CancelTestsButton.IsEnabled = false;
         ApplyRecommendedButton.IsEnabled = !value && lastSession?.RecommendedStrategyId != null;
         InstallUpdateButton.IsEnabled = !value && availableUpdate != null;
         CancelUpdateButton.IsEnabled = value && downloadingUpdate;
@@ -450,10 +438,17 @@ public partial class MainWindow : Window
     private void ThemePicker_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (loadingTheme || ThemePicker.SelectedItem is not ComboBoxItem { Tag: string theme }) return;
+        if (ready && !preview)
+        {
+            try { CommitSettings(settings with { Theme = theme }); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                SelectThemePicker(settings.Theme);
+                ShowError(UserMessages.Error(error));
+                return;
+            }
+        }
         ThemeManager.Apply(theme);
-        if (!ready || preview) return;
-        try { var updated = settings with { Theme = theme }; AtomicFile.WriteJson(paths.Settings, updated); settings = updated; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { ShowError(UserMessages.Error(error)); }
     }
     private void SelectThemePicker(string theme)
     {
@@ -538,6 +533,7 @@ public partial class MainWindow : Window
             : strategies.ToArray();
         await Execute(async token =>
         {
+            CancelTestsButton.IsEnabled = true;
             if (File.Exists(paths.Recovery)) throw new InvalidOperationException("Перезапустите x2zapret, чтобы восстановить подключение после прерванной проверки.");
             await EnsureEngineReadyAsync(token);
             var selectedTargets = mode == TestMode.Dpi ? await maintenance.LoadDpiTargetsAsync(token) : mode == TestMode.Quick
@@ -609,7 +605,7 @@ public partial class MainWindow : Window
             await ConnectionChange.ApplyAsync(engine, snapshot, selected, settings, updated, () => CommitSettings(updated), token);
             HomeStrategyPicker.SelectedItem = selected; activeStrategy = id;
             connectionWanted = true;
-        }, "Применение профиля");
+        }, "Применение профиля", writesSettings: true);
     }
 
     private void ExportTests_Click(object sender, RoutedEventArgs e)
@@ -693,7 +689,7 @@ public partial class MainWindow : Window
 
     private async void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
-        if (engine == null) return;
+        if (!ready || engine == null) return;
         await Execute(async token =>
         {
             var updated = settings with
@@ -713,7 +709,7 @@ public partial class MainWindow : Window
             }
             else CommitSettings(updated);
             Log("Настройки сохранены.");
-        }, "Применение настроек");
+        }, "Применение настроек", writesSettings: true);
     }
 
     private void UserList_Changed(object sender, SelectionChangedEventArgs e)

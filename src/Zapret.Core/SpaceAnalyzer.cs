@@ -9,6 +9,14 @@ public sealed record SpaceProgress(long Files, long Bytes, long Skipped);
 
 public static class SpaceAnalyzer
 {
+    // A normal directory below a junction can still lead outside the selected drive.
+    internal static bool HasLinkedAncestorOrSelf(DirectoryInfo folder)
+    {
+        for (DirectoryInfo? current = folder; current != null; current = current.Parent)
+            if ((current.Attributes & FileAttributes.ReparsePoint) != 0) return true;
+        return false;
+    }
+
     public static SpaceScan Scan(string root, IProgress<SpaceProgress>? progress, CancellationToken token,
         long maximumEntries = 2_000_000, TimeSpan? maximumTime = null)
     {
@@ -16,7 +24,7 @@ public static class SpaceAnalyzer
         if (OperatingSystem.IsWindows() && (root.StartsWith(@"\\", StringComparison.Ordinal) ||
             new DriveInfo(Path.GetPathRoot(root)!).DriveType is not (DriveType.Fixed or DriveType.Removable)))
             throw new ArgumentException("Выберите папку на локальном или съёмном накопителе.");
-        if (!System.IO.Directory.Exists(root) || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+        if (!System.IO.Directory.Exists(root) || HasLinkedAncestorOrSelf(new DirectoryInfo(root)))
             throw new ArgumentException("Папка недоступна или является ссылкой.");
         var folders = new Dictionary<string, long>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var largest = new PriorityQueue<SpaceEntry, long>();
@@ -28,11 +36,12 @@ public static class SpaceAnalyzer
         {
             while (pending.Count > 0)
             {
-                if (token.IsCancellationRequested || ++visited > maximumEntries || watch.Elapsed > (maximumTime ?? TimeSpan.FromMinutes(10))) { partial = true; break; }
+                if (token.IsCancellationRequested || watch.Elapsed > (maximumTime ?? TimeSpan.FromMinutes(10))) { partial = true; break; }
                 var current = pending.Peek(); string path;
                 try
                 {
                     if (!current.Iterator.MoveNext()) { pending.Pop().Iterator.Dispose(); continue; }
+                    if (++visited > maximumEntries) { partial = true; break; }
                     path = current.Iterator.Current;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)

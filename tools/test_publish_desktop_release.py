@@ -10,7 +10,7 @@ from publish_desktop_release import publish
 
 
 class ReleasePublicationTests(unittest.TestCase):
-    def run_publication(self, existing=False, corrupt=False):
+    def run_publication(self, existing=False, corrupt=None, stale=False):
         calls = []
         with tempfile.TemporaryDirectory() as directory:
             old = Path.cwd()
@@ -23,9 +23,13 @@ class ReleasePublicationTests(unittest.TestCase):
                     path.write_bytes(b'MZ' + b'x' * 4096)
                 digest = hashlib.sha256(paths[0].read_bytes()).hexdigest()
                 Path('release/SHA256SUMS.txt').write_text('\n'.join(f'{digest}  {path.name}' for path in paths))
+                assets = [dict(name=p.name, size=p.stat().st_size,
+                               digest='sha256:' + ('0' * 64 if i == corrupt else hashlib.sha256(p.read_bytes()).hexdigest()))
+                          for i, p in enumerate([*paths, Path('release/SHA256SUMS.txt')])]
+                if stale:
+                    assets.append(dict(name='old.zip'))
                 release = dict(tag_name='desktop-v0.2.3', draft=False, prerelease=False,
-                               target_commitish='abc', assets=[dict(name=paths[0].name, size=4098,
-                               digest='sha256:' + ('0' * 64 if corrupt else digest))])
+                               target_commitish='abc', assets=assets)
 
                 created = existing
 
@@ -40,8 +44,8 @@ class ReleasePublicationTests(unittest.TestCase):
                     return ''
 
                 with patch.dict(os.environ, GITHUB_REPOSITORY='owner/repo', GITHUB_SHA='abc'), patch('publish_desktop_release.gh', gh):
-                    if corrupt:
-                        with self.assertRaisesRegex(ValueError, 'digest/size'):
+                    if corrupt is not None or stale:
+                        with self.assertRaisesRegex(ValueError, 'digest/size|package list'):
                             publish()
                     else:
                         publish()
@@ -64,8 +68,13 @@ class ReleasePublicationTests(unittest.TestCase):
     def test_a_published_version_is_never_overwritten(self):
         self.assertFalse(any(args[0] == 'release' for args in self.run_publication(existing=True)))
 
-    def test_bad_installer_digest_keeps_release_hidden(self):
-        self.assertFalse(any(args[:2] == ('release', 'edit') for args in self.run_publication(corrupt=True)))
+    def test_bad_digest_keeps_release_hidden(self):
+        for i in range(3):
+            with self.subTest(asset=i):
+                self.assertFalse(any(args[:2] == ('release', 'edit') for args in self.run_publication(corrupt=i)))
+
+    def test_stale_package_keeps_release_hidden(self):
+        self.assertFalse(any(args[:2] == ('release', 'edit') for args in self.run_publication(stale=True)))
 
 
 if __name__ == '__main__':

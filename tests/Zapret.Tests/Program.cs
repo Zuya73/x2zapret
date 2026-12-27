@@ -10,6 +10,8 @@ DiskBenchmarkTests.Run(Check);
 ConnectivityToolsTests.Run(Check);
 ToolVerdictTests.Run(Check);
 SimpleToolsTests.Run(Check);
+UpdateManifestTests.Run(Check);
+SettingsRecoveryTests.Run(Check);
 string repository = Path.GetFullPath(args.FirstOrDefault() ?? ".");
 var strategiesPath = Path.Combine(repository, "resources", "catalogs", "strategies.json");
 var catalog = StrategyCatalog.Load(strategiesPath);
