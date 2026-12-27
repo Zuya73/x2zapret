@@ -79,8 +79,8 @@ internal static class MotionChecks
             Motion.To(window.OperationProgress, RangeBase.ValueProperty, 80, completed: () => stale++);
             Motion.To(window.OperationProgress, RangeBase.ValueProperty, 40, completed: () => finished++);
             Motion.To(window.OperationProgress, RangeBase.ValueProperty, 40);
-            await Settled(() => !DependencyPropertyHelper.GetValueSource(window.OperationProgress, RangeBase.ValueProperty).IsAnimated, "Progress motion");
-            Require(stale == 0 && finished == 1, "Retargeting drops stale callbacks and duplicate progress keeps its timeline");
+            await Settled(() => !Motion.IsActive(window.OperationProgress, RangeBase.ValueProperty), "Progress motion");
+            Require(stale == 0 && finished == 1, $"Retargeting drops stale callbacks and duplicate progress keeps its timeline (stale={stale}, finished={finished})");
             Require(window.OperationProgress.Value == 40 && !DependencyPropertyHelper.GetValueSource(window.OperationProgress, RangeBase.ValueProperty).IsAnimated,
                 "Progress animations finish without retaining clocks");
 
@@ -145,7 +145,8 @@ internal static class MotionChecks
         void Require(bool condition, string name)
         { if (!condition) throw new InvalidOperationException(name); checks.Add(name); }
 
-        bool PageReady() => window.PageScroll.Opacity == 1 &&
+        bool PageReady() => !Motion.IsActive(window.PageScroll, UIElement.OpacityProperty) &&
+            window.PageScroll.Opacity == 1 &&
             !DependencyPropertyHelper.GetValueSource(window.PageScroll, UIElement.OpacityProperty).IsAnimated;
         static MouseWheelEventArgs Wheel(UIElement target)
         {

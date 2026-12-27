@@ -62,6 +62,10 @@ public static class Motion
     }
 
     // Hover, focus and selection can change within one frame. Keep unrelated transitions on their original timeline.
+    // A scheduled clock can be pending before WPF reports an animated value on the first frame.
+    internal static bool IsActive(DependencyObject target, DependencyProperty property) =>
+        Clocks.TryGetValue(target, out var clocks) && clocks.ContainsKey(property);
+
     private static bool HeadingTo(DependencyObject target, DependencyProperty property, object value) =>
         Clocks.TryGetValue(target, out var clocks) && clocks.TryGetValue(property, out var active) &&
         Equals(active.Destination, value);

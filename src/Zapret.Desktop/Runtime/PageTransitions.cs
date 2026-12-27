@@ -53,7 +53,7 @@ internal sealed class PageTransitions : IDisposable
     private void Reveal()
     {
         // Keep a running reveal during rapid navigation instead of dimming the page on every click.
-        if (Motion.Enabled && DependencyPropertyHelper.GetValueSource(scroll, UIElement.OpacityProperty).IsAnimated) return;
+        if (Motion.Enabled && Motion.IsActive(scroll, UIElement.OpacityProperty)) return;
         Motion.To(scroll, UIElement.OpacityProperty, 1, 135, .86);
     }
 
