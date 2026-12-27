@@ -28,7 +28,7 @@ public sealed class SensorChart : FrameworkElement
         double w = Math.Max(1, ActualWidth - 76), h = Math.Max(1, ActualHeight - 32);
         dc.DrawRoundedRectangle(surface, null, new(0, 0, ActualWidth, ActualHeight), 10, 10);
         var valid = Points.Where(x => double.IsFinite(x.Value)).ToArray();
-        if (valid.Length == 0) { Text("Ожидание показаний…", 15, 18); return; }
+        if (valid.Length == 0) { ToolTip = null; Text("Ожидание показаний…", 15, 18); return; }
         double min = valid.Min(x => x.Value), max = valid.Max(x => x.Value);
         if (Kind is "Load" or "Level" or "Control") { min = Math.Min(0, min); max = Math.Max(100, max); }
         if (Threshold.HasValue) { min = Math.Min(min, Threshold.Value); max = Math.Max(max, Threshold.Value); }
@@ -50,7 +50,7 @@ public sealed class SensorChart : FrameworkElement
         var runs = new List<List<Point>>();
         for (int i = 0; i < valid.Length; i++)
         {
-            if (i == 0 || valid[i].At - valid[i - 1].At > TimeSpan.FromSeconds(8)) runs.Add([]);
+            if (i == 0 || valid[i].At - valid[i - 1].At > SensorHistory.SampleGap) runs.Add([]);
             runs[^1].Add(At(valid[i]));
         }
         var area = new StreamGeometry();

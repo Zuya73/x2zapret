@@ -14,6 +14,41 @@ internal static class SimpleToolsTests
             Assert(SensorTiles.Temperature(60, false).Level == 0 && SensorTiles.Temperature(80, false).Level == 1 && SensorTiles.Temperature(92, true).Level == 2);
             Assert(SensorTiles.Load(95).Text == "Максимум");
         });
+        check("Disconnected sensors keep historical points without exposing stale live values", () =>
+        {
+            var history = new SensorHistory();
+            var now = DateTimeOffset.UtcNow;
+            history.Add(now, [new("cpu", "CPU", "Package", "Temperature", 87)]);
+            Assert(history.CurrentValue("cpu", now) == 87);
+            Assert(history.CurrentValue("cpu", now.AddSeconds(9)) == null);
+            Assert(history.Find("cpu")!.Points.Single().Value == 87);
+            history.Add(now.AddMinutes(1), [new("cpu", "CPU", "Package", "Temperature", 52)]);
+            Assert(history.CurrentValue("cpu", now.AddMinutes(1)) == 52);
+            history.Clear();
+            Assert(history.CurrentValue("cpu", now.AddMinutes(1)) == null);
+        });
+        check("A new sustained overheat during cooldown alerts once the cooldown expires", () =>
+        {
+            var alerts = new SensorAlertPolicy();
+            var now = DateTimeOffset.UtcNow;
+            Assert(alerts.Observe("cpu", 94, 90, now));
+            Assert(!alerts.Observe("cpu", 75, 90, now.AddMinutes(1)));
+            Assert(!alerts.Observe("cpu", 95, 90, now.AddMinutes(2)));
+            Assert(alerts.Observe("cpu", 96, 90, now.AddMinutes(5)));
+            Assert(!alerts.Observe("cpu", 96, 90, now.AddMinutes(10)));
+            alerts.Reset("cpu");
+            Assert(alerts.Observe("cpu", 96, 95, now.AddMinutes(10)));
+        });
+        check("The sensor alert limit never drops a different saved threshold", () =>
+        {
+            var alerts = Enumerable.Range(0, SensorAlertPolicy.MaximumAlerts).Select(i => new SensorAlert($"s{i}", i)).ToArray();
+            Assert(SensorAlertPolicy.Configure(alerts, "new", null).SequenceEqual(alerts));
+            var edited = SensorAlertPolicy.Configure(alerts, "s0", 75);
+            Assert(edited.Length == alerts.Length && edited.Single(a => a.SensorId == "s0").Above == 75);
+            Assert(SensorAlertPolicy.Configure(edited, "s0", null).SequenceEqual(alerts.Skip(1)));
+            try { SensorAlertPolicy.Configure(alerts, "new", 75); throw new Exception("Limit ignored"); }
+            catch (ArgumentException) { }
+        });
         check("PC brief lists processor, memory, real graphics and Windows without private rows", () =>
         {
             var section = new PcSection("summary", "Обзор", DateTimeOffset.UtcNow, [
@@ -35,6 +70,19 @@ internal static class SimpleToolsTests
             }
             Assert(ShutdownTimerPolicy.TaskXml(new(DateTimeOffset.UtcNow, TimerAction.Sleep), exe, sid).Contains(@"WindowsPowerShell\v1.0\powershell.exe"));
             Assert(ShutdownTimerPolicy.TaskXml(new(DateTimeOffset.UtcNow, TimerAction.Restart), exe, sid).Contains("/r /t 0"));
+        });
+        check("Space scan counts entries, excluding end-of-directory markers", () =>
+        {
+            var folder = Directory.CreateTempSubdirectory("x2-space-");
+            try
+            {
+                var child = folder.CreateSubdirectory("child");
+                File.WriteAllText(Path.Combine(child.FullName, "note"), "abc");
+                var scan = SpaceAnalyzer.Scan(folder.FullName, null, CancellationToken.None, maximumEntries: 2);
+                Assert(!scan.Partial && scan.Files == 1 && scan.Bytes == 3);
+                Assert(SpaceAnalyzer.Scan(folder.FullName, null, CancellationToken.None, maximumEntries: 1).Partial);
+            }
+            finally { folder.Delete(true); }
         });
         check("Disk cleanup removes only old files below its folder and keeps links and the folder itself", () =>
         {
@@ -68,10 +116,15 @@ internal static class SimpleToolsTests
                         var linkedTarget = target with { Root = linkedRoot };
                         Assert(DiskCleanup.Measure(linkedTarget, DateTimeOffset.UtcNow, CancellationToken.None).Files == 0);
                         Assert(DiskCleanup.Clean(linkedTarget, DateTimeOffset.UtcNow, CancellationToken.None) == 0);
+                        try { SpaceAnalyzer.Scan(linkedRoot, null, CancellationToken.None); throw new Exception("Linked path accepted"); }
+                        catch (ArgumentException) { }
                     }
                     Assert(File.Exists(kept) && File.Exists(nested));
                 }
                 Assert(DiskCleanup.Measure(target with { Root = "relative" }, DateTimeOffset.UtcNow, CancellationToken.None).Files == 0);
+                Assert(DiskCleanup.Measure(target with { Root = Path.GetPathRoot(root)! }, DateTimeOffset.UtcNow, new CancellationToken(true)).Files == 0);
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                Assert(DiskCleanup.Measure(target with { Root = profile }, DateTimeOffset.UtcNow, new CancellationToken(true)).Files == 0);
             }
             finally
             {

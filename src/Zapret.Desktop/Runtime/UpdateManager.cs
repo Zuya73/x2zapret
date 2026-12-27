@@ -8,7 +8,8 @@ public sealed class UpdateManager
     private static readonly HttpClient Http = CreateClient();
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        // Bound the release list while it is buffered. Installers use ResponseHeadersRead and stream separately.
+        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 8_000_000 };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("x2zapret/" + UpdateManifest.CurrentVersion.ToString(3));
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
@@ -23,7 +24,6 @@ public sealed class UpdateManager
             using var response = await Http.GetAsync(UpdateManifest.ApiUrl, timeout.Token);
             response.EnsureSuccessStatusCode();
             string json = await response.Content.ReadAsStringAsync(timeout.Token);
-            if (json.Length > 8_000_000) throw new InvalidDataException("Получен слишком большой ответ GitHub.");
             return UpdateManifest.Parse(json, UpdateManifest.CurrentVersion);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

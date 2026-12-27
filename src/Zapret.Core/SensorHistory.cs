@@ -15,6 +15,7 @@ public sealed class SensorHistory
         internal HardwareReading Reading { get; } = reading;
         internal Queue<SensorPoint> Points { get; } = new();
         internal DateTimeOffset LastAt { get; set; } = DateTimeOffset.MinValue;
+        internal double LastValue { get; set; }
     }
     private readonly Dictionary<string, State> series = new();
     public const int MaxPoints = 1800;
@@ -24,6 +25,10 @@ public sealed class SensorHistory
         x.Reading.Device, x.Reading.Name, x.Reading.Kind, [])).OrderBy(x => x.Device).ThenBy(x => x.Name).ToArray();
     public SensorSeries? Find(string id) => series.TryGetValue(id, out var x) ? new(x.Reading.Id, x.Reading.Device,
         x.Reading.Name, x.Reading.Kind, x.Points.ToArray()) : null;
+    // Keep historical samples on the graph, but do not present a disconnected sensor as live.
+    public static readonly TimeSpan SampleGap = TimeSpan.FromSeconds(8);
+    public double? CurrentValue(string id, DateTimeOffset now) =>
+        series.TryGetValue(id, out var item) && now >= item.LastAt && now - item.LastAt <= SampleGap ? item.LastValue : null;
     public void Add(DateTimeOffset at, IEnumerable<HardwareReading> readings)
     {
         foreach (var key in series.Where(x => at - x.Value.LastAt > TimeSpan.FromHours(1)).Select(x => x.Key).ToArray()) series.Remove(key);
@@ -39,6 +44,7 @@ public sealed class SensorHistory
             }
             if (item.LastAt >= at) continue;
             item.LastAt = at;
+            item.LastValue = value;
             item.Points.Enqueue(new(at, value));
             while (item.Points.Count > MaxPoints || item.Points.TryPeek(out var first) && at - first.At > TimeSpan.FromHours(1)) item.Points.Dequeue();
         }
@@ -57,6 +63,17 @@ public sealed class SensorHistory
 
 public sealed class SensorAlertPolicy
 {
+    public const int MaximumAlerts = 50;
+    public static SensorAlert[] Configure(IEnumerable<SensorAlert> alerts, string id, double? threshold)
+    {
+        var remaining = alerts.Where(a => a.SensorId != id).ToList();
+        if (threshold is not double value) return remaining.ToArray();
+        if (remaining.Count >= MaximumAlerts)
+            throw new ArgumentException($"Можно настроить до {MaximumAlerts} предупреждений. Сначала отключите одно из них.");
+        remaining.Add(new(id, value));
+        return remaining.ToArray();
+    }
+
     private readonly Dictionary<string, bool> latched = new();
     private readonly Dictionary<string, DateTimeOffset> last = new();
     public bool Observe(string id, double value, double threshold, DateTimeOffset now)
@@ -64,8 +81,13 @@ public sealed class SensorAlertPolicy
         if (!double.IsFinite(value) || !double.IsFinite(threshold)) return false;
         if (value < threshold - Math.Max(0.1, Math.Abs(threshold) * .02)) { latched[id] = false; return false; }
         if (value < threshold || latched.GetValueOrDefault(id)) return false;
-        latched[id] = true;
         if (last.TryGetValue(id, out var previous) && now - previous < TimeSpan.FromMinutes(5)) return false;
+        latched[id] = true;
         last[id] = now; return true;
+    }
+    public void Reset(string id)
+    {
+        latched.Remove(id);
+        last.Remove(id);
     }
 }

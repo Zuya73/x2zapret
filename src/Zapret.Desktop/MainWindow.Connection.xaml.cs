@@ -129,6 +129,6 @@ public partial class MainWindow
                     if (completedNormally) File.Delete(paths.Recovery);
                 }
             }
-        }, "Восстановление подключения…");
+        }, "Восстановление подключения…", writesSettings: true);
     }
 }

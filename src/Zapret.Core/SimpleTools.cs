@@ -112,6 +112,7 @@ public static class DiskCleanup
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
             foreach (var entry in entries)
             {
+                token.ThrowIfCancellationRequested();
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
                 if (entry is DirectoryInfo child) pending.Push(child);
                 else if (entry is FileInfo file && file.LastWriteTimeUtc < cutoff) yield return file;
@@ -125,11 +126,27 @@ public static class DiskCleanup
         try
         {
             var root = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
-            for (DirectoryInfo? folder = root; folder != null; folder = folder.Parent)
-                if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+            if (root.Parent == null || ContainsProtectedFolder(root.FullName) || SpaceAnalyzer.HasLinkedAncestorOrSelf(root)) return null;
             return root;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    // TEMP can be misconfigured or fall back to the user profile or Windows directory.
+    // Never recurse through those locations or their parents as a temporary folder.
+    private static bool ContainsProtectedFolder(string root)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var folder in new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.DesktopDirectory,
+            Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.ApplicationData,
+            Environment.SpecialFolder.Windows, Environment.SpecialFolder.System, Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData })
+        {
+            string path = Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
+            if (string.Equals(path, root, comparison) || path.StartsWith(root + Path.DirectorySeparatorChar, comparison))
+                return true;
+        }
+        return false;
     }
 
     private static void RemoveEmptyParents(DirectoryInfo? folder, DirectoryInfo root, CancellationToken token)

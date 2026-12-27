@@ -48,6 +48,17 @@ internal static class DiskBenchmarkTests
             Throws(() => DiskBenchmarkPolicy.Parse(Xml(1, 0, 1).Replace("<WriteCount>0", "<WriteCount>1"), DiskBenchmarkCase.All[0], false, 1, File));
             Throws(() => DiskBenchmarkPolicy.Parse(Xml(1, 0, 1).Replace("<ReadBytes>1048576", "<ReadBytes>1"), DiskBenchmarkCase.All[0], false, 1, File));
         });
+        check("DiskSpd accepts decimal percentiles and marks incomplete P95 results as unavailable", () =>
+        {
+            var xml = Xml(1, 1, 1).Replace(">95<", ">95.000<");
+            var item = DiskBenchmarkPolicy.Parse(xml, DiskBenchmarkCase.All[0], false, 1, File);
+            Equal(.8, item.P95LatencyMs!.Value);
+            var missing = item with { Pass = 2, P95LatencyMs = null };
+            Assert(DiskBenchmarkPolicy.Aggregate([item, missing])!.P95LatencyMs == null);
+            var report = new DiskBenchmarkReport(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, @"D:\",
+                DiskBenchmarkOptions.Quick with { Repeats = 2 }, "Completed", [item, missing], "", "");
+            Assert(DiskBenchmarkPolicy.Export(report).Contains("P95: нет данных"));
+        });
         check("DiskSpd XML parser rejects external entity documents", () =>
         {
             Throws(() => DiskBenchmarkPolicy.Parse("<!DOCTYPE Results [<!ENTITY e SYSTEM 'file:///etc/passwd'>]>" + Xml(1, 0, 1), DiskBenchmarkCase.All[0], false, 1, File));

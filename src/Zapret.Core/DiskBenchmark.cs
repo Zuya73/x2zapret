@@ -86,7 +86,9 @@ public static class DiskBenchmarkPolicy
         if (count == 0 || bytes != checked(count * (ulong)profile.BlockBytes)) throw new InvalidDataException("Не получено корректных завершённых чтений или записей. Результат не используется; повторите проверку.");
         var latency = span.Element("Latency") ?? throw new InvalidDataException("Инструмент проверки диска не сообщил время ответа. Повторите проверку.");
         double avg = Number(latency.Element(write ? "AverageWriteMilliseconds" : "AverageReadMilliseconds"));
-        var p95 = latency.Elements("Bucket").FirstOrDefault(b => (string?)b.Element("Percentile") == "95")?.Element(write ? "WriteMilliseconds" : "ReadMilliseconds");
+        var p95 = latency.Elements("Bucket").FirstOrDefault(b =>
+            double.TryParse(b.Element("Percentile")?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double percentile) &&
+            percentile == 95)?.Element(write ? "WriteMilliseconds" : "ReadMilliseconds");
         return new(profile.Id, write, pass, bytes, count, seconds, avg, p95 == null ? null : Number(p95));
     }
     private static double Number(XElement? element)
@@ -109,7 +111,7 @@ public static class DiskBenchmarkPolicy
         foreach (var row in data) { bytes = checked(bytes + row.Bytes); count = checked(count + row.Operations); }
         return new(data[0].CaseId, data[0].Write, data.Length, bytes, count, data.Sum(x => x.Seconds),
             data.Sum(x => x.AverageLatencyMs * x.Operations) / count,
-            data.Any(x => x.P95LatencyMs.HasValue) ? data.Max(x => x.P95LatencyMs) : null);
+            data.All(x => x.P95LatencyMs.HasValue) ? data.Max(x => x.P95LatencyMs) : null);
     }
     public static string Export(DiskBenchmarkReport report)
     {
@@ -126,7 +128,8 @@ public static class DiskBenchmarkPolicy
             {
                 var item = Aggregate(report.Measurements.Where(x => x.CaseId == profile.Id && x.Write == write));
                 if (item == null) continue;
-                text.AppendLine(FormattableString.Invariant($"{profile.Description} ({profile.Label}) | {(write ? "Запись" : "Чтение")}: {item.MegabytesPerSecond:0.##} МБ/с; {item.Iops:0.##} операций/с (IOPS); среднее время операции: {item.AverageLatencyMs:0.###} мс; P95: {item.P95LatencyMs:0.###} мс; проходов выполнено {item.Pass}/{report.Options.Repeats}"));
+                string p95 = item.P95LatencyMs is double value ? FormattableString.Invariant($"{value:0.###} мс") : "нет данных";
+                text.AppendLine(FormattableString.Invariant($"{profile.Description} ({profile.Label}) | {(write ? "Запись" : "Чтение")}: {item.MegabytesPerSecond:0.##} МБ/с; {item.Iops:0.##} операций/с (IOPS); среднее время операции: {item.AverageLatencyMs:0.###} мс; P95: {p95}; проходов выполнено {item.Pass}/{report.Options.Repeats}"));
             }
         if (report.Error.Length > 0) text.AppendLine("Ошибка: " + report.Error);
         if (report.CleanupNote.Length > 0) text.AppendLine("Очистка: " + report.CleanupNote);
