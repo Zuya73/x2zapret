@@ -40,7 +40,7 @@ impl App {
         }
     }
     pub(super) fn rows(&self) -> usize {
-        ((self.h - if self.page == "Tools" { 241 } else { 173 }) / 51).max(1) as usize
+        ((self.h - if self.page == "Tools" { 274 } else { 205 }) / 51).max(1) as usize
     }
     fn input_box(&self) -> Option<Area> {
         let x = self.side() + 32;
@@ -57,7 +57,8 @@ impl App {
         let y = match self.page {
             "Logs" | "notifications" => 192,
             "lists" => 183,
-            "Tests" | "Diagnostics" => 194,
+            "Tests" => 194,
+            "Diagnostics" => 235,
             id if catalog::module(id).is_some() => {
                 200 + 42 * self.actions().len().div_ceil(3) as i32
             }
@@ -103,7 +104,9 @@ impl App {
         if let Some(job) = &self.job {
             return maintenance::progress().unwrap_or_else(|| format!("{}…", job.label));
         }
-        if self.active.is_some() {
+        if self.background {
+            "Фоновая служба".into()
+        } else if self.active.is_some() {
             "Обход включён".into()
         } else {
             "Готов к работе".into()
@@ -126,6 +129,10 @@ impl App {
         self.icons = Some(res);
     }
     fn connect(&self, c: &mut Canvas, a: Area) {
+        if self.background {
+            c.button(a, "Управление службой", Cmd::Page("Diagnostics"), true);
+            return;
+        }
         let on = self.active.is_some();
         c.button(
             a,
@@ -582,7 +589,7 @@ impl App {
                 } else if self.page == "Tests" {
                     "Для автоподбора нужны права администратора и отключённый обход. Проверьте рекомендацию в отчёте и выберите профиль вручную."
                 } else {
-                    "Проверка комплекта файлов и доступности сервисов."
+                    "Служба запускает текущий профиль при загрузке Windows и работает после выхода. Для смены профиля отключите её. Требуются права администратора."
                 };
                 c.text(Area(x, 72, width, 64), hint, 13, muted, 4);
                 for (i, (key, label, _)) in self.actions().into_iter().enumerate() {

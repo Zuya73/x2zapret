@@ -377,6 +377,8 @@ pub fn start() -> Fallible<()> {
             tray: false,
             engine: Arc::default(),
             active: None,
+            background: !testing && connection::background_running(),
+            edited_list: None,
             page: "Home",
             category: "",
             offset: 0,
@@ -399,6 +401,47 @@ pub fn start() -> Fallible<()> {
         };
         app.arrange();
         if testing {
+            APP.with(|cell| *cell.borrow_mut() = Some(app));
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            UpdateWindow(hwnd);
+            let click = |id: &str| -> Fallible<()> {
+                let target = APP
+                    .with(|cell| {
+                        cell.borrow()
+                            .as_ref()
+                            .unwrap()
+                            .hits
+                            .iter()
+                            .find_map(|(area, cmd)| {
+                                if matches!(cmd,Cmd::Page(p) if *p==id) {
+                                    Some(*area)
+                                } else {
+                                    None
+                                }
+                            })
+                    })
+                    .ok_or_else(|| format!("Нет перехода к {id}"))?;
+                let x = target.0 + target.2 / 2;
+                let y = target.1 + target.3 / 2;
+                SendMessageW(hwnd, WM_LBUTTONUP, 0, ((y << 16) | x) as isize);
+                UpdateWindow(hwnd);
+                if !APP.with(|cell| cell.borrow().as_ref().unwrap().page == id) {
+                    return Err(format!("Не открыта страница {id}"));
+                }
+                Ok(())
+            };
+            click("Tools")?;
+            set(field, "джиттер");
+            UpdateWindow(hwnd);
+            if !APP.with(|cell| cell.borrow().as_ref().unwrap().query == "джиттер") {
+                return Err("Нет события поиска".into());
+            }
+            click("stability")?;
+            click("Home")?;
+            for (id, _, _) in NAV {
+                click(id)?
+            }
+            let mut app = APP.with(|cell| cell.borrow_mut().take().unwrap());
             let result = app.smoke(&root);
             DestroyWindow(hwnd);
             return result;

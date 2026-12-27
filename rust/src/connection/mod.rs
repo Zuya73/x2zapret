@@ -7,6 +7,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path, sync::OnceLock};
 #[cfg(windows)]
+mod service;
+#[cfg(windows)]
+pub use service::background_running;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::{Engine, check_running, run};
@@ -79,9 +83,12 @@ pub fn verify(bundle: &Path) -> Fallible<usize> {
 }
 
 pub fn prepare(ctx: &Context, opts: &Value) -> Fallible<()> {
+    prepare_into(ctx, opts, &ctx.data)
+}
+fn prepare_into(ctx: &Context, opts: &Value, root: &Path) -> Fallible<()> {
     verify(&ctx.bundle)?;
-    let bin = ctx.data.join("engine");
-    let lists = ctx.data.join("runtime-lists");
+    let bin = root.join("engine");
+    let lists = root.join("runtime-lists");
     let manifest = hashes();
     for (name, expected) in &manifest {
         let src = match name.as_str() {

@@ -250,7 +250,12 @@ fn auto(engine: &mut Engine, ctx: &Context, opts: &Value, count: usize) -> Repor
 }
 pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
     let opts = settings::load(&ctx.data)?;
-    if !ctx.confirmed && !matches!(key, "check" | "verify" | "result" | "watch") {
+    if !ctx.confirmed
+        && !matches!(
+            key,
+            "check" | "verify" | "result" | "watch" | "service-status"
+        )
+    {
         return Err("Требуется подтверждение".into());
     }
     match key {
@@ -270,6 +275,7 @@ pub fn run(engine: &mut Engine, key: &str, ctx: &Context) -> Report {
         }
         "check" => Ok(services().2),
         "watch" => watch(engine, ctx, &opts),
+        "service-status" | "service-on" | "service-off" => super::service::run(ctx, key, &opts),
         "verify" => Ok(format!(
             "Проверено файлов движка: {}. Профилей: {}.\n{}",
             verify(&ctx.bundle)?,

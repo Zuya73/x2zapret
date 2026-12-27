@@ -104,6 +104,8 @@ struct App {
     layout: Layout,
     engine: Arc<Mutex<Engine>>,
     active: Option<String>,
+    background: bool,
+    edited_list: Option<String>,
     page: &'static str,
     category: &'static str,
     offset: usize,
@@ -177,6 +179,9 @@ impl App {
             ],
             "Diagnostics" => vec![
                 ("verify", "Проверить файлы", false),
+                ("service-status", "Состояние службы", false),
+                ("service-on", "Включить фоновую службу", true),
+                ("service-off", "Удалить фоновую службу", true),
                 ("check", "Discord и YouTube", false),
             ],
             _ => vec![],
@@ -229,7 +234,16 @@ impl App {
             get(self.field)
         };
         if confirm {
-            let msg = format!("{label}?\n\n{}\n\n{}", self.title(), input);
+            let details = match key {
+                "service-on" => {
+                    "Windows будет запускать сетевой модуль при загрузке компьютера от имени системы. Он продолжит работу после выхода из приложения. Для отключения выберите «Удалить фоновую службу»."
+                }
+                "service-off" => {
+                    "Служба Rust будет остановлена и удалена вместе с её копией движка. Пользовательские настройки останутся на месте."
+                }
+                _ => &input,
+            };
+            let msg = format!("{label}?\n\n{}\n\n{}", self.title(), details);
             if unsafe {
                 MessageBoxW(
                     self.hwnd,
@@ -294,6 +308,9 @@ impl App {
                 .worker
                 .join()
                 .unwrap_or_else(|_| Err("Рабочий поток завершился с ошибкой".into()));
+            if job.id == "Diagnostics" {
+                self.background = connection::background_running();
+            }
             let bad = result.is_err();
             let msg = result.unwrap_or_else(|e| format!("Ошибка · {e}"));
             if !msg.is_empty() {
@@ -372,6 +389,11 @@ impl App {
             _ => self.results.get(self.page).cloned().unwrap_or_default(),
         };
         set(self.report, &text);
+        self.edited_list = if self.page == "lists" {
+            Some(get(self.report))
+        } else {
+            None
+        };
     }
     fn goto(&mut self, id: &'static str) {
         let compact = self.page == "compact";
@@ -414,7 +436,7 @@ impl App {
                 self.offset = 0
             }
             Cmd::Profile(i) => {
-                if self.active.is_some() {
+                if self.active.is_some() || self.background {
                     return Err("Сначала отключите текущий профиль".into());
                 }
                 self.update("strategyId", json!(connection::profiles()[i].id))?;
@@ -545,6 +567,9 @@ impl App {
                         json!(ports),
                     )?;
                 }
+                if self.page == "lists" {
+                    self.edited_list = Some(get(self.report));
+                }
                 self.say(
                     false,
                     "Сохранено. Изменения вступят в силу при следующем подключении.".into(),
@@ -573,6 +598,22 @@ impl App {
         Ok(())
     }
     fn click(&mut self, cmd: Cmd) {
+        if matches!(cmd, Cmd::Page(_) | Cmd::Compact | Cmd::List(_) | Cmd::Exit)
+            && self
+                .edited_list
+                .as_ref()
+                .is_some_and(|s| *s != get(self.report))
+            && unsafe {
+                MessageBoxW(
+                    self.hwnd,
+                    wide("Закрыть список без сохранения изменений?").as_ptr(),
+                    wide("Изменения списка").as_ptr(),
+                    MB_YESNO | MB_DEFBUTTON2,
+                )
+            } != IDYES
+        {
+            return;
+        }
         if let Err(e) = self.handle(cmd) {
             self.say(true, e);
         }
