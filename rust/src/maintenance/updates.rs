@@ -81,7 +81,7 @@ impl Preferences {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Copy)]
-struct Version([u32; 3], u8, u32);
+struct Version([u32; 3], u8, Option<u32>);
 fn number(text: &str) -> Option<u32> {
     if text.is_empty()
         || (text.len() > 1 && text.starts_with('0'))
@@ -102,7 +102,11 @@ fn version(text: &str) -> Option<Version> {
     if parts.next().is_some() || text.ends_with('-') {
         return None;
     }
-    let (kind, seq) = suffix.split_once('.').unwrap_or((suffix, "0"));
+    // A bare prerelease sorts before its first numbered build, even .0.
+    let (kind, seq) = match suffix.split_once('.') {
+        Some((kind, seq)) => (kind, Some(number(seq)?)),
+        None => (suffix, None),
+    };
     let rank = match kind {
         "" if suffix.is_empty() => 3,
         "rc" => 2,
@@ -110,7 +114,7 @@ fn version(text: &str) -> Option<Version> {
         "preview" => 0,
         _ => return None,
     };
-    Some(Version(digits, rank, number(seq)?))
+    Some(Version(digits, rank, seq))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -603,6 +607,14 @@ mod tests {
                 .is_none()
         );
     }
+    #[test]
+    fn first_numbered_prerelease_updates_a_bare_prerelease() {
+        let feed = serde_json::to_vec(&[release("1.2.3-beta.0"), release("1.2.3-beta")]).unwrap();
+        let check = |current| select(&feed, current, "check", "", true).unwrap();
+        assert_eq!(check("1.2.3-beta").unwrap().version, "1.2.3-beta.0");
+        assert!(check("1.2.3-beta.0").is_none());
+    }
+
     #[test]
     fn only_exactly_matching_versions_are_eligible_for_repair() {
         for invalid in [
