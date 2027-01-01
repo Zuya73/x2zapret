@@ -158,8 +158,8 @@ fn prepare(ctx: &Context, mut next: Snapshot, current: &Snapshot) -> ResultOf<(S
     if let Some(id) = next.settings["strategyId"].as_str() {
         let catalog = files::read(&ctx.bundle.join("resources/catalogs/strategies.json"))?
             .ok_or("Не найден каталог профилей.")?;
-        let profiles: Vec<Value> =
-            serde_json::from_slice(&catalog).map_err(|_| "Не удалось прочитать профили.")?;
+        let profiles: Vec<Value> = serde_json::from_str(files::text(&catalog)?)
+            .map_err(|_| "Не удалось прочитать профили.")?;
         if !profiles.iter().any(|v| v["id"] == id) {
             if !profiles.iter().any(|v| v["id"] == "general") {
                 return Err("Нет совместимого профиля.".into());
@@ -219,10 +219,30 @@ fn describe(current: &Snapshot, next: &Snapshot) -> String {
                 if v.is_null() {
                     "по умолчанию".into()
                 } else {
-                    v.to_string().chars().take(100).collect::<String>()
+                    v.to_string()
                 }
             };
-            lines.push(format!("{}: {} → {}", key, display(old), display(new)));
+            let (old, new) = (display(old), display(new));
+            // Long port lists or sensor rules can share the entire first preview.
+            let common = old
+                .chars()
+                .zip(new.chars())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let start = if common >= 100 { common - 40 } else { 0 };
+            let preview = |value: &str| {
+                let mut chars = value.chars().skip(start);
+                let mut text = String::new();
+                if start > 0 {
+                    text.push('…');
+                }
+                text.extend(chars.by_ref().take(100));
+                if chars.next().is_some() {
+                    text.push('…');
+                }
+                text
+            };
+            lines.push(format!("{}: {} → {}", key, preview(&old), preview(&new)));
         }
     }
     for (i, label) in LABELS.iter().enumerate() {

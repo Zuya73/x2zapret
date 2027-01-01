@@ -266,6 +266,42 @@ fn failed_safety_snapshot_blocks_restore_instead_of_discarding_current_files() {
 }
 
 #[test]
+fn compare_and_restore_accept_utf8_bom_in_the_profile_catalog() {
+    let ctx = temp();
+    let name = backup::before_update(&ctx).unwrap();
+    fs::write(
+        ctx.bundle.join("resources/catalogs/strategies.json"),
+        "\u{feff}[{\"id\":\"general\"}]",
+    )
+    .unwrap();
+    fs::write(ctx.data.join("settings.json"), br#"{"theme":"Light"}"#).unwrap();
+    let diff = backup::run("compare", &name, &ctx).unwrap();
+    assert!(diff.contains("Light") && diff.contains("Dark"));
+    backup::run("restore", &name, &ctx).unwrap();
+    assert_eq!(backup::settings(&ctx).unwrap()["strategyId"], "general");
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn compare_shows_changes_after_a_long_shared_sensor_prefix() {
+    let ctx = temp();
+    let set_threshold = |value| {
+        let settings = json!({"sensorAlerts": [
+            {"sensorId": "Датчик".repeat(20), "above": 40},
+            {"sensorId": "CPU", "above": value}
+        ]});
+        fs::write(ctx.data.join("settings.json"), settings.to_string()).unwrap();
+    };
+    set_threshold(85);
+    let name = backup::before_update(&ctx).unwrap();
+    set_threshold(92);
+    let diff = backup::run("compare", &name, &ctx).unwrap();
+    let (old, new) = diff.split_once(" → ").unwrap();
+    assert!(old.contains(r#""above":92"#) && new.contains(r#""above":85"#));
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn incompatible_profile_or_missing_bin_prevents_partial_restore() {
     let ctx = temp();
     let settings = ctx.data.join("settings.json");
