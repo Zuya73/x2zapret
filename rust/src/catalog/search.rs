@@ -84,6 +84,11 @@ impl Row {
     }
 
     fn rank(&self, query: &str, words: &[(&str, String)], pass: u8) -> Option<usize> {
+        // A recovered shortcut must keep the same primary result as direct input.
+        let query = match words {
+            [(_, other)] if pass > 0 => other.as_str(),
+            _ => query,
+        };
         if self.title == query {
             return Some(0);
         }
@@ -237,6 +242,18 @@ mod tests {
         assert_eq!(ids("spd"), ["pc"]);
         assert_eq!(ids("frametime"), ["session"]);
         assert!(!ids("ram fps").contains(&"session"));
+    }
+    #[test]
+    fn wrong_layout_preserves_shortcut_ranking() {
+        let stars = ["health", "gpu-test"].map(String::from);
+        let ids = |q: &str| {
+            search(q, "", &stars)
+                .into_iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("ыыв"), ids("ssd"));
+        assert_eq!(ids("азы"), ids("fps"));
     }
     #[test]
     fn layout_aliases_and_fallback() {

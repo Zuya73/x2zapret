@@ -514,6 +514,10 @@ impl App {
                         return Err("Укажите порты от 1 до 65535 через запятую или диапазон".into());
                     }
                     self.update(self.port_key(), json!(ports))?;
+                    // The settings writer trims spaces around comma-separated ranges.
+                    if self.port_value() != ports {
+                        set(self.field, self.port_value());
+                    }
                 } else {
                     return Err("На этой странице нет редактора".into());
                 }

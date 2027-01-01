@@ -95,11 +95,7 @@ impl App {
             .iter()
             .position(|&e| e == id)
             .ok_or("Не найдена категория инструмента")?;
-        if self.page != id {
-            self.open_page(id);
-        }
-        self.remember(id);
-        self.tools_return = Some(Selection {
+        self.open_selection(Selection {
             category: entry.category,
             index,
             items,
@@ -107,12 +103,28 @@ impl App {
         });
         Ok(())
     }
+    fn open_selection(&mut self, view: Selection) {
+        let id = view.items[view.index];
+        if self.page != id {
+            self.navigate(id);
+        }
+        self.remember(id);
+        self.tools_return = Some(view);
+    }
     fn remember(&mut self, id: &'static str) {
         self.nav.recent.retain(|entry| entry != id);
         self.nav.recent.insert(0, id.into());
         self.nav.recent.truncate(12);
     }
     pub(super) fn open_page(&mut self, id: &'static str) {
+        let recent =
+            catalog::module(id).is_some() || (self.page == "Tools" && catalog::find(id).is_some());
+        self.navigate(id);
+        if recent {
+            self.remember(id);
+        }
+    }
+    fn navigate(&mut self, id: &'static str) {
         if self.page == "Tools"
             && catalog::find(id).is_some()
             && let Some(i) = self.tool_items().iter().position(|e| e.id == id)
@@ -128,12 +140,7 @@ impl App {
             push(&mut self.nav.back, visit);
             self.nav.next.clear();
         }
-        let recent =
-            catalog::module(id).is_some() || (self.page == "Tools" && catalog::find(id).is_some());
         self.goto(id);
-        if recent {
-            self.remember(id);
-        }
     }
     pub(super) fn history_available(&self, dir: i32) -> bool {
         if dir < 0 {
@@ -196,8 +203,7 @@ impl App {
         };
         if let Some(mut view) = self.tools_return.clone() {
             view.index = n;
-            self.open_page(view.items[n]);
-            self.tools_return = Some(view);
+            self.open_selection(view);
         }
     }
     pub(super) fn sibling_controls(&self, c: &mut Canvas, right: i32, y: i32) -> i32 {

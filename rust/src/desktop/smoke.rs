@@ -200,6 +200,15 @@ impl App {
                 return Err(format!("Недавние · {key}"));
             }
         }
+        self.open_catalog("История");
+        let history = self.tool_items();
+        self.handle(Cmd::Page(history[0].id))?;
+        self.handle(Cmd::Adjacent(1))?;
+        if self.page != history[1].id
+            || self.nav.recent.first().map(String::as_str) != Some(self.page)
+        {
+            return Err("Недавние · переход между страницами истории".into());
+        }
         self.handle(Cmd::Search)?;
         if self.count() != tools.len() || !self.category.is_empty() {
             return Err("Не сброшены недавние".into());
@@ -493,8 +502,11 @@ impl App {
         if !self.unsaved() || self.handle(Cmd::Save).is_ok() {
             return Err("Проверка портов".into());
         }
-        set(self.field, "443,1000-1100");
+        set(self.field, "443, 1000-1100");
         self.handle(Cmd::Save)?;
+        if self.unsaved() || get(self.field) != "443,1000-1100" {
+            return Err("После сохранения портов остались несохранённые изменения".into());
+        }
         self.handle(Cmd::List(1))?;
         self.handle(Cmd::List(0))?;
         if self.unsaved() || get(self.field) != "443,1000-1100" {
