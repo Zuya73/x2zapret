@@ -251,13 +251,15 @@ fn stamp() -> u128 {
         .as_millis()
 }
 fn filtered(s: &str, search: &str) -> String {
+    const LIMIT: usize = 2500;
     let needle = search.to_lowercase();
-    let out = s
+    let mut matches = s
         .lines()
-        .filter(|l| l.to_lowercase().contains(&needle))
-        .take(2500)
-        .collect::<Vec<_>>()
-        .join("\n");
+        .filter(|l| needle.is_empty() || l.to_lowercase().contains(&needle));
+    let mut out = matches.by_ref().take(LIMIT).collect::<Vec<_>>().join("\n");
+    if matches.next().is_some() {
+        out.push_str(&format!("\nПоказаны только первые {LIMIT} строк."));
+    }
     if out.trim().is_empty() {
         "Совпадений нет.".into()
     } else {
@@ -268,6 +270,19 @@ fn filtered(s: &str, search: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn report_warns_only_when_matching_lines_are_omitted() {
+        let mut input = "Строка\n".repeat(2500);
+        input.push_str("Другое\n");
+        let exact = filtered(&input, "строка");
+        assert_eq!(exact.lines().count(), 2500);
+        assert!(exact.ends_with("Строка"));
+        input.push_str("Строка 2501\n");
+        let partial = filtered(&input, "строка");
+        assert!(partial.starts_with(&exact));
+        assert!(partial.ends_with("Показаны только первые 2500 строк."));
+        assert_eq!(filtered(&input, "2501"), "Строка 2501");
+    }
     #[test]
     fn leftovers_validation_reaches_the_correct_handler() {
         let ctx = Context {

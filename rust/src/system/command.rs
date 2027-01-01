@@ -60,11 +60,16 @@ fn oem(data: &[u8]) -> Option<String> {
     (len > 0).then(|| String::from_utf16_lossy(&wide[..len as usize]))
 }
 fn decode(data: Vec<u8>) -> String {
-    if data.starts_with(&[255, 254]) || data.get(1) == Some(&0) {
+    // Localized UTF-16LE output can start with non-ASCII text. A space or
+    // line break later in the report still has a zero high byte.
+    let (pairs, _) = data.as_chunks::<2>();
+    if data.starts_with(&[255, 254])
+        || pairs
+            .iter()
+            .any(|&[lo, hi]| hi == 0 && (lo.is_ascii_graphic() || lo.is_ascii_whitespace()))
+    {
         String::from_utf16_lossy(
-            &data
-                .as_chunks::<2>()
-                .0
+            &pairs
                 .iter()
                 .copied()
                 .map(u16::from_le_bytes)
@@ -185,6 +190,11 @@ fn command_output_encodings() {
         .collect();
     assert_eq!(decode(utf16), "Проверка");
     assert_eq!(decode("\u{feff}Тест\r\n".as_bytes().to_vec()), "Тест");
+    for text in ["Проверка диска\r\n", "完了\r\n", "OK\r\n"] {
+        let raw = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode(raw), text.trim());
+        assert_eq!(decode(text.as_bytes().to_vec()), text.trim());
+    }
 }
 
 // Parse only. No script is executed, including those for shutdown, the registry and repairs.
