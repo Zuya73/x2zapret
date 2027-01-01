@@ -7,6 +7,34 @@ fn fold(text: &str) -> String {
         .replace(['-', '‑', '–', '—'], "")
 }
 
+// A mixed token such as СPU or мышкa may contain lookalikes copied from
+// another alphabet. Leave complete Russian and English words alone.
+fn mixed_word(word: &str, index: &[Row]) -> Option<String> {
+    if word.is_ascii()
+        || !word.bytes().any(|b| b.is_ascii_alphabetic())
+        || !word.chars().any(|c| ('а'..='я').contains(&c))
+    {
+        return None;
+    }
+    const EN: &str = "abekmhopctyx";
+    const RU: &str = "авекмнорстух";
+    for (from, to) in [(RU, EN), (EN, RU)] {
+        let candidate: String = word
+            .chars()
+            .map(|c| {
+                from.chars()
+                    .zip(to.chars())
+                    .find_map(|(a, b)| (c == a).then_some(b))
+                    .unwrap_or(c)
+            })
+            .collect();
+        if index.iter().any(|row| row.contains(&candidate)) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn layout(text: &str) -> String {
     const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./";
     const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбю.";
@@ -179,7 +207,7 @@ pub fn search(query: &str, category: &str, stars: &[String]) -> Vec<&'static Ent
     for pass in 0..=2 {
         if pass == 1 {
             for (word, other) in &mut words {
-                *other = layout(word);
+                *other = mixed_word(word, index).unwrap_or_else(|| layout(word));
             }
         }
         for (entry, row) in ALL.iter().zip(index) {
@@ -254,6 +282,31 @@ mod tests {
         assert_eq!(ids("spd"), ["pc"]);
         assert_eq!(ids("frametime"), ["session"]);
         assert!(!ids("ram fps").contains(&"session"));
+    }
+    #[test]
+    fn mixed_alphabet_lookalikes_keep_shortcuts_and_filters() {
+        let stars = ["bench", "sensors", "gpu-test", "loadtest"].map(String::from);
+        let ids = |q: &str, category: &str| {
+            search(q, category, &stars)
+                .into_iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>()
+        };
+        for (typed, expected) in [
+            ("СPU", "CPU"),
+            ("RАМ", "RAM"),
+            ("FРS", "FPS"),
+            ("SМАRТ", "SMART"),
+            ("мышкa", "мышка"),
+            ("тeмпeрaтурa GРU", "температура GPU"),
+            ("TМ5", "TM5"),
+        ] {
+            assert!(!ids(expected, "").is_empty());
+            for category in ["", "Диагностика", "Избранное", "Сеть"] {
+                assert_eq!(ids(typed, category), ids(expected, category), "{typed}");
+            }
+        }
+        assert!(ids("TМ6", "").is_empty());
     }
     #[test]
     fn wrong_layout_preserves_shortcut_ranking() {
