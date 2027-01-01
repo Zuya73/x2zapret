@@ -342,6 +342,40 @@ fn checked_fixture(version: &str, settings: &str, lists: &str) -> String {
 }
 
 #[test]
+fn legacy_list_boms_do_not_reappear_as_changes_after_restore() {
+    let ctx = temp();
+    let dir = ctx.data.parent().unwrap();
+    let path = dir.join("legacy.json");
+    let archive = checked_fixture(
+        "0.2.24.0",
+        r#"{"startup":"Disabled"}"#,
+        r#"["\uFEFFexample.org\n","\uFEFF# note\n","\uFEFF192.0.2.1","\uFEFF"]"#,
+    );
+    fs::write(&path, archive).unwrap();
+    let imported = backup::run("import", path.to_str().unwrap(), &ctx).unwrap();
+    let name = imported.lines().last().unwrap();
+    let diff = backup::run("compare", name, &ctx).unwrap();
+    assert!(!diff.contains("example.org") && diff.contains("192.0.2.1"));
+    backup::run("restore", name, &ctx).unwrap();
+    for (file, expected) in
+        crate::settings::LISTS
+            .into_iter()
+            .zip(["example.org\n", "# note\n", "192.0.2.1", ""])
+    {
+        assert_eq!(
+            fs::read_to_string(ctx.data.join("lists").join(file)).unwrap(),
+            expected
+        );
+    }
+    assert!(
+        backup::run("compare", name, &ctx)
+            .unwrap()
+            .contains("совпадает")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn valid_checksum_does_not_override_invalid_version_or_schema() {
     let empty = r#"["","","",""]"#;
     let valid = r#"{"theme":"Dark"}"#;

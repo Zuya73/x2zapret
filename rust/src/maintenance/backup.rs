@@ -155,6 +155,13 @@ fn choose(ctx: &Context, input: &str) -> ResultOf<Snapshot> {
 
 fn prepare(ctx: &Context, mut next: Snapshot, current: &Snapshot) -> ResultOf<(Snapshot, String)> {
     let mut info = String::new();
+    // Legacy archives can embed a file's UTF-8 BOM in the list string.
+    // Match capture(), which reads local lists without that marker.
+    for list in &mut next.lists {
+        if list.starts_with('\u{feff}') {
+            list.remove(0);
+        }
+    }
     if let Some(id) = next.settings["strategyId"].as_str() {
         let catalog = files::read(&ctx.bundle.join("resources/catalogs/strategies.json"))?
             .ok_or("Не найден каталог профилей.")?;
