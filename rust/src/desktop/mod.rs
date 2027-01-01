@@ -137,6 +137,7 @@ struct App {
     active: Option<String>,
     background: bool,
     edited_list: Option<String>,
+    original_ports: String,
     has_report: bool,
     page: &'static str,
     category: &'static str,
@@ -264,8 +265,16 @@ impl App {
     }
     fn update(&mut self, key: &str, v: Value) -> Fallible<()> {
         settings::change(&self.data, key, v)?;
-        self.opts = settings::load(&self.data)?;
+        self.refresh_options(settings::load(&self.data)?);
         Ok(())
+    }
+    fn refresh_options(&mut self, opts: Value) {
+        // A restore can finish while a port tab is open. Refresh an untouched
+        // field, but never replace a draft or advance its conflict baseline.
+        self.opts = opts;
+        if self.page == "ports" && self.original_ports != self.port_value() && !self.unsaved() {
+            self.load_ports();
+        }
     }
     fn handle(&mut self, cmd: Cmd) -> Fallible<()> {
         if self.busy()
@@ -377,7 +386,7 @@ impl App {
                 if i != self.list {
                     self.list = i;
                     if self.page == "ports" {
-                        set(self.field, self.port_value());
+                        self.load_ports();
                     } else {
                         self.output();
                     }
@@ -509,14 +518,19 @@ impl App {
                         s.as_bytes(),
                     )?
                 } else if self.page == "ports" {
+                    self.refresh_options(settings::load(&self.data)?);
                     let ports = get(self.field);
                     if !settings::valid_ports(&ports) {
                         return Err("Укажите порты от 1 до 65535 через запятую или диапазон".into());
                     }
+                    if self.original_ports != self.port_value() {
+                        return Err("Порты изменились на диске. Скопируйте свои правки и откройте вкладку заново.".into());
+                    }
                     self.update(self.port_key(), json!(ports))?;
                     // The settings writer trims spaces around comma-separated ranges.
-                    if self.port_value() != ports {
-                        set(self.field, self.port_value());
+                    self.original_ports = self.port_value().to_owned();
+                    if self.original_ports != ports {
+                        set(self.field, &self.original_ports);
                     }
                 } else {
                     return Err("На этой странице нет редактора".into());
@@ -553,7 +567,7 @@ impl App {
     }
     fn unsaved(&self) -> bool {
         match self.page {
-            "ports" => self.port_value() != get(self.field),
+            "ports" => self.original_ports != get(self.field),
             "lists" => self
                 .edited_list
                 .as_ref()

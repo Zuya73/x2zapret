@@ -601,6 +601,7 @@ pub fn start() -> Fallible<()> {
             active: None,
             background: !testing && connection::background_running(),
             edited_list: None,
+            original_ports: String::new(),
             has_report: false,
             page: "Home",
             category: "",

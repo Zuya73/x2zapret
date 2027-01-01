@@ -238,7 +238,7 @@ impl App {
                 self.results.insert(job.id, msg);
             }
             if let Ok(opts) = settings::load(&self.data) {
-                self.opts = opts
+                self.refresh_options(opts)
             }
             if job.id == "backups" {
                 self.layout = workspace::load(&self.data)
@@ -378,7 +378,7 @@ impl App {
                 return Err(format!("История изменила вкладку редактора {page}"));
             }
             let draft = if page == "ports" {
-                "65536"
+                "8080,8443"
             } else {
                 "# Черновик"
             };
@@ -389,6 +389,8 @@ impl App {
             }
             SetFocus(edit);
             if page == "ports" {
+                // Simulate a restore writing the selected tab during the job.
+                settings::change(&self.data, self.port_key(), json!("5353"))?;
                 self.keyboard(VK_ESCAPE);
             } else {
                 self.smoke_frame(None)?;
@@ -421,7 +423,27 @@ impl App {
                     "Остановка повредила редактор {page} или попала в ошибки"
                 ));
             }
-            set(edit, &original);
+            if page == "ports" {
+                if self.handle(Cmd::Save).is_ok()
+                    || get(edit) != draft
+                    || settings::load(&self.data)?[self.port_key()] != "5353"
+                {
+                    return Err(
+                        "Редактор перезаписал восстановленные порты или потерял черновик".into(),
+                    );
+                }
+                self.handle(Cmd::List(0))?;
+                self.handle(Cmd::List(tab))?;
+                if get(edit) != "5353" || self.unsaved() {
+                    return Err("Вкладка не загрузила восстановленные порты".into());
+                }
+                self.update(self.port_key(), json!(original))?;
+                if get(edit) != original || self.unsaved() {
+                    return Err("Чистая вкладка не обновила порты".into());
+                }
+            } else {
+                set(edit, &original);
+            }
         }
         Ok(())
     }

@@ -78,6 +78,10 @@ impl App {
     pub(super) fn port_value(&self) -> &str {
         self.opts[self.port_key()].as_str().unwrap_or("")
     }
+    pub(super) fn load_ports(&mut self) {
+        self.original_ports = self.port_value().to_owned();
+        set(self.field, &self.original_ports);
+    }
     pub(super) fn editor_tabs(&self) -> usize {
         match self.page {
             "ports" => 2,
@@ -125,16 +129,13 @@ impl App {
         self.category = "";
         self.cursor = 0;
         self.focus = None;
-        set(
-            self.field,
-            if matches!(id, "Tools" | "Logs" | "notifications") {
-                &self.query
-            } else if id == "ports" {
-                self.port_value()
-            } else {
-                self.params.get(id).map_or("", String::as_str)
-            },
-        );
+        if id == "ports" {
+            self.load_ports();
+        } else if matches!(id, "Tools" | "Logs" | "notifications") {
+            set(self.field, &self.query);
+        } else {
+            set(self.field, self.params.get(id).map_or("", String::as_str));
+        }
         if compact != (id == "compact") {
             unsafe {
                 self.resize_compact();
