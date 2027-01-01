@@ -69,10 +69,8 @@ pub(super) struct Levels {
     voice_energy: f64,
     clipped: u64,
 }
-fn db(energy: f64, n: u64) -> f64 {
-    10. * (energy / (n.max(1) as f64 * 32768_f64.powi(2)))
-        .max(1e-10)
-        .log10()
+fn db(energy: f64, n: u64) -> Option<f64> {
+    (energy > 0. && n > 0).then(|| 10. * (energy / (n as f64 * 32768_f64.powi(2))).log10())
 }
 impl Levels {
     pub fn push(&mut self, samples: &[i16]) {
@@ -104,9 +102,18 @@ impl Levels {
         }
         let quiet = db(self.quiet_energy, self.quiet);
         let voice = db(self.voice_energy, self.voice);
+        let level = |v: Option<f64>| match v {
+            Some(n) => format!("{n:.1} dBFS RMS"),
+            None => "цифровая тишина".into(),
+        };
+        let difference = match (quiet, voice) {
+            (Some(q), Some(v)) => format!("Разница · {:+.1} дБ.", v - q),
+            _ => "При нулевом сигнале разницу в дБ определить нельзя.".into(),
+        };
         format!(
-            "{base}\nФон за первые 3 с · {quiet:.1} dBFS RMS. Далее · {voice:.1} dBFS RMS. Разница · {:+.1} дБ.\nСравнение имеет смысл, если сначала была тишина, затем речь.",
-            voice - quiet
+            "{base}\nФон за первые 3 с · {}. Далее · {}. {difference}\nСравнение имеет смысл, если сначала была тишина, затем речь.",
+            level(quiet),
+            level(voice)
         )
     }
 }
@@ -138,6 +145,26 @@ mod tests {
         assert_eq!(d.percentile(95), "4");
         assert!(d.report().contains("100 мс"));
         assert_eq!(d.percentile(100), "≥32");
+    }
+    #[test]
+    fn digital_silence_has_no_finite_level_or_difference() {
+        let mut x = Levels::default();
+        x.push(&vec![0; 44100 * 4]);
+        let s = x.report();
+        assert_eq!(s.matches("цифровая тишина").count(), 2);
+        assert!(!s.contains("dBFS") && !s.contains("Разница ·"));
+        x.push(&[1000]);
+        let s = x.report();
+        assert!(s.contains("Далее · -") && !s.contains("Разница ·"));
+    }
+    #[test]
+    fn sparse_pcm_below_minus_100_dbfs_keeps_its_level_difference() {
+        let mut x = Levels::default();
+        x.push(&[1, 1, 1]);
+        x.push(&vec![0; 44100 * 3 - 3]);
+        x.push(&[2]);
+        x.push(&vec![0; 44100 - 1]);
+        assert!(x.report().contains("Разница · +6.0 дБ"));
     }
     #[test]
     fn separates_room_from_voice_and_counts_clipping() {
