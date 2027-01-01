@@ -5,7 +5,7 @@ pub(super) const STAR_GUTTER: i32 = 46;
 impl App {
     pub(super) fn return_link(&self) -> (&'static str, &'static str) {
         if self.tools_return.is_some() || catalog::module(self.page).is_some() {
-            ("К инструментам", "Tools")
+            (self.catalog_return_label(), "Tools")
         } else if matches!(self.page, "ports" | "lists") {
             ("К настройкам", "Settings")
         } else {
@@ -33,10 +33,18 @@ impl App {
                 "Добавить в избранное"
             });
         }
+        if matches!(cmd, Cmd::ClearQuery) {
+            return Some("Очистить текст поиска и оставить фильтры");
+        }
         if a.0 >= self.side() {
             return None;
         }
         match cmd {
+            Cmd::History(-1) => Some("Назад   ·   Alt + ←"),
+            Cmd::History(_) => Some("Вперёд   ·   Alt + →"),
+            Cmd::Favorites => Some("Избранное   ·   Ctrl + Shift + F"),
+            Cmd::Recent => Some("Недавние инструменты этого сеанса"),
+            Cmd::Page("Home") => Some("Обзор   ·   Alt + Home"),
             Cmd::Jump => Some("Быстрый доступ ко всем инструментам   ·   Ctrl + J"),
             Cmd::Theme => Some("Сменить тему оформления"),
             Cmd::Narrow => Some(if self.layout.narrow {
@@ -82,7 +90,9 @@ impl App {
             id if catalog::module(id).is_some() => 138,
             _ => return None,
         };
-        Some(Area(x, y, w, 42))
+        let clear =
+            !self.query.is_empty() && matches!(self.page, "Tools" | "Logs" | "notifications");
+        Some(Area(x, y, if clear { w - 48 } else { w }, 42))
     }
     pub(super) fn report_box(&self) -> Option<Area> {
         let x = self.side() + 32;
@@ -296,21 +306,22 @@ impl App {
         let width = w - x - 32;
         c.panel(Area(-2, -2, s + 2, h + 4), 0, side, line);
         if !self.layout.narrow {
-            c.logo(Area(21, 24, 66, 30));
-            c.text(Area(102, 17, 110, 40), "zapret", 22, ink, 0);
-            c.text(Area(22, 59, 190, 20), "WINDOWS   /   x64", 11, muted, 1);
+            c.logo(Area(21, 15, 66, 30));
+            c.text(Area(102, 10, 110, 40), "zapret", 22, ink, 0);
         } else {
-            c.logo(Area(14, 32, 44, 20))
+            c.logo(Area(14, 16, 44, 20))
         }
+        self.history_controls(c);
+        let collection = self.page == "Tools" && matches!(self.category, "Избранное" | "Недавние");
         for (i, (id, name, glyph)) in NAV.iter().enumerate() {
-            let y = if self.layout.narrow {
-                92 + 42 * i as i32
+            let (y, height) = if self.layout.narrow {
+                (90 + 38 * i as i32, 36)
             } else {
-                104 + 43 * i as i32
+                (104 + 43 * i as i32, 39)
             };
-            let a = Area(12, y, s - 24, 39);
-            let selected =
-                self.page == *id || (*id == "Tools" && catalog::module(self.page).is_some());
+            let a = Area(12, y, s - 24, height);
+            let selected = !collection
+                && (self.page == *id || (*id == "Tools" && catalog::module(self.page).is_some()));
             c.hit(a, Cmd::Page(id));
             if c.heat > 0. || selected {
                 c.panel(
@@ -336,12 +347,13 @@ impl App {
             } else {
                 draw::blend(muted, ink, c.heat)
             };
-            c.text(Area(20, a.1, 32, 39), glyph, 16, color, 10);
+            c.text(Area(20, a.1, 32, height), glyph, 16, color, 10);
             if !self.layout.narrow {
                 c.text(Area(55, a.1, s - 65, 39), name, 14, color, 0)
             }
         }
         self.jump_control(c);
+        self.collection_controls(c);
         for (i, (glyph, cmd)) in [
             ("\u{e700}", Cmd::Narrow),
             ("\u{e790}", Cmd::Theme),
@@ -352,9 +364,9 @@ impl App {
         .enumerate()
         {
             let a = if self.layout.narrow {
-                Area(15, h - 186 + i as i32 * 42, 42, 36)
+                Area(15, h - 142 + i as i32 * 34, 42, 32)
             } else {
-                Area(17 + i as i32 * 47, h - 140, 41, 38)
+                Area(17 + i as i32 * 47, h - 74, 41, 38)
             };
             c.hit(a, cmd);
             let current = i == 2 && self.page == "notifications";
@@ -374,16 +386,21 @@ impl App {
         }
         if !self.layout.narrow {
             c.text(
-                Area(21, h - 80, s - 34, 23),
+                Area(21, h - 34, 120, 26),
                 &format!("Версия {VERSION}"),
                 12,
                 muted,
                 0,
             );
-            c.text(Area(21, h - 53, s - 34, 24), "by Zuya", 13, ink, 1);
+            c.text(Area(144, h - 34, 66, 26), "by Zuya", 12, muted, 1);
         }
         if self.page == "Tools" {
-            c.text(Area(x, 23, width - 380, 46), self.title(), 30, ink, 17);
+            let heading = if collection {
+                self.category
+            } else {
+                self.title()
+            };
+            c.text(Area(x, 23, width - 380, 46), heading, 30, ink, 17);
             c.button(
                 Area(w - 400, 29, 88, 34),
                 if self.layout.dense {
@@ -436,6 +453,9 @@ impl App {
                 );
             }
             if matches!(self.page, "Tools" | "Logs" | "notifications") {
+                if !self.query.is_empty() {
+                    c.button(Area(w - 74, area.1, 42, 42), "×", Cmd::ClearQuery, false);
+                }
                 c.text(
                     Area(area.0 + 9, area.1, 28, area.3),
                     "\u{e721}",
@@ -634,9 +654,16 @@ impl App {
                     connection::profiles().len()
                 };
                 if n == 0 {
+                    let elsewhere =
+                        if tools && !self.category.is_empty() && !self.query.trim().is_empty() {
+                            catalog::search(&self.query, "", &self.layout.favorites).len()
+                        } else {
+                            0
+                        };
                     c.text(
                         Area(x, y, width, 70),
                         match (self.category, self.query.is_empty()) {
+                            _ if elsewhere > 0 => "В этой категории совпадений нет.",
                             ("Недавние", true) => {
                                 "Здесь появятся последние открытые инструменты этого сеанса."
                             }
@@ -648,7 +675,15 @@ impl App {
                         15,
                         muted,
                         2,
-                    )
+                    );
+                    if elsewhere > 0 {
+                        c.button(
+                            Area(x + (width - 264) / 2, y + 70, 264, 40),
+                            &format!("Искать во всех категориях  ·  {elsewhere}"),
+                            Cmd::Category(""),
+                            false,
+                        );
+                    }
                 }
                 for (i, k) in (self.offset..n).take(self.rows()).enumerate() {
                     let grid = self.is_grid();
@@ -1010,22 +1045,23 @@ impl App {
                 .sidebar_hint(c)
                 .or(if tools { None } else { last })
                 .unwrap_or(default);
-            let arrows = self.history_controls(c, x, h - 40);
             let reserve = if tools && !reset {
                 0
             } else {
-                144 + self.sibling_controls(c, w - 174, h - 40)
+                if reset {
+                    164
+                } else {
+                    144 + self.sibling_controls(c, w - 174, h - 40)
+                }
             };
-            c.text(
-                Area(x + arrows, h - 40, width - reserve - arrows, 32),
-                message,
-                13,
-                muted,
-                0,
-            );
+            c.text(Area(x, h - 40, width - reserve, 32), message, 13, muted, 0);
             if !tools || reset {
                 c.button(
-                    Area(w - 164, h - 40, 132, 32),
+                    if reset {
+                        Area(w - 184, h - 40, 152, 32)
+                    } else {
+                        Area(w - 164, h - 40, 132, 32)
+                    },
                     if reset {
                         "Сбросить фильтры"
                     } else {

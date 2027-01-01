@@ -41,6 +41,8 @@ enum Cmd {
     Preset(presets::Control),
     Category(&'static str),
     Search,
+    ClearQuery,
+    Recent,
     Jump,
     JumpTo(&'static str),
     Dense,
@@ -297,6 +299,8 @@ impl App {
                     | Cmd::Exit
                     | Cmd::Tray
                     | Cmd::Favorites
+                    | Cmd::Recent
+                    | Cmd::ClearQuery
                     | Cmd::Page(_)
                     | Cmd::Next(_)
                     | Cmd::Search
@@ -323,6 +327,18 @@ impl App {
         match cmd {
             Cmd::Page(id) => self.open_page(id),
             Cmd::Search => self.open_catalog(""),
+            Cmd::Recent => self.open_catalog("Недавние"),
+            Cmd::ClearQuery => {
+                if matches!(self.page, "Tools" | "Logs" | "notifications") {
+                    self.query.clear();
+                    set(self.field, "");
+                    if self.page == "Tools" {
+                        self.choose_tool(0);
+                    } else {
+                        self.output();
+                    }
+                }
+            }
             Cmd::Jump => unsafe { self.show_jump() },
             Cmd::JumpTo(id) => self.jump_to(id)?,
             Cmd::Dense => {
@@ -361,10 +377,7 @@ impl App {
                     self.restore_selection(selected);
                 }
             }
-            Cmd::Category(name) => {
-                self.category = name;
-                self.choose_tool(0);
-            }
+            Cmd::Category(name) => self.change_category(name),
             Cmd::Profile(i) => {
                 if self.active.is_some() || self.background {
                     return Err("Сначала отключите текущий профиль".into());
@@ -580,10 +593,14 @@ impl App {
         {
             return;
         }
-        let search = matches!(cmd, Cmd::Search);
+        let search = matches!(
+            cmd,
+            Cmd::Search | Cmd::ClearQuery | Cmd::Favorites | Cmd::Recent
+        );
         if matches!(
             cmd,
             Cmd::Favorites
+                | Cmd::Recent
                 | Cmd::Page(_)
                 | Cmd::History(_)
                 | Cmd::JumpTo(_)
@@ -615,7 +632,9 @@ impl App {
             && self.focus.is_none();
         self.arrange();
         self.dirty();
-        if (search && self.page == "Tools") || (place && unsafe { GetFocus() } == self.hwnd) {
+        if (search && matches!(self.page, "Tools" | "Logs" | "notifications"))
+            || (place && unsafe { GetFocus() } == self.hwnd)
+        {
             unsafe {
                 SetFocus(self.field);
             }

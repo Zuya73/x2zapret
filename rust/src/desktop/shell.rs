@@ -30,14 +30,25 @@ fn history_button(w: WPARAM) -> Option<i32> {
     }
 }
 
-fn history_key(key: u16, flags: LPARAM, ctrl: bool) -> Option<i32> {
+fn alt_navigation(key: u16, flags: LPARAM, ctrl: bool) -> Option<Cmd> {
     // WM_SYSKEYDOWN bit 29 distinguishes Alt from system keys without Alt.
     if ctrl || flags & (1 << 29) == 0 {
         return None;
     }
     match key {
-        VK_LEFT => Some(-1),
-        VK_RIGHT => Some(1),
+        VK_LEFT => Some(Cmd::History(-1)),
+        VK_RIGHT => Some(Cmd::History(1)),
+        VK_HOME => Some(Cmd::Page("Home")),
+        _ => None,
+    }
+}
+
+// Use virtual keys before character translation so F/А works in both layouts.
+fn search_shortcut(key: u16, shift: bool) -> Option<(&'static str, Cmd)> {
+    match key {
+        VK_K => Some(("Tools", Cmd::Search)),
+        VK_F if shift => Some(("Tools", Cmd::Favorites)),
+        VK_F => Some(("Logs", Cmd::Page("Logs"))),
         _ => None,
     }
 }
@@ -178,13 +189,8 @@ impl App {
                 return true;
             }
         }
-        if ctrl && (v == VK_K || v == VK_F) {
-            let target = if v == VK_K { "Tools" } else { "Logs" };
-            self.click(if v == VK_K {
-                Cmd::Search
-            } else {
-                Cmd::Page("Logs")
-            });
+        if ctrl && let Some((target, cmd)) = search_shortcut(v, GetKeyState(VK_SHIFT as i32) < 0) {
+            self.click(cmd);
             if self.page == target {
                 self.focus = None;
                 SetFocus(self.field);
@@ -225,19 +231,7 @@ impl App {
                 if matches!(self.page, "Tools" | "Logs" | "notifications")
                     && !self.query.is_empty() =>
             {
-                set(self.field, "");
-                // Synchronous EN_CHANGE cannot re-borrow the application during this call.
-                self.query.clear();
-                self.offset = 0;
-                if self.page == "Tools" {
-                    self.cursor = 0;
-                }
-                if self.page != "Tools" {
-                    self.output();
-                }
-                self.arrange();
-                self.dirty();
-                SetFocus(self.field);
+                self.click(Cmd::ClearQuery);
             }
             VK_ESCAPE => self.back_page(),
             VK_TAB => self.navigate_focus(GetKeyState(VK_SHIFT as i32) < 0),
@@ -398,17 +392,17 @@ impl App {
                     self.dirty();
                 }
                 if matches!(self.page, "Tools" | "Logs" | "notifications") {
+                    let was_empty = self.query.is_empty();
+                    let had_report = self.has_report;
                     self.query = get(self.field);
                     self.offset = 0;
                     if self.page == "Tools" {
                         self.cursor = 0;
-                    }
-                    if self.page != "Tools" {
-                        let had_report = self.has_report;
+                    } else {
                         self.output();
-                        if had_report != self.has_report {
-                            self.arrange();
-                        }
+                    }
+                    if was_empty != self.query.is_empty() || had_report != self.has_report {
+                        self.arrange();
                     }
                     self.dirty()
                 }
@@ -724,8 +718,7 @@ pub fn start() -> Fallible<()> {
             if code <= 0 {
                 break;
             }
-            // Child EDIT controls have their own window procedures. Route history
-            // gestures here so Alt+arrows and mouse buttons work over them too.
+            // Route Alt navigation and mouse buttons over child EDIT controls too.
             if matches!(msg.message, WM_SYSKEYDOWN | WM_XBUTTONUP)
                 && APP.with(|cell| {
                     let mut slot = cell.borrow_mut();
@@ -735,35 +728,36 @@ pub fn start() -> Fallible<()> {
                     if ![app.hwnd, app.field, app.report].contains(&msg.hwnd) {
                         return false;
                     }
-                    let direction = if msg.message == WM_XBUTTONUP {
-                        history_button(msg.wParam)
+                    let command = if msg.message == WM_XBUTTONUP {
+                        history_button(msg.wParam).map(Cmd::History)
                     } else {
-                        history_key(
+                        alt_navigation(
                             msg.wParam as u16,
                             msg.lParam,
                             GetKeyState(VK_CONTROL as i32) < 0,
                         )
                     };
-                    let Some(direction) = direction else {
+                    let Some(command) = command else {
                         return false;
                     };
                     if msg.message == WM_XBUTTONUP || msg.lParam & (1 << 30) == 0 {
-                        app.click(Cmd::History(direction));
+                        app.click(command);
                     }
                     true
                 })
             {
                 continue;
             }
-            // Holding Esc after a fast cancellation must not also leave the tool.
+            // Trigger each Ctrl shortcut once, including when focus moves to an EDIT.
             if msg.message == WM_KEYDOWN
                 && msg.lParam & (1 << 30) != 0
-                && matches!(msg.wParam as u16, VK_D | VK_J | VK_1..=VK_9)
+                && matches!(msg.wParam as u16, VK_D | VK_F | VK_J | VK_K | VK_1..=VK_9)
                 && GetKeyState(VK_CONTROL as i32) < 0
                 && GetKeyState(VK_MENU as i32) >= 0
             {
                 continue;
             }
+            // Holding Esc after a fast cancellation must not also leave the tool.
             if msg.message == WM_KEYDOWN
                 && msg.wParam == VK_ESCAPE as usize
                 && msg.lParam & (1 << 30) != 0
@@ -807,13 +801,42 @@ mod tests {
         assert_eq!(result_index(VK_LEFT, 4, 50), None);
     }
     #[test]
-    fn only_alt_arrows_navigate_history() {
+    fn alt_navigation_leaves_editor_keys_and_altgr_alone() {
         let alt = 1 << 29;
-        assert_eq!(history_key(VK_LEFT, alt, false), Some(-1));
-        assert_eq!(history_key(VK_RIGHT, alt, false), Some(1));
-        assert_eq!(history_key(VK_LEFT, 0, false), None);
-        assert_eq!(history_key(VK_RIGHT, alt, true), None);
-        assert_eq!(history_key(VK_F4, alt, false), None);
+        assert!(matches!(
+            alt_navigation(VK_LEFT, alt, false),
+            Some(Cmd::History(-1))
+        ));
+        assert!(matches!(
+            alt_navigation(VK_RIGHT, alt, false),
+            Some(Cmd::History(1))
+        ));
+        assert!(matches!(
+            alt_navigation(VK_HOME, alt, false),
+            Some(Cmd::Page("Home"))
+        ));
+        for key in [VK_LEFT, VK_RIGHT, VK_HOME] {
+            assert!(alt_navigation(key, 0, false).is_none());
+            assert!(alt_navigation(key, alt, true).is_none());
+        }
+        assert!(alt_navigation(VK_F4, alt, false).is_none());
+    }
+    #[test]
+    fn ctrl_search_distinguishes_favorites_from_logs_and_catalog() {
+        assert!(matches!(
+            search_shortcut(VK_F, true),
+            Some(("Tools", Cmd::Favorites))
+        ));
+        assert!(matches!(
+            search_shortcut(VK_F, false),
+            Some(("Logs", Cmd::Page("Logs")))
+        ));
+        assert!(matches!(
+            search_shortcut(VK_K, false),
+            Some(("Tools", Cmd::Search))
+        ));
+        assert!(search_shortcut(VK_HOME, false).is_none());
+        assert!(search_shortcut(VK_END, true).is_none());
     }
     #[test]
     fn mouse_history_uses_high_word_only() {

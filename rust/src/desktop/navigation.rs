@@ -37,6 +37,15 @@ fn push(items: &mut Vec<Visit>, visit: Visit) {
     items.push(visit);
 }
 impl App {
+    pub(super) fn catalog_return_label(&self) -> &'static str {
+        match self.tools_return.as_ref() {
+            Some(view) if !view.query.is_empty() => "К результатам",
+            Some(view) if view.category == "Избранное" => "К избранному",
+            Some(view) if view.category == "Недавние" => "К недавним",
+            _ => "К инструментам",
+        }
+    }
+
     pub(super) fn tool_items(&self) -> Vec<&'static catalog::Entry> {
         if self.category == "Недавние" {
             catalog::search(&self.query, "Избранное", &self.nav.recent)
@@ -142,11 +151,24 @@ impl App {
             || (id == "Tools"
                 && (!self.query.is_empty() || !self.category.is_empty() || self.cursor != 0))
         {
-            let visit = self.visit();
-            push(&mut self.nav.back, visit);
-            self.nav.next.clear();
+            self.save_visit();
         }
         self.goto(id);
+    }
+    fn save_visit(&mut self) {
+        let visit = self.visit();
+        push(&mut self.nav.back, visit);
+        self.nav.next.clear();
+    }
+
+    // Category buttons filter the current search. Sidebar shortcuts start a
+    // fresh collection. Either action should be reversible in one step.
+    pub(super) fn change_category(&mut self, category: &'static str) {
+        if self.page == "Tools" && self.category != category {
+            self.save_visit();
+            self.category = category;
+            self.choose_tool(0);
+        }
     }
     pub(super) fn history_available(&self, dir: i32) -> bool {
         if dir < 0 {
@@ -184,7 +206,11 @@ impl App {
         }
     }
     pub(super) fn open_catalog(&mut self, category: &'static str) {
-        self.open_page("Tools");
+        if self.page != "Tools" {
+            self.open_page("Tools");
+        } else if self.category != category || !self.query.is_empty() || self.cursor != 0 {
+            self.save_visit();
+        }
         self.restore_selection(Selection {
             category,
             ..Default::default()
@@ -236,19 +262,29 @@ impl App {
         );
         150
     }
-    pub(super) fn history_controls(&self, c: &mut Canvas, x: i32, y: i32) -> i32 {
-        if !self.history_available(-1) && !self.history_available(1) {
-            return 0;
-        }
-        for (i, (dir, label)) in [(-1, "←"), (1, "→")].into_iter().enumerate() {
-            let area = Area(x + i as i32 * 44, y, 38, 32);
+    pub(super) fn history_controls(&self, c: &mut Canvas) {
+        let narrow = self.layout.narrow;
+        for (i, (dir, full, icon)) in [(-1, "←  Назад", "←"), (1, "Вперёд  →", "→")]
+            .into_iter()
+            .enumerate()
+        {
+            let (area, label) = if narrow {
+                (Area(4 + i as i32 * 34, 51, 30, 32), icon)
+            } else {
+                (Area(12 + i as i32 * 100, 58, 94, 34), full)
+            };
             if self.history_available(dir) {
                 c.button(area, label, Cmd::History(dir), false);
             } else {
-                c.text(area, label, 15, c.style.muted, 2);
+                c.text(
+                    area,
+                    label,
+                    13,
+                    draw::blend(c.style.side, c.style.muted, 0.65),
+                    2,
+                );
             }
         }
-        96
     }
     pub(super) fn catalog_pages(&self, c: &mut Canvas, x: i32, y: i32, width: i32, n: usize) {
         let rows = self.rows();

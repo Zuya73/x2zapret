@@ -58,7 +58,7 @@ impl App {
             ..
         } = c.style;
         let a = if self.layout.narrow {
-            Area(15, 392, 42, 36)
+            Area(15, 360, 42, 36)
         } else {
             Area(12, 416, self.side() - 24, 40)
         };
@@ -75,6 +75,47 @@ impl App {
         if !self.layout.narrow {
             c.text(Area(a.0 + 37, a.1, 109, a.3), "Быстрый доступ", 13, ink, 17);
             c.text(Area(a.0 + 145, a.1, 43, a.3), "Ctrl J", 12, muted, 2);
+        }
+    }
+
+    pub(super) fn collection_controls(&self, c: &mut Canvas) {
+        let Style {
+            ink,
+            muted,
+            raised,
+            side,
+            ..
+        } = c.style;
+        for (i, (name, glyph, cmd, count)) in [
+            (
+                "Избранное",
+                "\u{e734}",
+                Cmd::Favorites,
+                self.layout.favorites.len(),
+            ),
+            ("Недавние", "\u{e823}", Cmd::Recent, self.nav.recent.len()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = if self.layout.narrow { 401 } else { 464 } + i as i32 * 38;
+            let area = Area(12, y, self.side() - 24, 34);
+            let selected = self.page == "Tools" && self.category == name;
+            c.hit(area, cmd);
+            let heat = if selected { 1. } else { c.heat };
+            if heat > 0. {
+                let fill = draw::blend(side, raised, heat);
+                c.panel(area, 9, fill, fill);
+            }
+            if selected {
+                c.panel(Area(12, y + 9, 3, 16), 2, ink, ink);
+            }
+            let color = draw::blend(muted, ink, heat);
+            c.text(Area(20, y, 32, 34), glyph, 16, color, 10);
+            if !self.layout.narrow {
+                c.text(Area(55, y, 112, 34), name, 14, color, 0);
+                c.text(Area(168, y, 32, 34), &count.to_string(), 13, muted, 2);
+            }
         }
     }
 }

@@ -45,6 +45,35 @@ impl App {
         if self.page != "compact" && !self.hits.iter().any(|(_, cmd)| matches!(cmd, Cmd::Jump)) {
             return Err(format!("{} · нет быстрого перехода", caption()));
         }
+        if self.page != "compact" {
+            let sidebar = |matches: &dyn Fn(&Cmd) -> bool| {
+                self.hits
+                    .iter()
+                    .any(|(area, cmd)| area.0 < self.side() && matches(cmd))
+            };
+            if !sidebar(&|cmd| matches!(cmd, Cmd::Favorites))
+                || !sidebar(&|cmd| matches!(cmd, Cmd::Recent))
+            {
+                return Err(format!("{} · нет избранного или недавних", caption()));
+            }
+            for dir in [-1, 1] {
+                if self.history_available(dir)
+                    != sidebar(&|cmd| matches!(cmd, Cmd::History(d) if *d == dir))
+                {
+                    return Err(format!("{} · неверное состояние истории", caption()));
+                }
+            }
+            let clear = self
+                .hits
+                .iter()
+                .any(|(_, cmd)| matches!(cmd, Cmd::ClearQuery));
+            if clear
+                != (!self.query.is_empty()
+                    && matches!(self.page, "Tools" | "Logs" | "notifications"))
+            {
+                return Err(format!("{} · неверная кнопка очистки поиска", caption()));
+            }
+        }
         if catalog::module(self.page).is_some()
             && !self
                 .hits

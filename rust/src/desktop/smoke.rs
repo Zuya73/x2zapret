@@ -114,6 +114,72 @@ impl App {
         self.arrange();
         Ok(())
     }
+    unsafe fn check_collections(&mut self, root: &std::path::Path) -> Fallible<()> {
+        self.handle(Cmd::Search)?;
+        self.handle(Cmd::Favorites)?;
+        self.handle(Cmd::History(-1))?;
+        if self.page != "Tools" || !self.category.is_empty() {
+            return Err("Не восстановлен полный каталог после избранного".into());
+        }
+        self.handle(Cmd::History(1))?;
+        if self.category != "Избранное" {
+            return Err("Не восстановлено избранное".into());
+        }
+        self.handle(Cmd::Recent)?;
+        let first = self.tool_items().first().ok_or("Недавние пусты")?.id;
+        self.handle(Cmd::Page(first))?;
+        if self.return_link() != ("К недавним", "Tools") {
+            return Err("Не показан возврат к недавним".into());
+        }
+        self.handle(Cmd::Page("Tools"))?;
+        self.handle(Cmd::Category("Очистка"))?;
+        self.query = "джиттер".into();
+        set(self.field, &self.query);
+        self.arrange();
+        self.smoke_frame(Some(root.join("Tools-expand.bmp")))?;
+        self.check_layout()?;
+        if self.count() != 0
+            || !self
+                .hits
+                .iter()
+                .any(|(a, cmd)| a.1 >= 222 && matches!(cmd, Cmd::Category("")))
+        {
+            return Err("Не предложен поиск по всем категориям".into());
+        }
+        self.click(Cmd::Category(""));
+        if self.query != "джиттер" || self.tool_items().first().map(|e| e.id) != Some("stability")
+        {
+            return Err("Потерян запрос при расширении поиска".into());
+        }
+        self.handle(Cmd::History(-1))?;
+        if self.category != "Очистка" || get(self.field) != "джиттер" {
+            return Err("История не восстановила категорию и запрос".into());
+        }
+        self.click(Cmd::ClearQuery);
+        if self.category != "Очистка" || !self.query.is_empty() || GetFocus() != self.field {
+            return Err("Очистка запроса сбросила категорию или фокус".into());
+        }
+        for page in ["Logs", "notifications"] {
+            self.handle(Cmd::Page(page))?;
+            self.handle(Cmd::Filter)?;
+            self.query = "строка".into();
+            set(self.field, &self.query);
+            self.arrange();
+            self.smoke_frame(None)?;
+            self.check_layout()?;
+            self.click(Cmd::ClearQuery);
+            if !self.only_errors
+                || !get(self.field).is_empty()
+                || GetFocus() != self.field
+                || self.busy()
+            {
+                return Err(format!("Очистка поиска изменила фильтр или фокус · {page}"));
+            }
+        }
+        self.handle(Cmd::Search)?;
+        Ok(())
+    }
+
     // Navigate only. No tool operation may be launched by a search, a history
     // change, a row selection, or a return from one of the catalog destinations.
     unsafe fn check_navigation(&mut self, root: &std::path::Path) -> Fallible<Value> {
@@ -327,6 +393,7 @@ impl App {
             quick_returns += 1;
         }
         self.check_retained()?;
+        self.check_collections(root)?;
         self.handle(Cmd::Star("loadtest"))?;
         if self.smoke_menu()? != tools.len()
             || !Layout::load(&self.data)
@@ -345,6 +412,9 @@ impl App {
             "gridPages":grid_pages,
             "adjacent":true,
             "categoryReturns":returns,
+            "collectionHistory":true,
+            "clearQuery":true,
+            "expandSearch":true,
             "history":true,
             "recent":true,
             "keyboard":true,
