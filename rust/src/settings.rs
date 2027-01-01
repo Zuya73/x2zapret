@@ -425,11 +425,33 @@ pub struct Layout {
     pub opacity: Option<f64>,
 }
 impl Layout {
+    // A malformed preference should not reset unrelated workspace choices.
+    // Leave the original bytes intact for save() to back up before repair.
+    fn recover(bytes: &[u8]) -> Option<Self> {
+        let mut raw = serde_json::from_slice::<Value>(bytes).ok()?;
+        let known = serde_json::to_value(Self::default()).ok()?;
+        raw.as_object_mut()?.retain(|key, value| {
+            let Some(default) = known.get(key) else {
+                return false;
+            };
+            if default.is_array()
+                && let Some(items) = value.as_array_mut()
+            {
+                items.retain(Value::is_string);
+            }
+            serde_json::from_value::<Self>(json!({(key): value})).is_ok()
+        });
+        serde_json::from_value(raw).ok()
+    }
+
     pub fn load(data: &Path) -> Self {
         let mut obj: Self = read(&data.join("workspace.json"))
             .ok()
             .and_then(|b| {
-                serde_json::from_slice(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).ok()
+                let bytes = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b);
+                serde_json::from_slice(bytes)
+                    .ok()
+                    .or_else(|| Self::recover(bytes))
             })
             .unwrap_or_default();
         let mut seen = std::collections::BTreeSet::new();
@@ -628,6 +650,36 @@ mod migration_tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn damaged_workspace_fields_do_not_reset_other_preferences() {
+        let data = tmp();
+        let path = data.join("workspace.json");
+        let raw = br#"{"favorites":["bench",null,"health","bench"],"narrow":true,
+            "visibleCards":["profile","live"],"welcomed":true,"opacity":"bad","future":42}"#;
+        save(&path, raw).unwrap();
+        let mut layout = Layout::load(&data);
+        assert_eq!(layout.favorites, ["bench", "health"]);
+        assert!(layout.narrow && layout.welcomed);
+        assert_eq!(layout.visible_cards, ["profile", "live"]);
+        assert_eq!(layout.opacity, None);
+        assert_eq!(read(&path).unwrap(), raw);
+        layout.dense = true;
+        layout.save(&data).unwrap();
+        let after = Layout::load(&data);
+        assert!(after.dense && after.narrow && after.welcomed);
+        assert_eq!(after.favorites, layout.favorites);
+        let saved: Value = serde_json::from_slice(&read(&path).unwrap()).unwrap();
+        assert_eq!(saved["future"], 42);
+        assert!(fs::read_dir(&data).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("workspace.json.damaged-")
+                && read(&entry.path()).unwrap() == raw
+        }));
+        fs::remove_dir_all(data).unwrap();
+    }
+
     #[test]
     fn preserves_corrupt_settings_before_default_recovery() {
         let root = tmp();
