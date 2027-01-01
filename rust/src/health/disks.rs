@@ -63,6 +63,17 @@ fn unique<'a>(scan: &'a Scan, key: &str) -> Option<&'a Drive> {
     found.next().is_none().then_some(first)
 }
 
+fn common_counters(a: &Drive, b: &Drive) -> impl Iterator<Item = (&'static str, u64, u64)> {
+    [
+        ("Износ, п. п.", a.wear.map(u64::from), b.wear.map(u64::from)),
+        ("Ошибки чтения", a.read, b.read),
+        ("Ошибки записи", a.write, b.write),
+        ("Часы работы", a.hours, b.hours),
+    ]
+    .into_iter()
+    .filter_map(|(name, current, previous)| Some((name, current?, previous?)))
+}
+
 fn reading(d: &Drive) -> String {
     let value = |v: Option<u64>| v.map_or_else(|| "—".into(), |n| n.to_string());
     let state = match d.state.as_str() {
@@ -115,40 +126,32 @@ pub(super) fn summary(scan: &Scan, history: &[Scan]) -> String {
             out.push_str("Нет однозначного идентификатора. Сравнение пропущено.\n");
             continue;
         };
-        let Some((date, before)) = history
+        let mut previous = history
             .iter()
             .rev()
-            .find_map(|s| unique(s, key).map(|d| (&s.when, d)))
-        else {
+            .filter_map(|s| unique(s, key).map(|d| (&s.when, d)))
+            .peekable();
+        if previous.peek().is_none() {
             out.push_str("Это первый замер накопителя.\n");
+            continue;
+        }
+        // Windows can return the drive identity even when reading SMART fails.
+        // Keep one common baseline date and skip snapshots with no shared data.
+        let Some((date, before)) = previous.find(|(_, b)| common_counters(d, b).next().is_some())
+        else {
+            out.push_str("Нет общих доступных счётчиков.\n");
             continue;
         };
         let _ = writeln!(out, "Изменения с {date}");
-        let mut comparable = false;
-        for (name, current, old) in [
-            (
-                "Износ, п. п.",
-                d.wear.map(u64::from),
-                before.wear.map(u64::from),
-            ),
-            ("Ошибки чтения", d.read, before.read),
-            ("Ошибки записи", d.write, before.write),
-            ("Часы работы", d.hours, before.hours),
-        ] {
-            if let (Some(a), Some(b)) = (current, old) {
-                comparable = true;
-                if let Some(delta) = a.checked_sub(b) {
-                    let _ = writeln!(out, "{name} · +{delta}");
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "{name} · значение уменьшилось, возможен сброс счётчика"
-                    );
-                }
+        for (name, current, old) in common_counters(d, before) {
+            if let Some(delta) = current.checked_sub(old) {
+                let _ = writeln!(out, "{name} · +{delta}");
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{name} · значение уменьшилось, возможен сброс счётчика"
+                );
             }
-        }
-        if !comparable {
-            out.push_str("Нет общих доступных счётчиков.\n");
         }
     }
     out
@@ -240,6 +243,21 @@ mod tests {
         now.disks.extend(scan(91).disks);
         assert!(!summary(&now, &previous).contains("+11"));
     }
+    #[test]
+    fn skips_missing_smart_readings_without_losing_the_baseline_date() {
+        let mut previous = [scan(5), scan(8), scan(0)];
+        previous[1].when = "2026-12-28 10:00:00".into();
+        previous[2].when = "2026-12-29 10:00:00".into();
+        previous[2].disks[0].wear = None;
+        let mut current = scan(11);
+        current.when = "2026-12-30 10:00:00".into();
+        let text = summary(&current, &previous);
+        assert!(text.contains("Изменения с 2026-12-28 10:00:00"));
+        assert!(text.contains("Износ, п. п. · +3"));
+        let missing = summary(&current, &previous[2..]);
+        assert!(missing.contains("Нет общих") && !missing.contains("первый замер"));
+    }
+
     #[test]
     fn alert_on_errors_and_preserve_missing_values() {
         let mut now = scan(8);

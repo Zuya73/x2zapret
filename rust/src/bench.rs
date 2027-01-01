@@ -107,7 +107,7 @@ impl Sample {
         if !private {
             line = format!("{} · {line} · {}", clock::format(self.at), s.profile);
         }
-        if s.kind == "CPU" {
+        if matches!(s.kind.as_str(), "CPU" | "RAM") {
             line += &format!(" · потоков {}", s.workers);
         }
         if s.mib > 0 {
@@ -282,6 +282,29 @@ pub fn run(_: &str, action: &str, _: &str, ctx: &Context) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ram_history_shows_the_worker_count_used_for_matching() {
+        let mut sample = Sample {
+            at: 1,
+            setup: Setup {
+                kind: "RAM".into(),
+                profile: "DDR4 · Баланс".into(),
+                seconds: 10,
+                workers: 1,
+                mib: 128,
+            },
+            completed: 3,
+            cfg_end: None,
+        };
+        let first = sample.clone();
+        sample.setup.workers = 2;
+        assert!(!first.comparable(&sample));
+        for private in [false, true] {
+            assert!(first.line(private).contains("потоков 1"));
+            assert!(sample.line(private).contains("потоков 2"));
+        }
+    }
+
     #[test]
     fn cfg_compares_fixed_work_by_elapsed_time_and_timed_work_by_passes() {
         let c = Context {
