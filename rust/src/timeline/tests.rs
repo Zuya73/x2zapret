@@ -109,6 +109,35 @@ fn retains_latest_five_minutes_and_one_summary_across_checkpoints() {
 }
 
 #[test]
+fn reports_distinguish_disabled_ping_from_timeouts_and_instant_replies() {
+    let mut a = Archive::default();
+    a.push(START, sample(START, 10.)).unwrap();
+    assert!(
+        a.latest()
+            .unwrap()
+            .contains("Запросов без ответа · нет замеров пинга")
+    );
+
+    let mut timeout = sample(START + 2000, 10.);
+    timeout.timeout = true;
+    a.push(timeout.at, timeout).unwrap();
+    assert!(
+        a.compare()
+            .unwrap()
+            .contains("Без ответа · нет замеров пинга → 1")
+    );
+
+    let mut reply = sample(START + 4000, 10.);
+    reply.values[9] = Some(0.);
+    a.push(reply.at, reply).unwrap();
+    assert!(a.compare().unwrap().contains("Без ответа · 1 → 0"));
+    let history = a.history(START + 4000, 7).unwrap();
+    for status in ["нет замеров пинга", "1", "0"] {
+        assert!(history.contains(&format!("Запросов без ответа · {status}")));
+    }
+}
+
+#[test]
 fn history_only_uses_in_range_recordings_and_compatible_pairs() {
     let mut a = series();
     assert!(a.compare().is_err());

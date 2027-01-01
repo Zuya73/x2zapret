@@ -37,6 +37,17 @@ impl Sample {
     }
 }
 
+impl Summary {
+    fn unanswered(&self) -> String {
+        // A timeout is a measurement even if no reply contributed to the mean.
+        if self.missed == 0 && self.mean[9].is_none() {
+            "нет замеров пинга".into()
+        } else {
+            self.missed.to_string()
+        }
+    }
+}
+
 impl Archive {
     pub(super) fn open(ctx: &Context) -> Result<Self, String> {
         let Some(data) = files::read(&ctx.data.join(NAME))? else {
@@ -149,7 +160,7 @@ impl Archive {
         let _ = writeln!(
             out,
             "Запросов без ответа · {}\n\nШкала по времени от старта записи",
-            r.missed
+            r.unanswered()
         );
         for s in &self.samples {
             let _ = writeln!(
@@ -191,6 +202,7 @@ impl Archive {
                     let _ = writeln!(out, "{label} · {mean:.1}");
                 }
             }
+            let _ = writeln!(out, "Запросов без ответа · {}", r.unanswered());
         }
         Ok(out)
     }
@@ -213,7 +225,7 @@ impl Archive {
             };
             let _ = writeln!(out, "{label} · {} → {} ({delta})", value(x), value(y));
         }
-        let _ = write!(out, "Без ответа · {} → {}", a.missed, b.missed);
+        let _ = write!(out, "Без ответа · {} → {}", a.unanswered(), b.unanswered());
         Ok(out)
     }
 }
