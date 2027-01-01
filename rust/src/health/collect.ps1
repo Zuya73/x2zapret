@@ -66,8 +66,10 @@ if ($mode -eq 'overview') {
   } catch {}
   try {
     $volumes=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -Property Size,FreeSpace -OperationTimeoutSec 4)
-    if ($volumes.Count) {
-      $snapshot.low=@($volumes | Where-Object { $_.Size -and $null -ne $_.FreeSpace -and $_.FreeSpace -lt 0.1*$_.Size }).Count
+    $known=@($volumes | Where-Object { $_.Size -gt 0 -and $null -ne $_.FreeSpace })
+    $snapshot.unknown_volumes=$volumes.Count - $known.Count
+    if ($known.Count) {
+      $snapshot.low=@($known | Where-Object { $_.FreeSpace -lt 0.1*$_.Size }).Count
     }
   } catch {}
   try {

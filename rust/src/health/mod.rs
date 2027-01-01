@@ -36,6 +36,7 @@ struct Snapshot {
     start: boot::Activity,
     used: Option<u32>,
     low: Option<u32>,
+    unknown_volumes: Option<u32>,
     devices: Option<u32>,
 }
 
@@ -78,6 +79,9 @@ fn overview(d: &Snapshot) -> String {
         } else {
             let _ = writeln!(text, "{name} · нет данных");
         }
+    }
+    if let Some(count) = d.unknown_volumes.filter(|n| *n > 0) {
+        let _ = writeln!(text, "Томов без данных о свободном месте · {count}");
     }
     text
 }
@@ -151,6 +155,39 @@ mod tests {
                     .unwrap_err()
                     .contains("остановлена")
             );
+        }
+    }
+    #[test]
+    #[cfg(windows)]
+    fn overview_distinguishes_unreadable_volumes_from_full_and_healthy_ones() {
+        let ctx = Context {
+            data: Default::default(),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let mock = r#"
+function Get-PhysicalDisk {}
+function Get-WinEvent {}
+function Get-CimInstance($ClassName) {
+    if ($ClassName -eq 'Win32_LogicalDisk') {
+        [pscustomobject]@{Size=100;FreeSpace=$null}
+        [pscustomobject]@{Size=$null;FreeSpace=0}
+        if ($env:X2_INPUT -eq 'mixed') {
+            [pscustomobject]@{Size=100;FreeSpace=0}
+            [pscustomobject]@{Size=100;FreeSpace=10}
+        }
+    }
+}
+"#;
+        let script = format!("{mock}\n{}", include_str!("collect.ps1"));
+        for (input, expected) in [("missing", None), ("mixed", Some(1))] {
+            let raw = ps(&script, "overview", input, false, &ctx).unwrap();
+            let data: Snapshot = serde_json::from_str(&raw).unwrap();
+            assert_eq!(data.low, expected);
+            let text = overview(&data);
+            assert!(text.contains("Томов без данных о свободном месте · 2"));
+            assert_eq!(text.contains("крупные папки"), expected.is_some());
         }
     }
     #[test]
