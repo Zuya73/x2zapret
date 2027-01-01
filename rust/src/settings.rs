@@ -185,9 +185,15 @@ fn content_hash(bytes: &[u8]) -> String {
 }
 
 fn seed_hashes(path: &Path) -> Fallible<BTreeMap<String, String>> {
-    Ok(files::read(path)?
+    let mut hashes: BTreeMap<String, String> = files::read(path)?
         .and_then(|bytes| serde_json::from_str(files::text(&bytes).ok()?).ok())
-        .unwrap_or_default())
+        .unwrap_or_default();
+    // Older receipts can use lowercase hex. Match content_hash for every
+    // comparison, including refresh and cleanup of .upstream files.
+    for hash in hashes.values_mut() {
+        hash.make_ascii_uppercase();
+    }
+    Ok(hashes)
 }
 
 // The legacy client accepted BOM-marked UTF-16 lists. Decode only complete,
@@ -255,9 +261,9 @@ fn sync_lists(data: &Path, old: &Path, bundle: &Path, first: bool) -> Fallible<(
         .or_else(|| legacy.get(name));
         let current = existing.as_deref().map(content_hash);
         let candidate = dir.join(format!("{name}.upstream"));
-        let custom = current.as_ref().is_some_and(|hash| {
-            hash != &latest && !old_hash.is_some_and(|v| v.eq_ignore_ascii_case(hash))
-        });
+        let custom = current
+            .as_ref()
+            .is_some_and(|hash| hash != &latest && old_hash != Some(hash));
         if custom {
             if from_old {
                 save(&path, existing.as_deref().unwrap())?;
@@ -850,6 +856,62 @@ mod migration_tests {
             read(&lists.join("list-google.txt.upstream")).unwrap(),
             b"new\n"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn seed_lowercase_receipt(root: &Path) {
+        let data = root.join("new");
+        let mut hashes = BTreeMap::new();
+        for name in SEED_LISTS {
+            save(&root.join("resources/lists").join(name), b"first").unwrap();
+            hashes.insert(name, content_hash(b"first").to_ascii_lowercase());
+        }
+        save(
+            &data.join("seed-list-receipt.json"),
+            &serde_json::to_vec(&hashes).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn lowercase_receipt_preserves_upstream_edits_and_cleans_up_unmodified_copies() {
+        let root = tmp();
+        seed_lowercase_receipt(&root);
+        let data = root.join("new");
+        let lists = data.join("lists");
+        let edited = lists.join("list-general.txt.upstream");
+        let obsolete = lists.join("list-google.txt.upstream");
+        save(&lists.join("list-general.txt"), b"custom").unwrap();
+        save(&edited, b"local edits").unwrap();
+        save(&lists.join("list-google.txt"), b"first").unwrap();
+        save(&obsolete, b"first").unwrap();
+
+        sync_lists(&data, &root.join("old"), &root, false).unwrap();
+        assert_eq!(read(&edited).unwrap(), b"local edits");
+        assert!(!obsolete.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lowercase_receipt_refreshes_pristine_upstream_without_backup() {
+        let root = tmp();
+        seed_lowercase_receipt(&root);
+        let data = root.join("new");
+        let lists = data.join("lists");
+        let candidate = lists.join("list-general.txt.upstream");
+        save(&lists.join("list-general.txt"), b"custom").unwrap();
+        save(&candidate, b"first").unwrap();
+        save(&root.join("resources/lists/list-general.txt"), b"second").unwrap();
+
+        sync_lists(&data, &root.join("old"), &root, false).unwrap();
+        assert_eq!(read(&candidate).unwrap(), b"second");
+        assert!(!fs::read_dir(&lists).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("list-general.txt.upstream.before-")
+        }));
         fs::remove_dir_all(root).unwrap();
     }
 
