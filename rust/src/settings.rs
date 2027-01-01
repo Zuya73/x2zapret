@@ -5,7 +5,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-const SEED_LISTS: [&str; 5] = [
+pub(crate) const SEED_LISTS: [&str; 5] = [
     "ipset-all.txt.backup",
     "ipset-exclude.txt",
     "list-general.txt",
@@ -466,18 +466,29 @@ impl Layout {
     }
 }
 
+// An unpacked update must pass the same checks as a fresh launch, before
+// either operation starts writing lists into the user's profile.
+pub(crate) fn check_seed_lists(root: &Path) -> Fallible<()> {
+    for name in SEED_LISTS {
+        let path = root.join("resources/lists").join(name);
+        files::check(&path)?;
+        let meta = fs::metadata(&path).map_err(|e| {
+            format!("Не удалось открыть resources/lists/{name}. Повторите установку x2zapret или распакуйте весь ZIP в отдельную папку. {e}")
+        })?;
+        if !meta.is_file() || meta.len() > files::LIMIT {
+            return Err(format!(
+                "Для resources/lists/{name} нужен файл размером до 16 МиБ."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn bundle_root(exe: &Path) -> Fallible<PathBuf> {
     let root = exe.parent().ok_or("Не определена папка программы")?;
     let resources = root.join("resources");
     if resources.join("catalogs/strategies.json").is_file() {
-        // Check the whole seed set before initializing or migrating any lists.
-        for name in SEED_LISTS {
-            if !resources.join("lists").join(name).is_file() {
-                return Err(format!(
-                    "Отсутствует resources/lists/{name}. Повторите установку x2zapret или распакуйте весь ZIP в отдельную папку."
-                ));
-            }
-        }
+        check_seed_lists(root)?;
         return Ok(root.to_owned());
     }
     #[cfg(debug_assertions)]

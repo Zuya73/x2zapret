@@ -305,7 +305,7 @@ pub(super) fn validate_extracted(target: &Path) -> ResultOf<()> {
     if !profiles.iter().any(|entry| entry["id"] == "general") {
         return Err("В архиве отсутствует основной профиль.".into());
     }
-    Ok(())
+    crate::settings::check_seed_lists(target)
 }
 
 fn download(ctx: &Context, pkg: &Package) -> Report {
@@ -664,7 +664,24 @@ mod tests {
         fs::write(&exe, bytes).unwrap();
         assert!(validate_extracted(package).is_err());
         fs::write(engine, bytes).unwrap();
+        let lists = package.join("resources/lists");
+        fs::create_dir_all(&lists).unwrap();
+        for name in crate::settings::SEED_LISTS {
+            assert!(validate_extracted(package).unwrap_err().contains(name));
+            fs::write(lists.join(name), "# seed").unwrap();
+        }
         validate_extracted(package).unwrap();
+        let last = lists.join("list-google.txt");
+        fs::File::create(&last)
+            .unwrap()
+            .set_len(files::LIMIT + 1)
+            .unwrap();
+        assert!(
+            validate_extracted(package)
+                .unwrap_err()
+                .contains("list-google.txt")
+        );
+        fs::write(&last, "# seed").unwrap();
         for bad in [b"MZ".as_slice(), &[0; 4096]] {
             fs::write(&exe, bad).unwrap();
             assert!(validate_extracted(package).is_err());
