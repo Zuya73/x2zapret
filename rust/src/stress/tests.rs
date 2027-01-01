@@ -34,6 +34,34 @@ fn cfg_equivalent_numeric_spellings_select_the_same_patterns() {
     assert_eq!(patterns("000", "0x03"), patterns("0X00", "3"));
     assert_eq!(patterns("0x10", "0x02"), [6, 10, 18, 6]);
 }
+
+#[test]
+fn cfg_rejects_malformed_numbers_only_when_used_to_select_a_pattern() {
+    for step in [
+        "MirrorMove\nParameter=0xZZ",
+        "SimpleTest\nPattern Mode=0\nParameter=",
+        "SimpleTest\nPattern Mode=1\nPattern Param0=18446744073709551616",
+        "SimpleTest\nPattern Mode=2\nParameter=not-a-number",
+    ] {
+        let cfg = SOURCE.replace("MirrorMove128", step);
+        assert!(
+            Sequence::parse(cfg.as_bytes())
+                .unwrap_err()
+                .contains("Test1")
+        );
+    }
+    let cfg = SOURCE
+        .replace(
+            "Enable=0",
+            "Enable=0\nFunction=MirrorMove\nParameter=invalid",
+        )
+        .replace("Pattern Mode=2", "Pattern Mode=1\nParameter=unused");
+    assert_eq!(
+        Sequence::parse(cfg.as_bytes()).unwrap().patterns,
+        [6, 13, 18, 6]
+    );
+}
+
 fn temp() -> Context {
     Context {
         confirmed: true,

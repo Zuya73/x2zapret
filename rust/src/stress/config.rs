@@ -129,7 +129,7 @@ impl Sequence {
                 _ => return Err(format!("Неверное поле Enable в Test{i}.")),
             }
             patterns.push(translate(test).ok_or_else(|| {
-                format!("Test{i} не поддерживается. Используйте встроенную программу проверки.")
+                format!("Проверьте функцию и параметры Test{i} или выберите встроенную программу проверки.")
             })?);
         }
         if patterns.is_empty() {
@@ -164,12 +164,13 @@ fn pattern_number(text: &str) -> Option<u64> {
     }
 }
 fn translate(test: &Fields<'_>) -> Option<usize> {
-    let number = |name| test.get(name).and_then(|s| pattern_number(s));
-    let parameter = number("parameter").unwrap_or_default();
+    // Missing selectors use the original defaults. A malformed selector must
+    // not silently switch the active step to a different memory pattern.
+    let number = |name, default| test.get(name).map_or(Some(default), |s| pattern_number(s));
     Some(match test.get("function")?.to_ascii_lowercase().as_str() {
         "refreshstable" => 18,
         "mirrormove" => {
-            if parameter.is_multiple_of(2) {
+            if number("parameter", 0)?.is_multiple_of(2) {
                 10
             } else {
                 9
@@ -178,21 +179,21 @@ fn translate(test: &Fields<'_>) -> Option<usize> {
         "mirrormove128" => 13,
         "simpletest" => match test.get("pattern mode").copied()? {
             "0" => {
-                if parameter.is_multiple_of(2) {
+                if number("parameter", 0)?.is_multiple_of(2) {
                     0
                 } else {
                     1
                 }
             }
             "1" => {
-                if number("pattern param0") == Some(0) {
+                if number("pattern param0", 1)? == 0 {
                     2
                 } else {
                     6
                 }
             }
             "2" => {
-                if parameter.is_multiple_of(2) {
+                if number("parameter", 0)?.is_multiple_of(2) {
                     7
                 } else {
                     8
