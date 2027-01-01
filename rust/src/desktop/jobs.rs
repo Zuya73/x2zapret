@@ -138,15 +138,16 @@ impl App {
                 params += "\nДатчик обязателен свыше 60 с для CPU и RAM, свыше 30 с для GPU.";
             }
             let msg = format!("{label}?\n\n{}\n\n{}{params}", self.title(), details);
-            if unsafe {
+            let response = unsafe {
                 MessageBoxW(
                     self.hwnd,
                     wide(&msg).as_ptr(),
                     wide("Подтверждение действия").as_ptr(),
                     MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
                 )
-            } != IDYES
-            {
+            };
+            shell::record_dialog_result(response);
+            if response != IDYES {
                 return Ok(());
             }
         }

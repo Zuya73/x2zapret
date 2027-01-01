@@ -3,7 +3,7 @@ mod buttons;
 mod caption;
 mod frame;
 pub(super) const BAR: i32 = frame::HEIGHT;
-pub(super) use buttons::probing;
+pub(super) use buttons::{probing, record_dialog_result};
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
@@ -358,7 +358,7 @@ impl App {
                     }
                 }
                 if let Some(i) = pressed.filter(|&i| Some(i) == self.at(p)) {
-                    if buttons::captured(i) {
+                    if buttons::captured(i, &self.hits[i].1) {
                         return Some(0);
                     }
                     let cmd = self.hits[i].1.clone();

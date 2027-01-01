@@ -593,10 +593,18 @@ impl App {
         {
             return;
         }
-        let search = matches!(
-            cmd,
-            Cmd::Search | Cmd::ClearQuery | Cmd::Favorites | Cmd::Recent
-        );
+        let restore_search = matches!(cmd, Cmd::Page("Tools") | Cmd::History(_));
+        let search = restore_search
+            || matches!(
+                cmd,
+                Cmd::Search
+                    | Cmd::ClearQuery
+                    | Cmd::Favorites
+                    | Cmd::Recent
+                    | Cmd::Category(_)
+                    | Cmd::Filter
+                    | Cmd::Dense
+            );
         if matches!(
             cmd,
             Cmd::Favorites
@@ -637,6 +645,17 @@ impl App {
         {
             unsafe {
                 SetFocus(self.field);
+                // Restoring a visit rewrites the EDIT text, resetting its caret.
+                // Filtering in place must preserve an existing selection.
+                if restore_search && !self.query.is_empty() {
+                    let end = GetWindowTextLengthW(self.field);
+                    SendMessageW(
+                        self.field,
+                        windows_sys::Win32::UI::Controls::EM_SETSEL,
+                        end as usize,
+                        end as isize,
+                    );
+                }
             }
         }
     }

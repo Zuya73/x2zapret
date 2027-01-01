@@ -25,7 +25,9 @@ impl App {
                 .iter()
                 .position(|(a, _)| a.contains(c.pointer.0, c.pointer.1))
         })?;
-        let (a, cmd) = c.hits.get(index)?;
+        self.control_hint(c.hits.get(index)?)
+    }
+    pub(super) fn control_hint(&self, (a, cmd): &(Area, Cmd)) -> Option<&'static str> {
         if let Cmd::Star(id) = cmd {
             return Some(if self.layout.favorites.iter().any(|e| e == id) {
                 "Убрать из избранного"

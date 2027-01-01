@@ -78,7 +78,8 @@ impl App {
                 && [from, to].into_iter().flatten().any(|i| {
                     self.hits
                         .get(i)
-                        .is_some_and(|(a, cmd)| a.0 < self.side() || matches!(cmd, Cmd::Star(_)))
+                        .and_then(|hit| self.control_hint(hit))
+                        .is_some()
                 })
             {
                 InvalidateRect(
