@@ -20,16 +20,31 @@ impl Delay {
             self.overflow += 1;
         }
     }
-    fn percentile(&self, p: u64) -> String {
-        let rank = (self.count as u64 * p).div_ceil(100) as u32;
+    fn bin_at_rank(&self, rank: u32) -> usize {
         let mut sum = 0;
         for (i, n) in self.bins.iter().enumerate() {
             sum += n;
             if sum >= rank {
-                return i.to_string();
+                return i;
             }
         }
-        "≥32".into()
+        self.bins.len()
+    }
+    fn percentile(&self, p: u64) -> String {
+        let rank = (self.count as u64 * p).div_ceil(100) as u32;
+        let bin = self.bin_at_rank(rank);
+        if bin == self.bins.len() {
+            format!("≥{bin}")
+        } else {
+            bin.to_string()
+        }
+    }
+    fn median(&self) -> String {
+        let lower = self.bin_at_rank(self.count.div_ceil(2));
+        let upper = self.bin_at_rank(self.count / 2 + 1);
+        // The overflow bin only gives a lower bound for the middle pair.
+        let prefix = if upper == self.bins.len() { "≥" } else { "" };
+        format!("{prefix}{}", (lower + upper) as f64 / 2.)
     }
     pub fn report(&self) -> String {
         if self.count == 0 {
@@ -38,7 +53,7 @@ impl Delay {
         format!(
             "Очередь Windows · {} событий · медиана {} мс · p95 {} мс\nМаксимум {} мс · от 32 мс и выше {}. Без задержки USB и дисплея.",
             self.count,
-            self.percentile(50),
+            self.median(),
             self.percentile(95),
             self.peak,
             self.overflow
@@ -98,6 +113,19 @@ impl Levels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn median_averages_middle_delays_and_marks_overflow_bounds() {
+        let mut d = Delay::default();
+        d.push(0, 8);
+        d.push(0, 1);
+        assert!(d.report().contains("медиана 4.5 мс · p95 8 мс"));
+        d.push(0, 100);
+        assert_eq!(d.median(), "8");
+        d.push(0, 40);
+        assert_eq!(d.median(), "≥20");
+        d.push(0, 90);
+        assert_eq!(d.median(), "≥32");
+    }
     #[test]
     fn bounded_queue_and_wrap() {
         let mut d = Delay::default();
