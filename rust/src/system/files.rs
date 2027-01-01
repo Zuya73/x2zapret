@@ -394,19 +394,7 @@ pub(super) fn move_new(src: &Path, dest: &Path) -> Result<(), String> {
         return Err("В папке назначения уже есть такой файл.".into());
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn MoveFileW(a: *const u16, b: *const u16) -> i32;
-        }
-        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-        let (a, b) = (wide(src), wide(dest));
-        // SAFETY: both paths are NUL-terminated and remain allocated. MoveFileW never replaces a destination.
-        if unsafe { MoveFileW(a.as_ptr(), b.as_ptr()) } == 0 {
-            return Err(io(std::io::Error::last_os_error()));
-        }
-    }
+    crate::maintenance::files::publish_new(src, dest).map_err(io)?;
     #[cfg(not(windows))]
     {
         fs::hard_link(src, dest).map_err(io)?;

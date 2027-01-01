@@ -1,4 +1,6 @@
 use super::{Report, ResultOf};
+#[cfg(not(windows))]
+use std::fs::hard_link as publish_new;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -98,6 +100,32 @@ pub fn temporary(dir: &Path) -> ResultOf<(File, Temporary)> {
     Ok((file, Temporary(name)))
 }
 
+// The staged export and destination share a directory. MoveFileW also
+// works on FAT/exFAT and never replaces an existing destination.
+#[cfg(windows)]
+pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    if [source, destination]
+        .iter()
+        .any(|p| p.as_os_str().as_encoded_bytes().contains(&0))
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    let (from, to) = (wide(source), wide(destination));
+    // SAFETY: both NUL-terminated buffers stay alive for the entire call.
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub fn write(path: &Path, content: &[u8], replace: bool) -> ResultOf<()> {
     if content.len() as u64 > LIMIT {
         return Err("Копия больше 16 МиБ.".into());
@@ -114,7 +142,7 @@ pub fn write(path: &Path, content: &[u8], replace: bool) -> ResultOf<()> {
         fs::rename(&tmp.0, path).map_err(error)
     } else {
         // Atomic create without clobbering a file created after selection.
-        fs::hard_link(&tmp.0, path).map_err(|e| {
+        publish_new(&tmp.0, path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
                 "Файл уже есть. Выберите новое имя.".into()
             } else {
@@ -122,6 +150,26 @@ pub fn write(path: &Path, content: &[u8], replace: bool) -> ResultOf<()> {
             }
         })
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn publish_new_moves_the_staged_file_without_overwriting_another_export() {
+    let dir = std::env::temp_dir().join(format!("x2-export-{}", nonce()));
+    fs::create_dir(&dir).unwrap();
+    let source = dir.join(".stage.tmp");
+    let destination = dir.join("Копия настроек.json");
+    fs::write(&source, b"first").unwrap();
+    publish_new(&source, &destination).unwrap();
+    assert!(!source.exists());
+    fs::write(&source, b"second").unwrap();
+    assert_eq!(
+        publish_new(&source, &destination).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"second");
+    assert_eq!(fs::read(&destination).unwrap(), b"first");
+    fs::remove_dir_all(dir).unwrap();
 }
 
 pub fn external(input: &str, data: &Path, bundle: &Path) -> ResultOf<PathBuf> {
