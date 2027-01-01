@@ -71,6 +71,7 @@ const FLAGS: [(usize, f64, &str); 7] = [
     (7, 30., "диск ≥30 мс"),
     (9, 100., "пинг ≥100 мс"),
 ];
+const MATCH_MS: u64 = 2500;
 impl Stream {
     fn add(&mut self, at: u64, ms: f64, archive: &Archive) {
         self.frames += 1;
@@ -79,12 +80,12 @@ impl Stream {
         }
         self.slow += 1;
         let rows = &archive.samples;
-        let next = rows.partition_point(|s| s.at < at);
-        let Some(index) = [next, next.saturating_sub(1)]
-            .into_iter()
-            .filter(|&i| i < rows.len() && rows[i].elapsed <= 2500)
-            .min_by_key(|&i| rows[i].at.abs_diff(at))
-            .filter(|&i| rows[i].at.abs_diff(at) <= 2500)
+        // A slow reading can hide another valid sample on the same side of the frame.
+        let first = rows.partition_point(|s| s.at < at.saturating_sub(MATCH_MS));
+        let Some(index) = (first..rows.len())
+            .take_while(|&i| rows[i].at <= at + MATCH_MS)
+            .filter(|&i| rows[i].elapsed <= MATCH_MS)
+            .min_by_key(|&i| (rows[i].at.abs_diff(at), rows[i].at < at))
         else {
             return;
         };
@@ -143,7 +144,7 @@ pub(super) fn analyze(text: &str, offset: i64, archive: &Archive, ctx: &Context)
         }
     };
     let mut groups = BTreeMap::<[Cow<'_, str>; 3], Stream>::new();
-    let first_at = archive.samples[0].at.saturating_sub(2500);
+    let first_at = archive.samples[0].at.saturating_sub(MATCH_MS);
     let mut ignored = 0;
     for (i, line) in lines.enumerate() {
         if ctx.cancelled() {
@@ -171,7 +172,7 @@ pub(super) fn analyze(text: &str, offset: i64, archive: &Archive, ctx: &Context)
         let Some(at) = r.start.checked_add_signed(offset + delta.round() as i64) else {
             continue;
         };
-        if at < first_at || at > r.end + 2500 {
+        if at < first_at || at > r.end + MATCH_MS {
             continue;
         }
         let key = keys.map(|index| index.map(|i| row[i].clone()).unwrap_or_default());

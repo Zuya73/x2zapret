@@ -182,6 +182,19 @@ fn old_presentmon_semicolon_decimal_comma_and_signed_offset() {
 }
 
 #[test]
+fn frames_find_nearest_valid_sample_past_a_slow_reading() {
+    let ctx = context();
+    let mut a = series();
+    a.samples[1].elapsed = 3500;
+    a.push(START, sample(START + 7500, 10.)).unwrap();
+    let csv = "CPUStartTime,FrameTime\n4500,82\n4501,77";
+    let s = frames::analyze(csv, 0, &a, &ctx).unwrap();
+    assert!(s.contains("рядом с замером 1") && s.contains("CPU ≥90% · 1"));
+    assert!(s.contains("кадр +4.50 с · замер +2.00 с"));
+    assert!(!s.contains("Пинг без ответа"));
+}
+
+#[test]
 fn sparse_data_and_slow_providers_never_fabricate_matches() {
     let ctx = context();
     let mut a = series();
