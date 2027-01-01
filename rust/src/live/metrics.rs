@@ -147,11 +147,17 @@ impl Summary {
     }
     fn text(&self) -> String {
         let ms = |v: Option<f64>| v.map(|n| format!("{n:.1} мс")).unwrap_or("—".into());
+        let loss = self.loss();
+        // Keep a single miss or reply visible even in a four-hour recording.
+        let digits = if (loss > 0. && loss < 0.1) || (loss > 99.9 && loss < 100.) {
+            3
+        } else {
+            1
+        };
         format!(
-            "ответы {}/{} · без ответа {:.1}% · среднее {} · пик {} · джиттер {}",
+            "ответы {}/{} · без ответа {loss:.digits$}% · среднее {} · пик {} · джиттер {}",
             self.received,
             self.sent,
-            self.loss(),
             ms(self.avg()),
             ms((self.received > 0).then_some(self.peak)),
             ms(self.jitter())
@@ -440,6 +446,21 @@ mod tests {
         assert!(!skipped.contains("Шлюз ·") && !skipped.contains("до шлюза"));
         assert!(report("—").contains("Участок до шлюза оценить не удалось"));
         assert!(report("1").contains("Шлюз отвечает стабильно"));
+    }
+    #[test]
+    fn long_recordings_distinguish_rare_losses_and_replies_from_exact_extremes() {
+        let mut replies = Summary::default();
+        let mut misses = Summary::default();
+        for _ in 0..14_399 {
+            replies.add(Some(10.));
+            misses.add(None);
+        }
+        assert!(replies.text().contains("без ответа 0.0%"));
+        assert!(misses.text().contains("без ответа 100.0%"));
+        replies.add(None);
+        misses.add(Some(10.));
+        assert!(replies.text().contains("14399/14400 · без ответа 0.007%"));
+        assert!(misses.text().contains("1/14400 · без ответа 99.993%"));
     }
     #[test]
     fn losses_break_jitter() {
