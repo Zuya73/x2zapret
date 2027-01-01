@@ -366,7 +366,20 @@ impl App {
         if self.page != "notifications" || !self.query.is_empty() || self.only_errors {
             return Err("История не восстановила фильтр уведомлений".into());
         }
+        self.notice("smart", false, "SSD 1 прошёл проверку");
+        self.notice("smart", true, "SSD 2 недоступен");
+        self.query = "НАКОПИТЕЛИ".into();
+        set(self.field, &self.query);
+        self.output();
+        let report = get(self.report);
+        if !report.contains("SSD 1 прошёл проверку") || report.contains("SSD 2 недоступен")
+        {
+            return Err("Не работает поиск по названию канала уведомлений".into());
+        }
         self.handle(Cmd::Filter)?;
+        if get(self.report).contains("SSD 1 прошёл проверку") {
+            return Err("Поиск по каналу обошёл фильтр ошибок".into());
+        }
         self.handle(Cmd::Page("Logs"))?;
         if self.only_errors {
             return Err("Фильтр уведомлений скрыл записи журнала".into());

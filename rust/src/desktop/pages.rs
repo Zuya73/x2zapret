@@ -37,11 +37,9 @@ impl App {
                 self.notices
                     .iter()
                     .rev()
-                    .filter(|r| {
-                        (!self.only_errors || r.1 == workspace::CHANNELS[0])
-                            && (q.is_empty() || r.2.to_lowercase().contains(&q))
-                    })
+                    .filter(|r| !self.only_errors || r.1 == workspace::CHANNELS[0])
                     .map(|r| format!("{}  ·  {}", r.1, r.2))
+                    .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
                     .collect::<Vec<_>>()
                     .join("\n\n")
             }
