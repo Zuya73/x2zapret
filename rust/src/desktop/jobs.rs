@@ -238,9 +238,7 @@ impl App {
                 self.say(bad, format!("{}  ·  {}", job.label, msg));
                 self.results.insert(job.id, msg);
                 // Silent checks leave the current report and its selection intact.
-                if (self.page == job.id || matches!(self.page, "Logs" | "notifications"))
-                    && self.page != "lists"
-                {
+                if (self.page == job.id || self.page == "notifications") && self.page != "lists" {
                     self.output()
                 }
             }
@@ -385,6 +383,31 @@ impl App {
         if self.only_errors {
             return Err("Фильтр уведомлений скрыл записи журнала".into());
         }
+        let previous_logs = std::mem::take(&mut self.logs);
+        self.query = "локальная запись".into();
+        set(self.field, &self.query);
+        self.handle(Cmd::Filter)?;
+        self.say(true, "Локальная запись об ошибке".into());
+        self.arrange();
+        let visible = get(self.report);
+        if !self.can_export() || !visible.contains("Локальная запись об ошибке")
+        {
+            return Err("Открытый журнал пропустил локальную ошибку".into());
+        }
+        SendMessageW(self.report, EM_SETSEL, 2, 7);
+        self.say(false, "Локальная запись без ошибки".into());
+        self.say(true, "Другая ошибка".into());
+        if get(self.report) != visible
+            || SendMessageW(self.report, EM_GETSEL, 0, 0) != (2 | (7 << 16))
+        {
+            return Err("Скрытые записи изменили отфильтрованный журнал".into());
+        }
+        self.logs.resize(200, (false, String::new()));
+        self.say(false, "Смена самой старой записи".into());
+        if self.can_export() || !get(self.report).is_empty() {
+            return Err("Журнал сохранил вытесненную запись".into());
+        }
+        self.logs = previous_logs;
         for (page, tab, error) in [
             ("ports", 1, "Операция отменена."),
             ("lists", 2, "Проверка остановлена."),

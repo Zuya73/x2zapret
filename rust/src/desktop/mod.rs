@@ -256,18 +256,31 @@ impl App {
             InvalidateRect(self.hwnd, null(), 0);
         }
     }
+    fn log_matches(&self, row: &(bool, String), query: &str) -> bool {
+        (!self.only_errors || row.0) && (query.is_empty() || row.1.to_lowercase().contains(query))
+    }
     fn say(&mut self, failed: bool, msg: String) {
-        if self.logs.len() >= 200 {
-            self.logs.remove(0);
-        }
-        self.logs.push((
+        let removed = (self.logs.len() >= 200).then(|| self.logs.remove(0));
+        let row = (
             failed,
             format!(
                 "{}   {}",
                 workspace::clock(),
                 msg.chars().take(2400).collect::<String>()
             ),
-        ));
+        );
+        // A filtered-out message can still evict a visible row at the limit.
+        let refresh = self.page == "Logs" && {
+            let query = self.query.to_lowercase();
+            self.log_matches(&row, &query)
+                || removed
+                    .as_ref()
+                    .is_some_and(|old| self.log_matches(old, &query))
+        };
+        self.logs.push(row);
+        if refresh {
+            self.output();
+        }
         self.dirty()
     }
     fn update(&mut self, key: &str, v: Value) -> Fallible<()> {

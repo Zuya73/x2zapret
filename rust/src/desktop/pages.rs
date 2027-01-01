@@ -48,10 +48,7 @@ impl App {
                 self.logs
                     .iter()
                     .rev()
-                    .filter(|(bad, text)| {
-                        (!self.only_errors || *bad)
-                            && (query.is_empty() || text.to_lowercase().contains(&query))
-                    })
+                    .filter(|row| self.log_matches(row, &query))
                     .map(|(_, text)| text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n\n")
