@@ -49,6 +49,21 @@ fn check(code: u32) -> Result<(), String> {
     }
 }
 
+// WinMM appends each requeued buffer to the tail. Keep the oldest one first,
+// even if a delayed poll finds several completed blocks across a wrap.
+fn drain_ready<T: Copy>(
+    blocks: &mut [T],
+    mut consume: impl FnMut(T) -> Result<bool, String>,
+) -> Result<(), String> {
+    for _ in 0..blocks.len() {
+        if !consume(blocks[0])? {
+            break;
+        }
+        blocks.rotate_left(1);
+    }
+    Ok(())
+}
+
 impl Mic {
     pub fn open() -> Result<Self, String> {
         let format = WAVEFORMATEX {
@@ -102,21 +117,20 @@ impl Mic {
 
     pub fn poll(&mut self) -> Result<(), String> {
         let mut peak = None;
-        for &block in &self.blocks {
-            unsafe {
-                let h = &raw mut (*block).header;
-                // Block is 8-byte aligned. dwFlags is 32-bit aligned even in WinMM's packed header.
-                if read_volatile(&raw const (*h).dwFlags) & WHDR_DONE == 0 {
-                    continue;
-                }
-                let n = ((*h).dwBytesRecorded as usize / 2).min(N);
-                let samples = &(*block).data;
-                peak = peak.max(super::metrics::pcm_peak(&samples[..n]));
-                self.levels.push(&samples[..n]);
-                self.samples += n;
-                check(waveInAddBuffer(self.input, h, HEADER))?;
+        drain_ready(&mut self.blocks, |block| unsafe {
+            let h = &raw mut (*block).header;
+            // Block is 8-byte aligned. dwFlags is 32-bit aligned even in WinMM's packed header.
+            if read_volatile(&raw const (*h).dwFlags) & WHDR_DONE == 0 {
+                return Ok(false);
             }
-        }
+            let n = ((*h).dwBytesRecorded as usize / 2).min(N);
+            let samples = &(*block).data;
+            peak = peak.max(super::metrics::pcm_peak(&samples[..n]));
+            self.levels.push(&samples[..n]);
+            self.samples += n;
+            check(waveInAddBuffer(self.input, h, HEADER))?;
+            Ok(true)
+        })?;
         if let Some(value) = peak {
             self.current = 100. * value as f64 / 32768.;
             self.peak = self.peak.max(self.current);
@@ -174,4 +188,37 @@ pub(super) fn devices() -> Report {
         list.push("Нет доступных устройств WinMM.".into());
     }
     Ok(list.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delayed_poll_keeps_speech_out_of_background_across_buffer_wrap() {
+        let mut blocks = [0, 1, 2, 3, 4, 5];
+        let mut levels = super::super::quality::Levels::default();
+        // Nine full cycles and five more blocks leave 50 ms of background in slot 5.
+        levels.push(&vec![100; 54 * N]);
+        drain_ready(&mut blocks, |slot| {
+            if slot == 5 {
+                return Ok(false);
+            }
+            levels.push(&[100; N]);
+            Ok(true)
+        })
+        .unwrap();
+        drain_ready(&mut blocks, |slot| {
+            match slot {
+                5 => levels.push(&[100; N]),
+                0 => levels.push(&[1000; N]),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(blocks[0], 1);
+        levels.push(&vec![1000; 19 * N]);
+        assert!(levels.report().contains("+20.0 дБ"));
+    }
 }
