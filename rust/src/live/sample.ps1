@@ -35,7 +35,7 @@ $readHardware={
     try {
         $cpu=(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter 'Name=''_Total''' -OperationTimeoutSec 2).PercentProcessorTime
         $os=Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 2
-        if ($os.TotalVisibleMemorySize -gt 0) { $mem=100*(1-$os.FreePhysicalMemory/$os.TotalVisibleMemorySize) }
+        if ($os.TotalVisibleMemorySize -gt 0 -and $null -ne $os.FreePhysicalMemory) { $mem=100*(1-$os.FreePhysicalMemory/$os.TotalVisibleMemorySize) }
     } catch {}
     try {
         $interfaces=@(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface -OperationTimeoutSec 2)
@@ -52,9 +52,13 @@ $readHardware={
     foreach ($ns in 'root/LibreHardwareMonitor','root/OpenHardwareMonitor') {
         try {
             $temp=@(Get-CimInstance -Namespace $ns -ClassName Sensor -Filter 'SensorType=''Temperature''' -OperationTimeoutSec 2)
-            $cpuC=($temp | Where-Object { $_.Identifier -like '*cpu/*' -and $_.Name -match 'Package|Tctl|Tdie|Core Max' } | Select-Object -First 1).Value
-            $gpuC=($temp | Where-Object { $_.Identifier -like '*/gpu*' -and $_.Name -match 'Core|Hot Spot' } | Select-Object -First 1).Value
-            if ($null -ne $cpuC -or $null -ne $gpuC) { break }
+            if ($null -eq $cpuC) {
+                $cpuC=($temp | Where-Object { $null -ne $_.Value -and $_.Identifier -like '*cpu/*' -and $_.Name -match 'Package|Tctl|Tdie|Core Max' } | Select-Object -First 1).Value
+            }
+            if ($null -eq $gpuC) {
+                $gpuC=($temp | Where-Object { $null -ne $_.Value -and $_.Identifier -like '*/gpu*' -and $_.Name -match 'Core|Hot Spot' } | Select-Object -First 1).Value
+            }
+            if ($null -ne $cpuC -and $null -ne $gpuC) { break }
         } catch {}
     }
     $values=foreach ($n in @($cpu,$mem,$gpu,$cpuC,$gpuC,$rx,$tx)) {

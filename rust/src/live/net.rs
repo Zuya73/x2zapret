@@ -200,6 +200,28 @@ pub(super) fn execute(id: &str, action: &str, input: &str, ctx: &Context) -> Rep
 mod tests {
     use super::*;
     #[test]
+    fn hardware_sample_combines_providers_without_inventing_memory_usage() {
+        // Run only the local sampling block with synthetic CIM data.
+        let (_, block) = include_str!("sample.ps1")
+            .split_once("$readHardware=")
+            .unwrap();
+        let (block, _) = block.split_once("$worker=$pending=").unwrap();
+        let mock = r#"
+function Get-CimInstance($ClassName,$Namespace) {
+    if ($ClassName -eq 'Win32_OperatingSystem') { [pscustomobject]@{TotalVisibleMemorySize=100;FreePhysicalMemory=$null} }
+    if ($ClassName -eq 'Sensor') {
+        if ($Namespace -eq 'root/LibreHardwareMonitor') { [pscustomobject]@{Identifier='/intelcpu/0';Name='Package';Value=50} }
+        else { [pscustomobject]@{Identifier='/gpu/0';Name='Core';Value=65} }
+    }
+}
+"#;
+        let script = format!("{mock}\n& {block}");
+        let (line, _) =
+            powershell(&script, &[], 15, false, &super::super::tests::context()).unwrap();
+        assert_eq!(line, "—|—|—|50|65|—|—");
+    }
+
+    #[test]
     fn embedded_scripts_parse_without_running_them() {
         let ctx = super::super::tests::context();
         for script in [include_str!("sample.ps1"), include_str!("commands.ps1")] {
