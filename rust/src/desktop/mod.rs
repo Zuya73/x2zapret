@@ -365,7 +365,7 @@ impl App {
                     return Err("Сначала отключите текущий профиль".into());
                 }
                 self.update("strategyId", json!(connection::profiles()[i].id))?;
-                self.goto("Home")
+                self.open_page("Home")
             }
             Cmd::Next(direction) => {
                 let n = self.count();

@@ -541,10 +541,26 @@ impl App {
             return Err("Порядок карточек".into());
         }
         self.handle(Cmd::MoveCard(0, 1))?;
-        self.goto("Strategies");
-        self.handle(Cmd::Profile(2))?;
-        if self.opts["strategyId"] != connection::profiles()[2].id {
+        self.goto("Home");
+        self.handle(Cmd::Page("Strategies"))?;
+        self.handle(Cmd::Next(1))?;
+        let selected = self.offset;
+        self.handle(Cmd::Page("Settings"))?;
+        self.handle(Cmd::History(-1))?;
+        self.handle(Cmd::Profile(selected))?;
+        if self.opts["strategyId"] != connection::profiles()[selected].id {
             return Err("Профиль".into());
+        }
+        if self.page != "Home" || self.history_available(1) {
+            return Err("Выбор профиля оставил прежний переход вперёд".into());
+        }
+        self.handle(Cmd::History(-1))?;
+        if self.page != "Strategies" || self.offset != selected {
+            return Err("Не восстановлена страница выбранного профиля".into());
+        }
+        self.handle(Cmd::History(1))?;
+        if self.page != "Home" || self.busy() {
+            return Err("Не восстановлен обзор после выбора профиля".into());
         }
         self.goto("Diagnostics");
         self.arrange();
