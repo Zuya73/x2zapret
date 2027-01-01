@@ -155,11 +155,7 @@ pub(super) fn configure(action: &str, input: &str, ctx: &Context) -> Report {
 }
 
 pub(super) fn read_series(path: &std::path::Path) -> Result<Vec<Metric>, String> {
-    files::verified_path(path)?;
-    if path.metadata().map_err(io)?.len() > 4 * 1024 * 1024 {
-        return Err("Слишком большой снимок.".into());
-    }
-    json(&fs::read_to_string(path).map_err(io)?)
+    parse_series(&read_snapshot(path)?)
 }
 pub(super) fn trends(search: &str, ctx: &Context) -> Report {
     let mut all = Vec::new();
@@ -167,11 +163,14 @@ pub(super) fn trends(search: &str, ctx: &Context) -> Report {
     for file in history_files("sensors", ctx)?.iter().take(30).rev() {
         check(ctx)?;
         match read_series(file) {
-            Ok(mut series) => all.append(&mut series),
-            Err(_) => skipped += 1,
+            Ok(mut series) if !series.is_empty() => all.append(&mut series),
+            _ => skipped += 1,
         }
     }
     if all.is_empty() {
+        if skipped > 0 {
+            return Err("Не удалось прочитать показания ни из одной серии.".into());
+        }
         return Err("Сначала запишите серию или сделайте несколько замеров.".into());
     }
     let report = display(&all, ctx);

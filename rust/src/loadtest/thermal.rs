@@ -60,24 +60,29 @@ struct Reading {
     value: f64,
 }
 
+// LibreHardwareMonitor exposes DDR5 SPD configuration as temperatures.
+pub(crate) fn is_spd_setting(name: &str) -> bool {
+    matches!(
+        name,
+        "Temperature Sensor Resolution"
+            | "Thermal Sensor Low Limit"
+            | "Thermal Sensor High Limit"
+            | "Thermal Sensor Critical Low Limit"
+            | "Thermal Sensor Critical High Limit"
+    )
+}
+
+// A single-CCD Ryzen may expose an unused second cache at zero.
+pub(crate) fn unused_ccd(parent: &str, name: &str, value: f64) -> bool {
+    parent.starts_with("/amdcpu/") && name == "L3 (CCD2)" && value == 0.0
+}
+
 impl Reading {
     fn is_placeholder(&self) -> bool {
-        // LibreHardwareMonitor exposes DDR5 SPD configuration as temperatures.
-        // Limits and resolution must neither trip the cutoff nor satisfy strict mode.
+        // A previously active sensor disappearing still fails the subset check.
         match self.group.as_str() {
-            "RAM" => matches!(
-                self.name.as_str(),
-                "Temperature Sensor Resolution"
-                    | "Thermal Sensor Low Limit"
-                    | "Thermal Sensor High Limit"
-                    | "Thermal Sensor Critical Low Limit"
-                    | "Thermal Sensor Critical High Limit"
-            ),
-            // A single-CCD Ryzen may expose an unused second cache at zero.
-            // A previously active sensor disappearing still fails the subset check.
-            "CPU" => {
-                self.parent.starts_with("/amdcpu/") && self.name == "L3 (CCD2)" && self.value == 0.0
-            }
+            "RAM" => is_spd_setting(&self.name),
+            "CPU" => unused_ccd(&self.parent, &self.name, self.value),
             _ => false,
         }
     }

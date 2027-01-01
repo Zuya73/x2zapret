@@ -36,7 +36,26 @@ struct Metric {
 }
 
 fn json<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, String> {
-    serde_json::from_str(s).map_err(|e| format!("Windows вернула неполный отчёт: {e}"))
+    serde_json::from_str(s.strip_prefix('\u{feff}').unwrap_or(s))
+        .map_err(|e| format!("Windows вернула неполный отчёт: {e}"))
+}
+// Apply the same exclusions to live readings and older saved snapshots.
+fn parse_series(text: &str) -> Result<Vec<Metric>, String> {
+    use crate::loadtest::thermal::{is_spd_setting, unused_ccd};
+    let mut series: Vec<Metric> = json(text)?;
+    series.retain(|m| {
+        if m.unit != "°C" {
+            return true;
+        }
+        let mut parts = m.name.splitn(3, " · ");
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some("LibreHardwareMonitor" | "OpenHardwareMonitor"), Some(parent), Some(name)) => {
+                !is_spd_setting(name) && !unused_ccd(parent, name, m.value)
+            }
+            _ => true,
+        }
+    });
+    Ok(series)
 }
 fn format_section(s: Section) -> String {
     let mut list = Vec::new();
@@ -124,6 +143,14 @@ fn history_match(snapshot: &str, header: &str, needle: &str) -> Option<String> {
     )
 }
 
+fn read_snapshot(path: &std::path::Path) -> Report {
+    files::verified_path(path)?;
+    if path.metadata().map_err(io)?.len() > 4 * 1024 * 1024 {
+        return Err("Слишком большой снимок.".into());
+    }
+    fs::read_to_string(path).map_err(io)
+}
+
 fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
     let mut lines = Vec::new();
     let mut paths = history_files(id, ctx)?;
@@ -136,24 +163,31 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
         );
     }
     let needle = search.to_lowercase();
-    let mut available = false;
+    if paths.is_empty() {
+        return Ok("Снимков пока нет.".into());
+    }
+    let mut available = 0;
     for path in &paths {
         check(ctx)?;
-        files::verified_path(path)?;
-        if path.metadata().map_err(io)?.len() > 4 * 1024 * 1024 {
+        let Ok(data) = read_snapshot(path) else {
             continue;
-        }
-        let data = fs::read_to_string(path).map_err(io)?;
+        };
         let matched = if id == "smart" {
             let Ok(snapshot) = json::<String>(&data) else {
                 continue;
             };
+            if snapshot.trim().is_empty() {
+                continue;
+            }
             history_match(
                 &snapshot,
                 snapshot.lines().next().unwrap_or_default(),
                 &needle,
             )
-        } else if let Ok(series) = json::<Vec<Metric>>(&data) {
+        } else if let Ok(series) = parse_series(&data) {
+            if series.is_empty() {
+                continue;
+            }
             history_match(
                 &monitor::display(&series, ctx),
                 &time_range(&series),
@@ -162,13 +196,18 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
         } else {
             continue;
         };
-        available = true;
+        available += 1;
         lines.extend(matched);
     }
-    if !available {
-        return Ok("Снимков пока нет.".into());
+    if available == 0 {
+        return Err("Не удалось прочитать показания ни из одного снимка.".into());
     }
-    Ok(filtered(&lines.join("\n\n"), ""))
+    let report = filtered(&lines.join("\n\n"), "");
+    let skipped = paths.len() - available;
+    if skipped > 0 {
+        return Ok(format!("Пропущено снимков: {skipped}.\n{report}"));
+    }
+    Ok(report)
 }
 fn field(value: &str) -> String {
     let prefix = if value.trim_start().starts_with(['=', '+', '-', '@']) {
@@ -331,7 +370,7 @@ fn sample(count: usize, ctx: &Context) -> Result<Vec<Metric>, String> {
         false,
         ctx,
     )?;
-    let series: Vec<Metric> = json(&output)?;
+    let series = parse_series(&output)?;
     if series.is_empty() {
         return Err("Windows не передала показания датчиков.".into());
     }
@@ -508,6 +547,73 @@ function Get-CimInstance($ClassName,$Namespace) {
                 "{unit}"
             );
         }
+    }
+
+    #[test]
+    fn sensor_history_excludes_configuration_and_unused_channels_from_reports_and_csv() {
+        let ctx = Context {
+            data: std::env::temp_dir().join(crate::maintenance::files::nonce()),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: true,
+        };
+        let series = [
+            ("/spd/0", "Thermal Sensor Critical High Limit", 95.0),
+            ("/spd/0", "Temperature Sensor Resolution", 0.25),
+            ("/spd/0", "DIMM #1", 42.0),
+            ("/amdcpu/0", "L3 (CCD2)", 54.0),
+            ("/amdcpu/0", "L3 (CCD2)", 0.0),
+        ]
+        .map(|(parent, name, value)| Metric {
+            name: format!("LibreHardwareMonitor · {parent} · {name}"),
+            unit: "°C".into(),
+            value,
+            time: "12:04".into(),
+        });
+        save("sensors", &series, &ctx).unwrap();
+        for report in [
+            history("sensors", false, "", &ctx).unwrap(),
+            monitor::trends("", &ctx).unwrap(),
+        ] {
+            assert!(
+                !report.contains("90 °C") && !report.contains("Resolution"),
+                "{report}"
+            );
+            assert!(report.contains("DIMM #1 · 42.0") && report.contains("L3 (CCD2) · 54.0"));
+        }
+        let exported = history("sensors", true, "", &ctx).unwrap();
+        let csv = fs::read_to_string(exported.lines().last().unwrap()).unwrap();
+        assert_eq!(csv.lines().count(), 3);
+        assert!(csv.contains("DIMM #1") && csv.contains("L3 (CCD2)"));
+        fs::remove_dir_all(ctx.data).unwrap();
+    }
+
+    #[test]
+    fn unreadable_snapshots_are_distinct_from_empty_or_filtered_history() {
+        let ctx = Context {
+            data: std::env::temp_dir().join(crate::maintenance::files::nonce()),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let folder = reports(&ctx).unwrap();
+        for id in ["smart", "sensors"] {
+            assert_eq!(history(id, false, "", &ctx).unwrap(), "Снимков пока нет.");
+            fs::write(folder.join(format!("{id}-1000000000000.json")), b"{").unwrap();
+            assert!(history(id, false, "", &ctx).is_err());
+        }
+        assert!(monitor::trends("", &ctx).unwrap_err().contains("прочитать"));
+        let valid = r#"[{"name":"CPU","time":"12:30","unit":"%","value":33}]"#;
+        fs::write(
+            folder.join("sensors-1000000000001.json"),
+            format!("\u{feff}{valid}"),
+        )
+        .unwrap();
+        let report = history("sensors", false, "cpu", &ctx).unwrap();
+        assert!(report.contains("CPU · 33.0") && report.contains("Пропущено снимков: 1"));
+        let filtered = history("sensors", false, "gpu", &ctx).unwrap();
+        assert!(filtered.contains("Совпадений нет.") && filtered.contains("Пропущено снимков: 1"));
+        fs::remove_dir_all(ctx.data).unwrap();
     }
 
     #[test]
