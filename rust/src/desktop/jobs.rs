@@ -297,6 +297,26 @@ impl App {
     // Runs only in the isolated --smoke profile. Use the real UI cancellation
     // and completion paths without starting a hardware workload.
     pub(super) unsafe fn check_workflows(&mut self) -> Fallible<()> {
+        for page in ["Logs", "notifications"] {
+            self.open_catalog("История");
+            self.handle(Cmd::Page(page))?;
+            self.query = "проверка".into();
+            set(self.field, &self.query);
+            self.handle(Cmd::Filter)?;
+            self.handle(Cmd::Page(page))?;
+            if self.query != "проверка" || get(self.field) != self.query || !self.only_errors
+            {
+                return Err(format!("Повторное открытие {page} сбросило фильтр"));
+            }
+            self.keyboard(VK_ESCAPE);
+            self.keyboard(VK_ESCAPE);
+            if self.page != "Tools"
+                || self.category != "История"
+                || self.tool_items().get(self.cursor).map(|e| e.id) != Some(page)
+            {
+                return Err(format!("Потерян возврат из {page} к инструментам"));
+            }
+        }
         self.handle(Cmd::Page("Logs"))?;
         self.query = "проверка".into();
         set(self.field, &self.query);

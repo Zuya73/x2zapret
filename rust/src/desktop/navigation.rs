@@ -117,6 +117,12 @@ impl App {
         self.nav.recent.truncate(12);
     }
     pub(super) fn open_page(&mut self, id: &'static str) {
+        // Ctrl+F and the active sidebar button refresh the current report.
+        // Keep both its filters and the selection to return to in Tools.
+        if self.page == id && matches!(id, "Logs" | "notifications") {
+            self.output();
+            return;
+        }
         let recent =
             catalog::module(id).is_some() || (self.page == "Tools" && catalog::find(id).is_some());
         self.navigate(id);
