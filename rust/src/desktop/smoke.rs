@@ -125,6 +125,29 @@ impl App {
         if self.category != "Избранное" {
             return Err("Не восстановлено избранное".into());
         }
+        self.handle(Cmd::Category("Клиент"))?;
+        self.query = "настройки".into();
+        set(self.field, &self.query);
+        self.handle(Cmd::Page("Settings"))?;
+        self.handle(Cmd::Page("Settings"))?;
+        if self.return_link() != ("К результатам", "Tools") {
+            return Err("Повторный выбор раздела сбросил возврат к поиску".into());
+        }
+        self.handle(Cmd::JumpTo("Settings"))?;
+        self.handle(Cmd::History(-1))?;
+        if self.page != "Tools" || self.category != "Клиент" || self.query != "настройки"
+        {
+            return Err("Повторный быстрый переход изменил историю".into());
+        }
+        self.handle(Cmd::History(1))?;
+        self.keyboard(VK_ESCAPE);
+        if self.page != "Tools"
+            || self.category != "Клиент"
+            || get(self.field) != "настройки"
+            || self.tool_items().get(self.cursor).map(|e| e.id) != Some("Settings")
+        {
+            return Err("После быстрого перехода потерян выбранный результат".into());
+        }
         self.handle(Cmd::Recent)?;
         let first = self.tool_items().first().ok_or("Недавние пусты")?.id;
         self.handle(Cmd::Page(first))?;

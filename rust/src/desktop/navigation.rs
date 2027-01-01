@@ -94,7 +94,20 @@ impl App {
                 .then(|| (self.query.clone(), self.only_errors)),
         }
     }
+    // Re-selecting the open result is not a new visit. Preserve the search or
+    // collection that owns its return link and its adjacent tools.
+    fn is_current_result(&self, id: &str) -> bool {
+        self.page == id
+            && self
+                .tools_return
+                .as_ref()
+                .is_some_and(|view| view.items.get(view.index).copied() == Some(id))
+    }
     pub(super) fn jump_to(&mut self, id: &'static str) -> Fallible<()> {
+        if self.is_current_result(id) {
+            self.remember(id);
+            return Ok(());
+        }
         let entry = catalog::find(id).ok_or("Инструмент недоступен")?;
         let items: Vec<_> = catalog::search("", entry.category, &self.layout.favorites)
             .into_iter()
@@ -130,6 +143,9 @@ impl App {
         // Keep both its filters and the selection to return to in Tools.
         if self.page == id && matches!(id, "Logs" | "notifications") {
             self.output();
+            return;
+        }
+        if self.is_current_result(id) {
             return;
         }
         let recent =
