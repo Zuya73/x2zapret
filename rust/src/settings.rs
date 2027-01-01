@@ -186,7 +186,7 @@ fn content_hash(bytes: &[u8]) -> String {
 
 fn seed_hashes(path: &Path) -> Fallible<BTreeMap<String, String>> {
     Ok(files::read(path)?
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|bytes| serde_json::from_str(files::text(&bytes).ok()?).ok())
         .unwrap_or_default())
 }
 
@@ -689,6 +689,33 @@ mod migration_tests {
         assert_eq!(read(&personal).unwrap(), b"foo.example.org");
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn bom_receipt_refreshes_only_unedited_lists_during_migration() {
+        let root = tmp();
+        let old = root.join("legacy");
+        let data = root.join("new");
+        let lists = data.join("lists");
+        let mut hashes = BTreeMap::new();
+        for name in SEED_LISTS {
+            save(&root.join("resources/lists").join(name), b"new\n").unwrap();
+            save(&old.join("lists").join(name), b"old\r\n").unwrap();
+            hashes.insert(name, content_hash(b"old\n").to_ascii_lowercase());
+        }
+        save(&old.join("lists/list-google.txt"), b"custom").unwrap();
+        let mut receipt = b"\xef\xbb\xbf".to_vec();
+        receipt.extend(serde_json::to_vec(&hashes).unwrap());
+        save(&old.join("seed-list-receipt.json"), &receipt).unwrap();
+        sync_lists(&data, &old, &root, true).unwrap();
+        assert_eq!(read(&lists.join("list-general.txt")).unwrap(), b"new\n");
+        assert!(!lists.join("list-general.txt.upstream").exists());
+        assert_eq!(read(&lists.join("list-google.txt")).unwrap(), b"custom");
+        assert_eq!(
+            read(&lists.join("list-google.txt.upstream")).unwrap(),
+            b"new\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn preserves_every_edited_upstream_on_refresh() {
         let root = tmp();
