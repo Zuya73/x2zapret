@@ -43,6 +43,18 @@ fn read(path: &Path) -> Fallible<Vec<u8>> {
     files::read(path)?.ok_or_else(|| format!("Файл не найден: {}", path.display()))
 }
 
+fn save_json(path: &Path, value: &Value) -> Fallible<()> {
+    let mut bytes = serde_json::to_vec_pretty(value).map_err(err)?;
+    // Imported settings can fit the read limit only without indentation.
+    if bytes.len() as u64 > files::LIMIT {
+        bytes = serde_json::to_vec(value).map_err(err)?;
+        if bytes.len() as u64 > files::LIMIT {
+            return Err("Настройки превышают 16 МиБ. Файл не изменён.".into());
+        }
+    }
+    save(path, &bytes)
+}
+
 fn defaults() -> Value {
     json!({"strategyId":"general","ipSet":"None","gameFilter":"Disabled","tcpPorts":"1024-65535","udpPorts":"1024-65535",
  "discordFake":"quic_initial_steamcommunity_com.bin","gameFake":"quic_initial_4pda_to.bin",
@@ -311,7 +323,7 @@ pub fn initialize(data: &Path, old: &Path, bundle: &Path) -> Fallible<()> {
         }
     }
     if changed || first {
-        save(&path, &serde_json::to_vec_pretty(&normalized).map_err(err)?)?;
+        save_json(&path, &normalized)?;
     }
     Ok(())
 }
@@ -331,10 +343,7 @@ pub fn change(data: &Path, key: &str, v: Value) -> Fallible<()> {
     let mut opts = load(data)?;
     opts[key] = v;
     canonical_fields(&mut opts);
-    save(
-        &data.join("settings.json"),
-        &serde_json::to_vec_pretty(&opts).map_err(err)?,
-    )
+    save_json(&data.join("settings.json"), &opts)
 }
 
 pub fn valid_ports(s: &str) -> bool {
@@ -453,7 +462,7 @@ impl Layout {
                 )?;
             }
         }
-        save(&path, &serde_json::to_vec_pretty(&next).map_err(err)?)
+        save_json(&path, &next)
     }
 }
 
@@ -562,6 +571,23 @@ mod migration_tests {
             "Udp"
         );
     }
+    #[test]
+    fn settings_write_never_replaces_a_readable_file_with_an_oversized_one() {
+        let data = tmp();
+        let path = data.join("settings.json");
+        let mut opts = json!({"theme":"Dark", "future":""});
+        let padding = files::LIMIT as usize - serde_json::to_vec(&opts).unwrap().len();
+        opts["future"] = json!("x".repeat(padding));
+        save(&path, &serde_json::to_vec(&opts).unwrap()).unwrap();
+        drop(opts);
+        // The compact form fits exactly. Pretty printing alone would exceed the read limit.
+        change(&data, "theme", json!("Dark")).unwrap();
+        assert_eq!(load(&data).unwrap()["theme"], "Dark");
+        assert!(change(&data, "theme", json!("Light")).is_err());
+        assert_eq!(load(&data).unwrap()["theme"], "Dark");
+        fs::remove_dir_all(data).unwrap();
+    }
+
     #[test]
     fn backfill_workspace_preferences_and_preserve_local_changes() {
         let root = tmp();
