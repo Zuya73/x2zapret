@@ -439,6 +439,75 @@ pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn missing_capacity_counters_are_not_treated_as_zero_free_space() {
+        let ctx = Context {
+            data: Default::default(),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let mock = r#"
+function Get-CimInstance($ClassName) {
+    $free = if ($env:X2_ACTION -eq 'zero') {0} else {$null}
+    switch ($ClassName) {
+        'Win32_OperatingSystem' { [pscustomobject]@{LastBootUpTime=[datetime]::Today;TotalVisibleMemorySize=100;FreePhysicalMemory=$free} }
+        'Win32_LogicalDisk' { [pscustomobject]@{DeviceID='D:';Size=100;FreeSpace=$free} }
+    }
+}
+function Get-NetAdapter {}
+function Get-WinEvent {}
+"#;
+        let query = format!(
+            "{mock}\n{}\n{}\nConvertTo-Json -InputObject ($rows.ToArray()) -Compress",
+            include_str!("queries/header.ps1"),
+            include_str!("queries/health.ps1")
+        );
+        for (action, expected) in [
+            ("missing", ["", ""]),
+            ("zero", ["Высокая загрузка", "Мало места"]),
+        ] {
+            let rows: Vec<Row> = json(&ps(&query, action, "", false, &ctx).unwrap()).unwrap();
+            for (name, status) in ["Память", "Диск D:"].into_iter().zip(expected) {
+                let row = rows.iter().find(|r| r.name == name).unwrap();
+                assert_eq!(row.status, status);
+                assert_eq!(row.value == "Нет данных", action == "missing");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sampling_recovers_after_a_missing_provider_and_skips_unknown_memory() {
+        let ctx = Context {
+            data: Default::default(),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let mock = r#"
+function Start-Sleep {}
+function Get-CimInstance($ClassName,$Namespace) {
+    switch ($ClassName) {
+        'Win32_OperatingSystem' { [pscustomobject]@{TotalVisibleMemorySize=100;FreePhysicalMemory=$null} }
+        'Win32_PerfFormattedData_PerfDisk_PhysicalDisk' { if ($index -ne 1) { [pscustomobject]@{DiskReadBytesPersec=1MB} } }
+        'Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine' { if ($index -ne 1) { [pscustomobject]@{Name='3D';UtilizationPercentage=30} } }
+        'Sensor' { if ($index -ne 1 -and $Namespace -eq 'root/LibreHardwareMonitor') { [pscustomobject]@{SensorType='Temperature';Name='CPU';Value=60} } }
+    }
+}
+"#;
+        let script = format!("{mock}\n{}", include_str!("queries/sample.ps1"));
+        let rows: Vec<Metric> = json(&ps(&script, "sample", "6", false, &ctx).unwrap()).unwrap();
+        assert!(!rows.iter().any(|r| r.name == "Занято памяти"));
+        for unit in ["МиБ/с", "%", "°C"] {
+            assert!(
+                rows.iter().filter(|r| r.unit == unit).count() >= 2,
+                "{unit}"
+            );
+        }
+    }
+
     #[test]
     fn filtering_history_keeps_dates_only_for_matching_snapshots() {
         let dir = std::env::temp_dir().join(crate::maintenance::files::nonce());
