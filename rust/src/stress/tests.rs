@@ -71,6 +71,15 @@ fn temp() -> Context {
     }
 }
 #[test]
+fn stress_bom_history_keeps_earlier_errors_on_append() {
+    let ctx = temp();
+    settings::save(&ctx.data.join(JOURNAL), b"\xef\xbb\xbf[\"first\"]").unwrap();
+    append(&ctx, "second".into()).unwrap();
+    assert_eq!(history(&ctx).unwrap(), "second\n\nfirst");
+    std::fs::remove_dir_all(ctx.data).unwrap();
+}
+
+#[test]
 fn stop_first_vs_continue_and_never_report_success_on_mismatch() {
     let ctx = temp();
     let fail = Errors::new(true);

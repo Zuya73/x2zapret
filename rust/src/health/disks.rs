@@ -50,7 +50,7 @@ fn load(ctx: &Context) -> Result<Vec<Scan>, String> {
         return Ok(vec![]);
     };
     let scans: Vec<Scan> =
-        serde_json::from_slice(&bytes).map_err(|_| "История SMART повреждена.")?;
+        serde_json::from_str(files::text(&bytes)?).map_err(|_| "История SMART повреждена.")?;
     if scans.len() > KEEP || !scans.iter().all(valid) {
         return Err("История SMART содержит неверные данные.".into());
     }
@@ -265,6 +265,27 @@ mod tests {
         let text = summary(&now, &[scan(9)]);
         assert!(text.contains("сброс") && text.contains("Сохраните") && text.contains("1 / —"));
     }
+    #[test]
+    fn smart_bom_history_keeps_the_previous_baseline() {
+        let ctx = Context {
+            data: std::env::temp_dir().join(files::nonce()),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let rows = serde_json::to_string(&[scan(10)]).unwrap();
+        files::write(
+            &ctx.data.join(FILE),
+            format!("\u{feff}{rows}").as_bytes(),
+            false,
+        )
+        .unwrap();
+        let previous = load(&ctx).unwrap();
+        assert!(summary(&scan(11), &previous).contains("Износ, п. п. · +1"));
+        assert!(history(&ctx).unwrap().contains("FFFFFFFF"));
+        std::fs::remove_dir_all(ctx.data).unwrap();
+    }
+
     #[test]
     fn corrupt_history_is_not_replaced() {
         let data = std::env::temp_dir().join(files::nonce());

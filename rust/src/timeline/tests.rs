@@ -149,6 +149,21 @@ fn saved_series_recovers_and_support_export_is_numeric() {
 }
 
 #[test]
+fn recorder_bom_history_loads_without_rewriting_the_file() {
+    let ctx = context();
+    let data = series();
+    let path = ctx.data.join("timeline-v1.json");
+    let text = format!("\u{feff}{}", serde_json::to_string(&data).unwrap());
+    files::write(&path, text.as_bytes(), false).unwrap();
+    assert_eq!(
+        Archive::open(&ctx).unwrap().latest().unwrap(),
+        data.latest().unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    std::fs::remove_dir_all(ctx.data).unwrap();
+}
+
+#[test]
 fn corrupt_series_never_overwritten_or_exposed() {
     let ctx = context();
     let mut a = series();

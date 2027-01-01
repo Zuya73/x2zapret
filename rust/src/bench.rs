@@ -132,7 +132,7 @@ fn read(ctx: &Context) -> Result<Vec<Sample>, String> {
         return Ok(Vec::new());
     };
     let rows: Vec<Sample> =
-        serde_json::from_slice(&bytes).map_err(|_| "Повреждена история тестов.")?;
+        serde_json::from_str(files::text(&bytes)?).map_err(|_| "Повреждена история тестов.")?;
     if rows.len() > LIMIT || !rows.iter().all(Sample::valid) {
         return Err("Проверьте данные истории тестов.".into());
     }
@@ -282,6 +282,22 @@ pub fn run(_: &str, action: &str, _: &str, ctx: &Context) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn benchmark_bom_history_keeps_the_previous_sample() {
+        let ctx = Context {
+            data: std::env::temp_dir().join(files::nonce()),
+            bundle: Default::default(),
+            confirmed: false,
+            cancel: Default::default(),
+        };
+        let row = r#"[{"at":1,"setup":{"kind":"CPU","profile":"cpu","seconds":10,"workers":1,"mib":0},"completed":20}]"#;
+        settings::save(&ctx.data.join(FILE), format!("\u{feff}{row}").as_bytes()).unwrap();
+        let status = record(&ctx, "CPU", "cpu", 10, 1, 0, 21);
+        assert!(status.contains("сопоставимый"), "{status}");
+        assert!(run("bench", "cpu", "", &ctx).unwrap().contains("+5.0%"));
+        std::fs::remove_dir_all(ctx.data).unwrap();
+    }
+
     #[test]
     fn ram_history_shows_the_worker_count_used_for_matching() {
         let mut sample = Sample {

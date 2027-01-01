@@ -157,7 +157,7 @@ fn read(ctx: &Context) -> Result<Vec<String>, String> {
         return Ok(vec![]);
     };
     let entries: Vec<String> =
-        serde_json::from_slice(&data).map_err(|_| "Повреждён журнал ошибок.")?;
+        serde_json::from_str(files::text(&data)?).map_err(|_| "Повреждён журнал ошибок.")?;
     if entries.len() > 20 || entries.iter().any(|e| e.len() > 65536) {
         return Err("Некорректный размер журнала.".into());
     }

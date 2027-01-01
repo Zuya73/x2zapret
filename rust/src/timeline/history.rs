@@ -46,7 +46,7 @@ impl Archive {
         if data.len() > 512 * 1024 {
             return Err(bad.into());
         }
-        let a: Self = serde_json::from_slice(&data).map_err(|_| bad)?;
+        let a: Self = serde_json::from_str(files::text(&data)?).map_err(|_| bad)?;
         let valid = |v: &Values| v.iter().flatten().all(|n| (0.0..=1e9).contains(n));
         if a.samples.is_empty()
             || a.runs.len() > MAX_RUNS
