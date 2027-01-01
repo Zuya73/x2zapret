@@ -109,6 +109,31 @@ fn retains_latest_five_minutes_and_one_summary_across_checkpoints() {
 }
 
 #[test]
+fn compressed_graphs_distinguish_partial_gaps_from_missing_and_zero_readings() {
+    let mut latest = Archive::default();
+    let mut history = Archive::default();
+    for i in 0..49 {
+        let at = START + 2000 * i;
+        let mut row = sample(at, 50.);
+        row.values[9] = match i {
+            1..=3 => None,
+            4 | 5 => Some(0.),
+            _ => Some(10.),
+        };
+        row.timeout = row.values[9].is_none();
+        latest.push(START, row.clone()).unwrap();
+        history.push(at, row).unwrap();
+    }
+    // At 49 points each symbol represents two readings, except the last one.
+    for report in [
+        latest.latest().unwrap(),
+        history.history(START + 100_000, 7).unwrap(),
+    ] {
+        assert!(report.contains("\n×·▁█"));
+    }
+}
+
+#[test]
 fn reports_distinguish_disabled_ping_from_timeouts_and_instant_replies() {
     let mut a = Archive::default();
     a.push(START, sample(START, 10.)).unwrap();

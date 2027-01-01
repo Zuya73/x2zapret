@@ -3,6 +3,8 @@ use std::fmt::Write;
 
 const NAME: &str = "timeline-v1.json";
 const EMPTY: &str = "Сначала запустите запись и дождитесь первых показаний.";
+const GRAPH_KEY: &str =
+    "На графиках «·» означает отсутствие данных за интервал, «×» — частичный пропуск.";
 
 fn value(v: Option<f64>) -> String {
     v.map(|n| format!("{n:.1}")).unwrap_or_else(|| "—".into())
@@ -13,12 +15,14 @@ fn graph(iter: impl Iterator<Item = Option<f64>>, peak: f64) -> String {
     points
         .chunks(points.len().div_ceil(48).max(1))
         .map(|chunk| {
-            let v = chunk.iter().copied().flatten().reduce(f64::max);
-            v.map(|x| {
-                ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
-                    [(x / peak.max(0.01) * 7.).round().clamp(0., 7.) as usize]
-            })
-            .unwrap_or('·')
+            let Some(x) = chunk.iter().copied().flatten().reduce(f64::max) else {
+                return '·';
+            };
+            if chunk.iter().any(Option::is_none) {
+                return '×';
+            }
+            ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
+                [(x / peak.max(0.01) * 7.).round().clamp(0., 7.) as usize]
         })
         .collect()
 }
@@ -139,7 +143,7 @@ impl Archive {
     pub(super) fn latest(&self) -> Report {
         let r = self.runs.back().ok_or(EMPTY)?;
         let mut out = format!(
-            "Последний замер · {}\nТочек · {} · от +{:.1} до +{:.1} с от старта записи\nСреднее / пик · графики имеют отдельный масштаб. Пропуски отмечены точкой.\n",
+            "Последний замер · {}\nТочек · {} · от +{:.1} до +{:.1} с от старта записи\nСреднее / пик · графики имеют отдельный масштаб.\n{GRAPH_KEY}\n",
             stamp(r.end),
             r.count,
             (self.samples[0].at - r.start) as f64 / 1000.,
@@ -183,7 +187,7 @@ impl Archive {
             return Err("Нет записей за этот период.".into());
         }
         let mut out = format!(
-            "Последние {days} дн. · записей {}\nСредние за последние пять минут каждой записи по порядку. Масштаб для каждого ряда свой.\n",
+            "Последние {days} дн. · записей {}\nСредние за последние пять минут каждой записи по порядку. Масштаб для каждого ряда свой.\n{GRAPH_KEY}\n",
             runs.len()
         );
         for (i, label) in LABELS.iter().enumerate() {
