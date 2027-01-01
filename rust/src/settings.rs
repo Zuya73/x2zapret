@@ -44,15 +44,7 @@ fn read(path: &Path) -> Fallible<Vec<u8>> {
 }
 
 fn save_json(path: &Path, value: &Value) -> Fallible<()> {
-    let mut bytes = serde_json::to_vec_pretty(value).map_err(err)?;
-    // Imported settings can fit the read limit only without indentation.
-    if bytes.len() as u64 > files::LIMIT {
-        bytes = serde_json::to_vec(value).map_err(err)?;
-        if bytes.len() as u64 > files::LIMIT {
-            return Err("Настройки превышают 16 МиБ. Файл не изменён.".into());
-        }
-    }
-    save(path, &bytes)
+    save(path, files::json(value)?.as_bytes())
 }
 
 fn defaults() -> Value {

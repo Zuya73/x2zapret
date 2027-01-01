@@ -65,6 +65,31 @@ fn routes_confirm_cancel_and_defer() {
 }
 
 #[test]
+fn toggle_and_restore_compact_settings_that_just_fit_alongside_lists() {
+    let ctx = temp();
+    let path = ctx.data.join("settings.json");
+    let domain = "a.b";
+    fs::write(ctx.data.join("lists/list-general-user.txt"), domain).unwrap();
+    let mut raw = br#"{"autoUpdate":false,"future":""#.to_vec();
+    let padding = files::LIMIT as usize - domain.len() - raw.len() - 2;
+    raw.resize(raw.len() + padding, b'x');
+    raw.extend_from_slice(br#""}"#);
+    fs::write(&path, raw).unwrap();
+    let name = backup::before_update(&ctx).unwrap();
+    updates::run("toggle", "", &ctx).unwrap();
+    assert_eq!(backup::settings(&ctx).unwrap()["autoUpdate"], true);
+    backup::run("restore", &name, &ctx).unwrap();
+    let restored = backup::settings(&ctx).unwrap();
+    assert_eq!(restored["autoUpdate"], false);
+    assert_eq!(restored["future"].as_str().unwrap().len(), padding);
+    assert_eq!(
+        fs::metadata(path).unwrap().len() + domain.len() as u64,
+        files::LIMIT
+    );
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn creation_import_compare_restore_and_undo() {
     let ctx = temp();
     let dir = ctx.data.parent().unwrap();

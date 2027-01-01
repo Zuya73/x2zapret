@@ -206,5 +206,21 @@ pub fn external(input: &str, data: &Path, bundle: &Path) -> ResultOf<PathBuf> {
 }
 
 pub fn json<T: serde::Serialize>(data: &T) -> Report {
-    serde_json::to_string_pretty(data).map_err(|e| format!("Ошибка записи JSON: {e}"))
+    json_with_limit(data, LIMIT)
+}
+
+// Imported files may fit the read limit only without indentation. During
+// restore, the four user lists share the same 16 MiB budget with settings.
+pub fn json_with_limit<T: serde::Serialize>(data: &T, available: u64) -> Report {
+    let error = |e| format!("Ошибка записи JSON: {e}");
+    let pretty = serde_json::to_string_pretty(data).map_err(error)?;
+    if pretty.len() as u64 <= available {
+        return Ok(pretty);
+    }
+    drop(pretty);
+    let compact = serde_json::to_string(data).map_err(error)?;
+    if compact.len() as u64 > available {
+        return Err("Объём данных превышает 16 МиБ. Изменения не сохранены.".into());
+    }
+    Ok(compact)
 }

@@ -286,18 +286,14 @@ fn describe(current: &Snapshot, next: &Snapshot) -> String {
 }
 
 fn commit(ctx: &Context, old: &Original, new: &Snapshot) -> ResultOf<()> {
-    let settings = files::json(&new.settings)?;
+    let list_bytes = new.lists.iter().map(|list| list.len() as u64).sum();
+    let settings = files::json_with_limit(&new.settings, files::LIMIT.saturating_sub(list_bytes))?;
     let data: Vec<_> = new
         .lists
         .iter()
         .map(String::as_bytes)
         .chain([settings.as_bytes()])
         .collect();
-    // Local settings kept by prepare() and pretty printing can make the
-    // restored files too large for capture(), preventing a subsequent undo.
-    if data.iter().map(|bytes| bytes.len() as u64).sum::<u64>() > files::LIMIT {
-        return Err("После восстановления объём данных превысит 16 МиБ.".into());
-    }
     // Undo also needs a safety archive. Escaping text and adding settings
     // absent from the incoming backup can push that archive over the limit.
     let mut safety = new.clone();
