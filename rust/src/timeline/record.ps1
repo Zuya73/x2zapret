@@ -17,7 +17,6 @@ function Highest($items,$kind,$pattern,$name) {
     ($items | Where-Object { $_.SensorType -eq $kind -and $_.Identifier -like $pattern -and $_.Name -match $name -and $_.Value -gt 0 } | Measure-Object Value -Maximum).Maximum
 }
 $previous=$null
-$sources=@('LibreHardwareMonitor','OpenHardwareMonitor')
 try {
     for($i=0;$i -lt [int]$env:X2_TICKS;$i++){
         $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -47,6 +46,8 @@ try {
             }
             if($engines.Count){$gpu=[Math]::Min(100.0,[double](($engines.Values | Measure-Object -Maximum).Maximum))}
         }catch{}
+        # Recheck missing providers every 15 samples, including after a WMI timeout.
+        if ($i % 15 -eq 0) { $sources=@('LibreHardwareMonitor','OpenHardwareMonitor') }
         $available=@()
         foreach($source in $sources){
             try{

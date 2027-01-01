@@ -39,6 +39,33 @@ fn series() -> Archive {
     a
 }
 #[test]
+#[cfg(windows)]
+fn recorder_retries_a_sensor_provider_after_a_temporary_failure() {
+    let mock = r#"
+$env:X2_ECHO=''
+$env:X2_TICKS='16'
+function Get-CimInstance($ClassName,$Namespace) {
+    if ($ClassName -eq 'Sensor' -and $Namespace -eq 'root/LibreHardwareMonitor') {
+        if ($i -eq 1) {throw 'Temporary failure'}
+        [pscustomobject]@{Identifier='/intelcpu/0';Name='Package';SensorType='Temperature';Value=50+$i}
+    }
+}
+"#;
+    let script = include_str!("record.ps1").replace("[Threading.Thread]::Sleep([int]$wait)", "");
+    let raw =
+        crate::system::command::ps(&format!("{mock}\n{script}"), "test", "", false, &context())
+            .unwrap();
+    let samples: Vec<Sample> = raw
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(samples.len(), 16);
+    assert_eq!(samples[0].values[3], Some(50.));
+    assert_eq!(samples[1].values[3], None);
+    assert_eq!(samples[15].values[3], Some(65.));
+}
+
+#[test]
 fn action_guards_precede_io() {
     let ctx = context();
     assert!(actions("other").is_empty());
