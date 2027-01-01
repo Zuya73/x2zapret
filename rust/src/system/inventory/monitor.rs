@@ -172,7 +172,8 @@ pub(super) fn trends(search: &str, ctx: &Context) -> Report {
         return Err("Сначала запишите серию или сделайте несколько замеров.".into());
     }
     let report = display(&all, ctx);
-    let list = filtered(&report, search);
+    let matched = history_match(&report, &time_range(&all), &search.to_lowercase());
+    let list = filtered(matched.as_deref().unwrap_or_default(), "");
     Ok(format!(
         "От старых показаний к новым. У каждого графика своя шкала. Пропущено серий: {skipped}.\n{list}"
     ))

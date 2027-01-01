@@ -105,6 +105,25 @@ fn save<T: Serialize>(id: &str, items: &T, ctx: &Context) -> Result<(), String> 
     }
     Ok(())
 }
+// Keep matching readings tied to their timestamp, even when the timestamp
+// itself doesn't contain the sensor or drive name used as a filter.
+fn history_match(snapshot: &str, header: &str, needle: &str) -> Option<String> {
+    if header.to_lowercase().contains(needle) {
+        return Some(snapshot.to_owned());
+    }
+    let mut matches = snapshot
+        .lines()
+        .filter(|s| s.to_lowercase().contains(needle));
+    let first = matches.next()?;
+    Some(
+        [header, first]
+            .into_iter()
+            .chain(matches)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
     let mut lines = Vec::new();
     let mut paths = history_files(id, ctx)?;
@@ -116,6 +135,8 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
             ctx,
         );
     }
+    let needle = search.to_lowercase();
+    let mut available = false;
     for path in &paths {
         check(ctx)?;
         files::verified_path(path)?;
@@ -123,18 +144,31 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
             continue;
         }
         let data = fs::read_to_string(path).map_err(io)?;
-        if id == "smart" {
-            if let Ok(snapshot) = json::<String>(&data) {
-                lines.push(snapshot)
-            }
+        let matched = if id == "smart" {
+            let Ok(snapshot) = json::<String>(&data) else {
+                continue;
+            };
+            history_match(
+                &snapshot,
+                snapshot.lines().next().unwrap_or_default(),
+                &needle,
+            )
         } else if let Ok(series) = json::<Vec<Metric>>(&data) {
-            lines.push(monitor::display(&series, ctx))
-        }
+            history_match(
+                &monitor::display(&series, ctx),
+                &time_range(&series),
+                &needle,
+            )
+        } else {
+            continue;
+        };
+        available = true;
+        lines.extend(matched);
     }
-    if lines.is_empty() {
+    if !available {
         return Ok("Снимков пока нет.".into());
     }
-    Ok(filtered(&lines.join("\n\n"), search))
+    Ok(filtered(&lines.join("\n\n"), ""))
 }
 fn field(value: &str) -> String {
     let prefix = if value.trim_start().starts_with(['=', '+', '-', '@']) {
@@ -221,6 +255,14 @@ pub(super) fn export_report(id: &str, ctx: &Context) -> Report {
     Ok(report)
 }
 
+fn time_range(series: &[Metric]) -> String {
+    match (series.first(), series.last()) {
+        (Some(a), Some(b)) if a.time != b.time => format!("{} → {}", a.time, b.time),
+        (Some(a), _) => a.time.clone(),
+        _ => String::new(),
+    }
+}
+
 fn metrics(series: &[Metric], limits: &monitor::Limits) -> String {
     let mut groups = BTreeMap::<(&str, &str), Vec<f64>>::new();
     for item in series {
@@ -229,11 +271,7 @@ fn metrics(series: &[Metric], limits: &monitor::Limits) -> String {
             .or_default()
             .push(item.value)
     }
-    let mut rows = vec![match (series.first(), series.last()) {
-        (Some(a), Some(b)) if a.time != b.time => format!("{} → {}", a.time, b.time),
-        (Some(a), _) => a.time.clone(),
-        _ => String::new(),
-    }];
+    let mut rows = vec![time_range(series)];
     for ((name, unit), values) in groups {
         let (min, max) = values
             .iter()
@@ -401,6 +439,50 @@ pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filtering_history_keeps_dates_only_for_matching_snapshots() {
+        let dir = std::env::temp_dir().join(crate::maintenance::files::nonce());
+        let ctx = Context {
+            data: dir.clone(),
+            bundle: dir.clone(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let folder = reports(&ctx).unwrap();
+        for (i, model) in [(1, "SSD"), (2, "HDD"), (3, "SSD")] {
+            let snapshot = format!("Снимок 12:0{i}\nДиск 0 · {model}\nДиск 1 · другой");
+            fs::write(
+                folder.join(format!("smart-100000000000{i}.json")),
+                serde_json::to_string(&snapshot).unwrap(),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            history("smart", false, "sSd", &ctx).unwrap(),
+            "Снимок 12:03\nДиск 0 · SSD\n\nСнимок 12:01\nДиск 0 · SSD"
+        );
+        assert_eq!(
+            history("smart", false, "NVMe", &ctx).unwrap(),
+            "Совпадений нет."
+        );
+        let series = [("CPU", "12:04"), ("GPU", "12:05")].map(|(name, time)| Metric {
+            name: name.into(),
+            time: time.into(),
+            unit: "%".into(),
+            value: 42.0,
+        });
+        save("sensors", &series, &ctx).unwrap();
+        for text in [
+            history("sensors", false, "cpu", &ctx).unwrap(),
+            monitor::trends("cpu", &ctx).unwrap(),
+        ] {
+            assert!(
+                text.contains("12:04 → 12:05\n") && text.contains("CPU") && !text.contains("GPU")
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn report_excludes_sensitive_fields() {
         let raw = r#"{"rows":[{"Device":"CPU","Property":"Модель","Value":"5600","Sensitive":false},{"Device":"PC","Property":"Serial","Value":"personal","Sensitive":true}],"warnings":["warning"]}"#;
