@@ -114,9 +114,9 @@ fn save<T: Serialize>(id: &str, items: &T, ctx: &Context) -> Result<(), String> 
         return Err("Слишком большой объём данных для истории.".into());
     }
     let path = reports(ctx)?.join(format!("{id}-{}.json", stamp()));
-    let mut file = File::create_new(path).map_err(io)?;
-    file.write_all(&encoded).map_err(io)?;
-    file.sync_all().map_err(io)?;
+    check(ctx)?;
+    // Publish only complete snapshots before pruning the previous history.
+    crate::maintenance::files::write(&path, &encoded, false)?;
     for old in history_files(id, ctx)?.iter().skip(30) {
         if files::verified_path(old).is_ok() {
             let _ = fs::remove_file(old);
@@ -166,6 +166,12 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
     if paths.is_empty() {
         return Ok("Снимков пока нет.".into());
     }
+    // Use one set of thresholds for every snapshot in this report.
+    let (limits, warning) = if id == "smart" {
+        (monitor::Limits::new(), String::new())
+    } else {
+        monitor::report_limits(ctx)
+    };
     let mut available = 0;
     for path in &paths {
         check(ctx)?;
@@ -188,11 +194,7 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
             if series.is_empty() {
                 continue;
             }
-            history_match(
-                &monitor::display(&series, ctx),
-                &time_range(&series),
-                &needle,
-            )
+            history_match(&metrics(&series, &limits), &time_range(&series), &needle)
         } else {
             continue;
         };
@@ -205,9 +207,9 @@ fn history(id: &str, csv: bool, search: &str, ctx: &Context) -> Report {
     let report = filtered(&lines.join("\n\n"), "");
     let skipped = paths.len() - available;
     if skipped > 0 {
-        return Ok(format!("Пропущено снимков: {skipped}.\n{report}"));
+        return Ok(format!("{warning}Пропущено снимков: {skipped}.\n{report}"));
     }
-    Ok(report)
+    Ok(warning + &report)
 }
 fn field(value: &str) -> String {
     let prefix = if value.trim_start().starts_with(['=', '+', '-', '@']) {
@@ -402,8 +404,10 @@ pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report 
             1
         };
         let series = sample(count, ctx)?;
-        let mut text = monitor::display(&series, ctx);
+        let (limits, warning) = monitor::report_limits(ctx);
+        let mut text = warning + &metrics(&series, &limits);
         if let Err(e) = save("sensors", &series, ctx) {
+            check(ctx)?;
             text.push_str(&format!("\nИстория недоступна: {e}"))
         }
         if action == "observe" {
@@ -461,20 +465,26 @@ pub(super) fn run(id: &str, action: &str, input: &str, ctx: &Context) -> Report 
         }
         lines.push(line);
     }
+    let mut warning = String::new();
     if action == "health" {
         match sample(1, ctx) {
-            Ok(s) => lines.push(monitor::display(&s, ctx)),
-            Err(e) => lines.push(format!("Датчики недоступны: {e}")),
+            Ok(s) => {
+                let (limits, notice) = monitor::report_limits(ctx);
+                warning = notice;
+                lines.push(metrics(&s, &limits))
+            }
+            Err(e) => warning = format!("Датчики недоступны: {e}\n"),
         }
         check(ctx)?;
     }
     if action == "smart" {
         lines.push("Пропущенные счётчики не считаются нулевыми. При предупреждении сохраните резервную копию данных.".into());
         if let Err(e) = save("smart", &lines.join("\n"), ctx) {
-            lines.push(format!("История недоступна: {e}"))
+            check(ctx)?;
+            warning = format!("История недоступна: {e}\n")
         }
     }
-    Ok(filtered(&lines.join("\n"), input))
+    Ok(warning + &filtered(&lines.join("\n"), input))
 }
 
 #[cfg(test)]
@@ -586,6 +596,65 @@ function Get-CimInstance($ClassName,$Namespace) {
         assert_eq!(csv.lines().count(), 3);
         assert!(csv.contains("DIMM #1") && csv.contains("L3 (CCD2)"));
         fs::remove_dir_all(ctx.data).unwrap();
+    }
+
+    #[test]
+    fn sensor_filters_do_not_hide_or_repeat_unavailable_limits() {
+        let ctx = Context {
+            data: std::env::temp_dir().join(crate::maintenance::files::nonce()),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let folder = reports(&ctx).unwrap();
+        fs::write(folder.join("sensor-limits.json"), "{").unwrap();
+        for i in 1..=2 {
+            fs::write(
+                folder.join(format!("sensors-100000000000{i}.json")),
+                r#"[{"name":"CPU","time":"12:30","unit":"%","value":33}]"#,
+            )
+            .unwrap();
+        }
+        for query in ["cpu", "", "gpu"] {
+            for report in [
+                history("sensors", false, query, &ctx).unwrap(),
+                monitor::trends(query, &ctx).unwrap(),
+            ] {
+                assert_eq!(
+                    report.matches("Пользовательские пороги недоступны").count(),
+                    1
+                );
+                assert_eq!(report.contains("CPU · 33.0"), query != "gpu");
+                assert_eq!(report.contains("Совпадений нет."), query == "gpu");
+            }
+        }
+        fs::remove_dir_all(ctx.data).unwrap();
+    }
+
+    #[test]
+    fn cancelled_snapshot_does_not_evict_the_oldest_reading() {
+        let ctx = Context {
+            data: std::env::temp_dir().join(crate::maintenance::files::nonce()),
+            bundle: Default::default(),
+            cancel: Default::default(),
+            confirmed: false,
+        };
+        let folder = reports(&ctx).unwrap();
+        for i in 0..30 {
+            fs::write(
+                folder.join(format!("smart-10000000000{i:02}.json")),
+                r#""Снимок""#,
+            )
+            .unwrap();
+        }
+        let before = history_files("smart", &ctx).unwrap();
+        assert_eq!(before.len(), 30);
+        ctx.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let result = save("smart", &"Новый снимок", &ctx);
+        let after = history_files("smart", &ctx).unwrap();
+        fs::remove_dir_all(ctx.data).unwrap();
+        assert!(result.is_err());
+        assert_eq!(before, after);
     }
 
     #[test]

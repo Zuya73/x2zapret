@@ -173,19 +173,21 @@ pub(super) fn trends(search: &str, ctx: &Context) -> Report {
         }
         return Err("Сначала запишите серию или сделайте несколько замеров.".into());
     }
-    let report = display(&all, ctx);
+    let (limits, warning) = report_limits(ctx);
+    let report = metrics(&all, &limits);
     let matched = history_match(&report, &time_range(&all), &search.to_lowercase());
     let list = filtered(matched.as_deref().unwrap_or_default(), "");
     Ok(format!(
-        "От старых показаний к новым. У каждого графика своя шкала. Пропущено серий: {skipped}.\n{list}"
+        "{warning}От старых показаний к новым. У каждого графика своя шкала. Пропущено серий: {skipped}.\n{list}"
     ))
 }
-pub(super) fn display(series: &[Metric], ctx: &Context) -> String {
+// A failure to load thresholds applies to the whole report, outside any search filter.
+pub(super) fn report_limits(ctx: &Context) -> (Limits, String) {
     match load(ctx) {
-        Ok(limits) => metrics(series, &limits),
-        Err(e) => format!(
-            "Пользовательские пороги недоступны: {e}\n{}",
-            metrics(series, &Limits::new())
+        Ok(limits) => (limits, String::new()),
+        Err(e) => (
+            Limits::new(),
+            format!("Пользовательские пороги недоступны: {e}\n"),
         ),
     }
 }
