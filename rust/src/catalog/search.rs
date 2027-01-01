@@ -9,30 +9,30 @@ fn fold(text: &str) -> String {
 
 // A mixed token such as СPU or мышкa may contain lookalikes copied from
 // another alphabet. Leave complete Russian and English words alone.
-fn mixed_word(word: &str, index: &[Row]) -> Option<String> {
+fn alternatives(word: &str) -> Vec<String> {
     if word.is_ascii()
         || !word.bytes().any(|b| b.is_ascii_alphabetic())
         || !word.chars().any(|c| ('а'..='я').contains(&c))
     {
-        return None;
+        return vec![layout(word)];
     }
     const EN: &str = "abekmhopctyx";
     const RU: &str = "авекмнорстух";
-    for (from, to) in [(RU, EN), (EN, RU)] {
-        let candidate: String = word
-            .chars()
-            .map(|c| {
-                from.chars()
-                    .zip(to.chars())
-                    .find_map(|(a, b)| (c == a).then_some(b))
-                    .unwrap_or(c)
-            })
-            .collect();
-        if index.iter().any(|row| row.contains(&candidate)) {
-            return Some(candidate);
-        }
-    }
-    None
+    // Both readings of a prefix can be valid in different categories.
+    // Choose only after applying filters and matching the remaining words.
+    [(RU, EN), (EN, RU)]
+        .into_iter()
+        .map(|(from, to)| {
+            word.chars()
+                .map(|c| {
+                    from.chars()
+                        .zip(to.chars())
+                        .find_map(|(a, b)| (c == a).then_some(b))
+                        .unwrap_or(c)
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn layout(text: &str) -> String {
@@ -123,10 +123,13 @@ impl Row {
                 .any(|term| term.starts_with(word) || (word == "ram" && term == "vram"))
     }
 
-    fn rank(&self, query: &str, words: &[(&str, String)], pass: u8) -> Option<usize> {
+    fn rank(&self, query: &str, words: &[(&str, Vec<String>)], pass: u8) -> Option<usize> {
         // A recovered shortcut must keep the same primary result as direct input.
         let query = match words {
-            [(_, other)] if pass > 0 => other.as_str(),
+            [(_, others)] if pass > 0 => others
+                .iter()
+                .find(|other| self.contains(other))
+                .map_or(query, String::as_str),
             _ => query,
         };
         if self.title == query {
@@ -150,17 +153,17 @@ impl Row {
         }
         let mut rank = 3;
         let mut corrected = false;
-        for (word, other) in words {
+        for (word, others) in words {
             let item = if self.contains(word) {
                 *word
-            } else if pass >= 1 && self.contains(other) {
+            } else if let Some(other) = others.iter().find(|other| self.contains(other)) {
                 other.as_str()
             } else if pass == 2
                 && !corrected
                 && self
                     .text
                     .split_whitespace()
-                    .any(|term| typo(word, term) || typo(other, term))
+                    .any(|term| typo(word, term) || others.iter().any(|s| typo(s, term)))
             {
                 corrected = true;
                 rank += 8;
@@ -200,14 +203,14 @@ pub fn search(query: &str, category: &str, stars: &[String]) -> Vec<&'static Ent
     let q = fold(query.trim());
     let mut words = q
         .split_whitespace()
-        .map(|word| (word, String::new()))
+        .map(|word| (word, Vec::new()))
         .collect::<Vec<_>>();
     let mut hits = Vec::new();
     // Only attempt recovery after a full pass over the selected category.
     for pass in 0..=2 {
         if pass == 1 {
-            for (word, other) in &mut words {
-                *other = mixed_word(word, index).unwrap_or_else(|| layout(word));
+            for (word, others) in &mut words {
+                *others = alternatives(word);
             }
         }
         for (entry, row) in ALL.iter().zip(index) {
@@ -307,6 +310,21 @@ mod tests {
             }
         }
         assert!(ids("TМ6", "").is_empty());
+    }
+    #[test]
+    fn ambiguous_mixed_prefix_uses_the_selected_category_and_other_words() {
+        let stars = ["Settings".to_string()];
+        // The middle e is Latin. English "tem" matches temp, Russian "тем" matches тема.
+        for (query, category) in [
+            ("тeм", "Клиент"),
+            ("тeм", "Избранное"),
+            ("тeм оформление", "Все"),
+        ] {
+            let hits = search(query, category, &stars);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].id, "Settings");
+        }
+        assert_eq!(search("тeм", "Очистка", &stars)[0].id, "cleanup");
     }
     #[test]
     fn wrong_layout_preserves_shortcut_ranking() {
