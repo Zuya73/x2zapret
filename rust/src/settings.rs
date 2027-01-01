@@ -182,6 +182,24 @@ fn seed_hashes(path: &Path) -> Fallible<BTreeMap<String, String>> {
         .unwrap_or_default())
 }
 
+// The legacy client accepted BOM-marked UTF-16 lists. Decode only complete,
+// valid text so a malformed legacy file is never rewritten with replacement characters.
+fn legacy_utf16_list(bytes: &[u8]) -> Option<String> {
+    let decode = match bytes {
+        [0xff, 0xfe, ..] => u16::from_le_bytes,
+        [0xfe, 0xff, ..] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let (pairs, tail) = bytes[2..].as_chunks::<2>();
+    if !tail.is_empty() {
+        return None;
+    }
+    let text = char::decode_utf16(pairs.iter().copied().map(decode))
+        .collect::<Result<String, _>>()
+        .ok()?;
+    (text.len() as u64 <= files::LIMIT && !text.contains('\0')).then_some(text)
+}
+
 fn sync_lists(data: &Path, old: &Path, bundle: &Path, first: bool) -> Fallible<()> {
     let dir = data.join("lists");
     files::create_dir(&dir)?;
@@ -197,6 +215,8 @@ fn sync_lists(data: &Path, old: &Path, bundle: &Path, first: bool) -> Fallible<(
             None
         };
         let bytes = previous.as_deref().unwrap_or(b"# x2zapret\n");
+        let converted = legacy_utf16_list(bytes);
+        let bytes = converted.as_ref().map_or(bytes, String::as_bytes);
         save(&path, bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?;
     }
     let receipt = data.join("seed-list-receipt.json");
@@ -733,6 +753,41 @@ mod migration_tests {
         assert_eq!(read(&personal).unwrap(), b"foo.example.org");
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn legacy_utf16_user_lists_are_imported_as_utf8_without_touching_originals() {
+        let root = tmp();
+        let old = root.join("old");
+        let data = root.join("new");
+        for name in SEED_LISTS {
+            save(&root.join("resources/lists").join(name), b"seed").unwrap();
+        }
+        let text = "# Пример 📌\r\nexample.org\r\n";
+        let sources = [u16::to_le_bytes, u16::to_be_bytes].map(|encode| {
+            "\u{feff}"
+                .encode_utf16()
+                .chain(text.encode_utf16())
+                .flat_map(encode)
+                .collect::<Vec<_>>()
+        });
+        for (name, raw) in LISTS.iter().zip(&sources) {
+            save(&old.join("lists").join(name), raw).unwrap();
+        }
+        save(&old.join("lists").join(LISTS[2]), b"\xff\xfe\x00\xd8").unwrap();
+        sync_lists(&data, &old, &root, true).unwrap();
+        for (name, raw) in LISTS.iter().zip(&sources) {
+            assert_eq!(
+                fs::read_to_string(data.join("lists").join(name)).unwrap(),
+                text
+            );
+            assert_eq!(read(&old.join("lists").join(name)).unwrap(), *raw);
+        }
+        assert_eq!(
+            read(&data.join("lists").join(LISTS[2])).unwrap(),
+            b"\xff\xfe\x00\xd8"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn bom_receipt_refreshes_only_unedited_lists_during_migration() {
         let root = tmp();
