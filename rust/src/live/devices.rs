@@ -432,6 +432,29 @@ impl Pad {
     }
 }
 
+fn measures_delay(id: &str, msg: &MSG) -> bool {
+    match id {
+        "keyboard" => {
+            matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && msg.lParam & (1 << 30) == 0
+        }
+        // With CS_DBLCLKS the second button press replaces the usual DOWN message.
+        "mouse" => matches!(
+            msg.message,
+            WM_MOUSEMOVE
+                | WM_MOUSEWHEEL
+                | WM_LBUTTONDOWN
+                | WM_LBUTTONDBLCLK
+                | WM_RBUTTONDOWN
+                | WM_RBUTTONDBLCLK
+                | WM_MBUTTONDOWN
+                | WM_MBUTTONDBLCLK
+                | WM_XBUTTONDOWN
+                | WM_XBUTTONDBLCLK
+        ),
+        _ => false,
+    }
+}
+
 fn screen_event(msg: &MSG, color: usize, count: usize) -> Option<usize> {
     let key = msg.message == WM_KEYDOWN && msg.lParam & (1 << 30) == 0;
     if msg.message == WM_RBUTTONDOWN || key && msg.wParam == VK_ESCAPE as usize {
@@ -511,18 +534,7 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
             if matches!(msg.message, WM_PAINT | WM_SIZE) {
                 dirty = true;
             }
-            if (id == "keyboard" && key)
-                || (id == "mouse"
-                    && matches!(
-                        msg.message,
-                        WM_MOUSEMOVE
-                            | WM_LBUTTONDOWN
-                            | WM_RBUTTONDOWN
-                            | WM_MBUTTONDOWN
-                            | WM_XBUTTONDOWN
-                            | WM_MOUSEWHEEL
-                    ))
-            {
+            if measures_delay(id, &msg) {
                 delay.push(msg.time, unsafe {
                     windows_sys::Win32::System::SystemInformation::GetTickCount()
                 });
@@ -658,6 +670,29 @@ pub(super) fn test(id: &str, input: &str, ctx: &Context) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delay_includes_double_clicks_and_system_keys_but_skips_repeats() {
+        let mut msg = MSG::default();
+        for message in [
+            WM_LBUTTONDBLCLK,
+            WM_RBUTTONDBLCLK,
+            WM_MBUTTONDBLCLK,
+            WM_XBUTTONDBLCLK,
+        ] {
+            msg.message = message;
+            assert!(measures_delay("mouse", &msg));
+            assert!(!measures_delay("keyboard", &msg));
+        }
+        for message in [WM_KEYDOWN, WM_SYSKEYDOWN] {
+            msg.message = message;
+            msg.lParam = 0;
+            assert!(measures_delay("keyboard", &msg));
+            assert!(!measures_delay("mouse", &msg));
+            msg.lParam = 1 << 30;
+            assert!(!measures_delay("keyboard", &msg));
+        }
+    }
+
     #[test]
     fn click_intervals_are_per_button_and_survive_timer_wrap() {
         let mut mouse = Mouse::default();
