@@ -184,6 +184,18 @@ fn legacy_backup_numeric_values_are_normalized_only_after_integrity_check() {
 }
 
 #[test]
+fn imported_update_pause_is_reported_in_utc_across_midnight() {
+    let ctx = temp();
+    let path = ctx.data.join("update-preferences.json");
+    let raw = br#"{"DeferredUntil":"2099-01-01T01:15:00+04:00"}"#;
+    fs::write(&path, raw).unwrap();
+    let status = updates::run("status", "", &ctx).unwrap();
+    assert!(status.contains("2098-12-31T21:15:00Z (UTC)"), "{status}");
+    assert_eq!(fs::read(path).unwrap(), raw);
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn corrupt_update_preferences_can_be_reset_without_losing_source() {
     let ctx = temp();
     let path = ctx.data.join("update-preferences.json");

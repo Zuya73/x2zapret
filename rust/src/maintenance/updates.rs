@@ -49,18 +49,15 @@ impl Preferences {
         }
         Err("Параметры обновлений повреждены. Выберите канал заново, чтобы сохранить прежний файл и сбросить параметры.".into())
     }
-    fn deferred(&self) -> bool {
+    fn active_pause(&self) -> Option<u64> {
         self.deferred_until
             .as_deref()
             .and_then(clock::parse)
-            .is_some_and(|s| s > clock::now())
+            .filter(|&s| s > clock::now())
     }
     fn status(&self, auto: bool) -> String {
-        let pause = if self.deferred() {
-            format!(
-                "До {} (UTC)",
-                self.deferred_until.as_deref().unwrap_or_default()
-            )
+        let pause = if let Some(until) = self.active_pause() {
+            format!("До {} (UTC)", clock::format(until))
         } else {
             "Нет".into()
         };
@@ -424,7 +421,7 @@ pub fn run(action: &str, input: &str, ctx: &Context) -> Report {
             )?;
             return Ok(prefs.status(!auto));
         }
-        "scheduled" if !auto || prefs.deferred() => return Ok(String::new()),
+        "scheduled" if !auto || prefs.active_pause().is_some() => return Ok(String::new()),
         _ => (),
     }
     let requested = input.strip_prefix("rust-v").unwrap_or(input);
