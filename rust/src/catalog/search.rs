@@ -12,6 +12,18 @@ fn layout(text: &str) -> String {
     const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбю.";
     text.chars()
         .map(|c| {
+            // Shift produces punctuation on the English layout for several
+            // uppercase Russian letters. The index also folds ё into е.
+            let c = match c {
+                '`' | '~' => return 'е',
+                '{' => '[',
+                '}' => ']',
+                ':' => ';',
+                '"' => '\'',
+                '<' => ',',
+                '>' => '.',
+                _ => c,
+            };
             EN.chars()
                 .zip(RU.chars())
                 .find_map(|(en, ru)| {
@@ -254,6 +266,23 @@ mod tests {
         };
         assert_eq!(ids("ыыв"), ids("ssd"));
         assert_eq!(ids("азы"), ids("fps"));
+    }
+    #[test]
+    fn wrong_layout_recovers_shifted_letters_and_yo() {
+        for (typed, expected) in [
+            (":ehyfk", "Logs"),      // Журнал
+            ("J<PJH", "Home"),       // ОБЗОР
+            ("n`vyfz", "Settings"),  // тёмная
+            (":~CNRBQ", "smart"),    // ЖЁСТКИЙ
+            ("{LL", "smart"),        // ХДД
+            ("\"rcghtcc", "health"), // Экспресс
+        ] {
+            assert_eq!(
+                search(typed, "", &[]).first().map(|e| e.id),
+                Some(expected),
+                "{typed}"
+            );
+        }
     }
     #[test]
     fn layout_aliases_and_fallback() {
