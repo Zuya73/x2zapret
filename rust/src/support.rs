@@ -6,6 +6,8 @@ use crate::settings;
 const BEGIN: &str = "# BEGIN Z-ZAPRET";
 #[cfg(any(windows, test))]
 const END: &str = "# END Z-ZAPRET";
+#[cfg(any(windows, test))]
+const HOSTS_LIMIT: usize = 4 * 1024 * 1024;
 pub fn actions(_: &str) -> Vec<Action> {
     vec![
         ("ipset", "Обновить IPSet", true),
@@ -72,11 +74,12 @@ fn records(text: &str) -> Report {
     if valid.is_empty() {
         return Err("Пустой список hosts".into());
     }
-    Ok(valid.join("\r\n"))
+    // The preview is validated again on apply. Expand LF only for the file.
+    Ok(valid.join("\n"))
 }
 #[cfg(any(windows, test))]
 fn merge(old: &[u8], replacement: Option<&str>) -> Result<Vec<u8>, String> {
-    if old.len() > 4 * 1024 * 1024 || old.contains(&0) {
+    if old.len() > HOSTS_LIMIT || old.contains(&0) {
         return Err(
             "Неподдерживаемая кодировка или размер hosts. Файл сохранён без изменений.".into(),
         );
@@ -89,6 +92,7 @@ fn merge(old: &[u8], replacement: Option<&str>) -> Result<Vec<u8>, String> {
     } else {
         old
     };
+    let preamble_len = out.len();
     for line in bytes.split_inclusive(|&b| b == b'\n') {
         let trimmed = line.trim_ascii();
         if trimmed == BEGIN.as_bytes() && !inside {
@@ -105,11 +109,15 @@ fn merge(old: &[u8], replacement: Option<&str>) -> Result<Vec<u8>, String> {
         return Err("Не найдена граница блока hosts".into());
     }
     if let Some(record) = replacement {
-        let text = records(record)?;
-        if !out.is_empty() && !out.ends_with(b"\n") {
+        let text = records(record)?.replace('\n', "\r\n");
+        if out.len() > preamble_len && !out.ends_with(b"\n") {
             out.extend_from_slice(b"\r\n")
         }
         out.extend_from_slice(format!("{BEGIN}\r\n{text}\r\n{END}\r\n").as_bytes());
+        // The remove operation must still be able to read the entire file.
+        if out.len() > HOSTS_LIMIT {
+            return Err("После добавления записей hosts превысит 4 МиБ. Файл не изменён.".into());
+        }
     }
     Ok(out)
 }
@@ -192,7 +200,7 @@ mod platform {
             .map_err(err)?;
         let mut old = vec![];
         (&mut file)
-            .take(4 * 1024 * 1024 + 1)
+            .take(HOSTS_LIMIT as u64 + 1)
             .read_to_end(&mut old)
             .map_err(err)?;
         let next = merge(&old, block)?;
@@ -329,6 +337,37 @@ mod tests {
             assert!(merge(input, Some(bad)).is_err())
         }
     }
+    #[test]
+    fn hosts_never_creates_a_file_too_large_to_remove_its_block() {
+        let record = Some("192.0.2.1 example.org");
+        let block_len = merge(b"", record).unwrap().len();
+        let mut old = vec![b'#'; HOSTS_LIMIT - block_len - 2];
+        old.extend_from_slice(b"\r\n");
+        let at_limit = merge(&old, record).unwrap();
+        assert!(merge(&at_limit, None).unwrap() == old);
+        assert!(merge(&at_limit, record).unwrap() == at_limit);
+        old.push(b'#');
+        assert!(merge(&old, record).is_err());
+    }
+
+    #[test]
+    fn hosts_preview_still_fits_validation_after_normalizing_line_endings() {
+        let line = "192.0.2.1 example.org\n";
+        let input = line.repeat(256_000 / line.len());
+        let preview = records(&input).unwrap();
+        let applied = merge(b"", Some(&preview)).unwrap();
+        let expected = input.replace('\n', "\r\n");
+        assert!(expected.len() > 256_000);
+        assert!(applied == format!("{BEGIN}\r\n{expected}{END}\r\n").as_bytes());
+    }
+
+    #[test]
+    fn hosts_roundtrip_preserves_a_bom_only_file() {
+        let bom = b"\xef\xbb\xbf";
+        let with_block = merge(bom, Some("192.0.2.1 example.org")).unwrap();
+        assert_eq!(merge(&with_block, None).unwrap(), bom);
+    }
+
     #[test]
     fn ipset_rejects_empty_or_invalid_and_deduplicates() {
         let text = (1..=100)
