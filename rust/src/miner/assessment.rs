@@ -434,9 +434,21 @@ pub(super) fn analyze(
         "Без пути · {hidden}. Без показаний CPU · {}. Завершившиеся до конца замера процессы не включены.",
         d.unavailable
     );
+    if background {
+        let unknown = last.rows.iter().filter(|r| r.visible.is_none()).count();
+        if unknown > 0 {
+            let _ = writeln!(
+                out,
+                "Не удалось определить наличие основного окна у {unknown} из {} процессов. Они пропущены.",
+                last.rows.len()
+            );
+        }
+    }
     out.push('\n');
     out.push_str(&defender(d));
-    if ranked.is_empty() {
+    if ranked.is_empty() && background {
+        out.push_str("\nНет сопоставимых показаний для процессов без основного окна.\n");
+    } else if ranked.is_empty() {
         out.push_str("\nНет заметной нагрузки или прямых совпадений среди доступных процессов.\n");
     } else {
         let _ = writeln!(
@@ -616,6 +628,21 @@ pub(super) fn self_check() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_window_data_does_not_imply_low_background_load() {
+        let mut d = simulation();
+        for row in &mut d.samples[6].rows {
+            row.visible = None;
+        }
+        let text = analyze(&d, 10, true, None).unwrap();
+        assert!(text.contains("окна у 3 из 3") && text.contains("Нет сопоставимых показаний"));
+        assert!(!text.contains("Нет заметной нагрузки"));
+        d.samples[6].rows[0].visible = Some(false);
+        let partial = analyze(&d, 10, true, None).unwrap();
+        assert!(partial.contains("окна у 2 из 3") && partial.contains("background.exe"));
+        assert!(!partial.contains("Нет сопоставимых показаний"));
+    }
+
     #[test]
     fn background_only_and_startup_sources_do_not_stack() {
         let mut d = simulation();
