@@ -300,6 +300,24 @@ fn empty_readings_do_not_hide_data_or_create_frame_and_event_matches() {
 }
 
 #[test]
+fn slowest_frames_remain_visible_during_sensor_gaps() {
+    let mut a = series();
+    a.push(START, sample(START + 24000, 50.)).unwrap();
+    let csv = "CPUStartTime,FrameTime\n2000,60\n14000,300";
+    let s = frames::analyze(csv, 0, &a, &context()).unwrap();
+    assert!(s.contains("от 50 мс 2 · рядом с замером 1"));
+    let missing = "300.0 мс · кадр +14.00 с · нет подходящего замера";
+    let matched = "60.0 мс · кадр +2.00 с · замер +2.00 с";
+    assert!(s.find(missing).unwrap() < s.find(matched).unwrap());
+
+    a.samples[0].elapsed = 3000;
+    a.samples[1].elapsed = 3000;
+    let s = frames::analyze(csv, 0, &a, &context()).unwrap();
+    assert!(s.contains("рядом с замером 0") && s.contains(missing));
+    assert_eq!(s.matches("нет подходящего замера").count(), 2);
+}
+
+#[test]
 fn sparse_data_and_slow_providers_never_fabricate_matches() {
     let ctx = context();
     let mut a = series();

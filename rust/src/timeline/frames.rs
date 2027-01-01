@@ -59,7 +59,7 @@ struct Stream {
     slow: usize,
     matched: usize,
     unanswered: usize,
-    peaks: Vec<(f64, u64, usize)>,
+    peaks: Vec<(f64, u64, Option<usize>)>,
     tags: [usize; 7],
 }
 const FLAGS: [(usize, f64, &str); 7] = [
@@ -82,11 +82,17 @@ impl Stream {
         let rows = &archive.samples;
         // A slow reading can hide another valid sample on the same side of the frame.
         let first = rows.partition_point(|s| s.at < at.saturating_sub(MATCH_MS));
-        let Some(index) = (first..rows.len())
+        let index = (first..rows.len())
             .take_while(|&i| rows[i].at <= at + MATCH_MS)
             .filter(|&i| rows[i].usable_for_matching())
-            .min_by_key(|&i| (rows[i].at.abs_diff(at), rows[i].at < at))
-        else {
+            .min_by_key(|&i| (rows[i].at.abs_diff(at), rows[i].at < at));
+        // A sensor gap must not hide the slowest frames in the capture.
+        let pos = self.peaks.partition_point(|&(n, _, _)| n >= ms);
+        if pos < 12 {
+            self.peaks.insert(pos, (ms, at, index));
+            self.peaks.truncate(12);
+        }
+        let Some(index) = index else {
             return;
         };
         let row = &rows[index];
@@ -96,11 +102,6 @@ impl Stream {
             if row.values[*field].is_some_and(|v| v >= *limit) {
                 self.tags[i] += 1;
             }
-        }
-        let pos = self.peaks.partition_point(|&(n, _, _)| n >= ms);
-        if pos < 12 {
-            self.peaks.insert(pos, (ms, at, index));
-            self.peaks.truncate(12);
         }
     }
 }
@@ -225,21 +226,28 @@ pub(super) fn analyze(text: &str, offset: i64, archive: &Archive, ctx: &Context)
         if s.tags.iter().all(|n| *n == 0) && s.unanswered == 0 {
             out.push_str("Сверьте время с журналами «Вылеты и сбои» и WHEA. Короткий пик нагрузки может пройти между замерами.\n");
         }
-        out.push_str("\nСамые медленные кадры и ближайшие показания\n");
-        for (ms, at, index) in s.peaks {
-            let row = &archive.samples[index];
-            let _ = writeln!(
-                out,
-                "{ms:.1} мс · кадр {:+.2} с · замер {:+.2} с\n{}",
-                (at as i64 - r.start as i64) as f64 / 1000.,
-                (row.at - r.start) as f64 / 1000.,
-                row.describe()
-            );
-        }
     } else if s.slow > 0 {
         out.push_str(
             "Замеры пропущены или датчики отвечали слишком долго. Проверьте сдвиг записи CSV.\n",
         );
+    }
+    if !s.peaks.is_empty() {
+        out.push_str("\nСамые медленные кадры и ближайшие показания\n");
+        for (ms, at, index) in s.peaks {
+            let time = (at as i64 - r.start as i64) as f64 / 1000.;
+            let _ = write!(out, "{ms:.1} мс · кадр {time:+.2} с");
+            if let Some(index) = index {
+                let row = &archive.samples[index];
+                let _ = writeln!(
+                    out,
+                    " · замер {:+.2} с\n{}",
+                    (row.at - r.start) as f64 / 1000.,
+                    row.describe()
+                );
+            } else {
+                out.push_str(" · нет подходящего замера\n");
+            }
+        }
     }
     out.push_str("\nДопуск ±2,5 с. Одна точка может соответствовать нескольким кадрам. Пропуски не считаются превышениями. Сверьте сдвиг запуска и повторите тест. Совпадение по времени не устанавливает причину фриза.");
     Ok(out)
