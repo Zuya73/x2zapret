@@ -84,7 +84,7 @@ impl Stream {
         let first = rows.partition_point(|s| s.at < at.saturating_sub(MATCH_MS));
         let Some(index) = (first..rows.len())
             .take_while(|&i| rows[i].at <= at + MATCH_MS)
-            .filter(|&i| rows[i].elapsed <= MATCH_MS)
+            .filter(|&i| rows[i].usable_for_matching())
             .min_by_key(|&i| (rows[i].at.abs_diff(at), rows[i].at < at))
         else {
             return;

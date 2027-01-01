@@ -229,6 +229,33 @@ fn frames_find_nearest_valid_sample_past_a_slow_reading() {
 }
 
 #[test]
+fn empty_readings_do_not_hide_data_or_create_frame_and_event_matches() {
+    let mut a = series();
+    let csv = "CPUStartTime,FrameTime\n4000,85";
+    let event = || {
+        serde_json::from_value(serde_json::json!({
+            "unavailable":0,
+            "events":[{"at":START+4100,"source":"Display","id":4101,"level":3,"app":null}]
+        }))
+        .unwrap()
+    };
+    a.samples[1].values.fill(None);
+    a.samples[1].timeout = false;
+    let frames = frames::analyze(csv, 0, &a, &context()).unwrap();
+    assert!(frames.contains("кадр +4.00 с · замер +2.00 с"), "{frames}");
+    assert!(events::render(event(), &a, false).contains("За 2.1 с до записи события"));
+    a.samples[0].values.fill(None);
+    let frames = frames::analyze(csv, 0, &a, &context()).unwrap();
+    assert!(frames.contains("рядом с замером 0"));
+    assert!(events::render(event(), &a, false).contains("рядом с замером 0"));
+    // A ping timeout is itself useful data, even when all other counters failed.
+    a.samples[1].timeout = true;
+    let frames = frames::analyze(csv, 0, &a, &context()).unwrap();
+    assert!(frames.contains("Пинг без ответа · 1"));
+    assert!(events::render(event(), &a, false).contains("пинг без ответа"));
+}
+
+#[test]
 fn sparse_data_and_slow_providers_never_fabricate_matches() {
     let ctx = context();
     let mut a = series();

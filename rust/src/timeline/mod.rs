@@ -77,6 +77,13 @@ struct Sample {
     elapsed: u64,
 }
 
+impl Sample {
+    fn usable_for_matching(&self) -> bool {
+        // Keep gaps on the timeline, but never let one hide a nearby reading.
+        self.elapsed <= 2500 && (self.timeout || self.values.iter().any(Option::is_some))
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Summary {
     start: u64,

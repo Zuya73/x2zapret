@@ -87,11 +87,9 @@ pub(super) fn render(mut log: Log, archive: &Archive, whea: bool) -> String {
             stamp(event.at),
             event.id
         );
-        if let Some(row) =
-            archive.samples.iter().rev().find(|row| {
-                row.at <= event.at && event.at - row.at <= 10_000 && row.elapsed <= 2500
-            })
-        {
+        if let Some(row) = archive.samples.iter().rev().find(|row| {
+            row.at <= event.at && event.at - row.at <= 10_000 && row.usable_for_matching()
+        }) {
             nearby += 1;
             let _ = writeln!(
                 details,
