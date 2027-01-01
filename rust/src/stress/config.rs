@@ -156,11 +156,16 @@ impl Sequence {
         })
     }
 }
+fn pattern_number(text: &str) -> Option<u64> {
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        text.parse().ok()
+    }
+}
 fn translate(test: &Fields<'_>) -> Option<usize> {
-    let parameter = test
-        .get("parameter")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or_default();
+    let number = |name| test.get(name).and_then(|s| pattern_number(s));
+    let parameter = number("parameter").unwrap_or_default();
     Some(match test.get("function")?.to_ascii_lowercase().as_str() {
         "refreshstable" => 18,
         "mirrormove" => {
@@ -180,7 +185,7 @@ fn translate(test: &Fields<'_>) -> Option<usize> {
                 }
             }
             "1" => {
-                if matches!(test.get("pattern param0").copied(), Some("0" | "0x0")) {
+                if number("pattern param0") == Some(0) {
                     2
                 } else {
                     6

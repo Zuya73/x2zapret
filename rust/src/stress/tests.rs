@@ -18,6 +18,22 @@ fn config_uses_only_active_steps_and_retains_repetitions() {
     }
     assert!(Sequence::parse(&vec![1; 128 * 1024 + 1]).is_err());
 }
+#[test]
+fn cfg_equivalent_numeric_spellings_select_the_same_patterns() {
+    let patterns = |zero: &str, odd: &str| {
+        let cfg = SOURCE
+            .replace("MirrorMove128", &format!("MirrorMove\nParameter={odd}"))
+            .replace(
+                "Pattern Mode=2",
+                &format!("Pattern Mode=1\nPattern Param0={zero}"),
+            );
+        Sequence::parse(cfg.as_bytes()).unwrap().patterns
+    };
+    assert_eq!(patterns("0", "1"), [2, 9, 18, 2]);
+    assert_eq!(patterns("0x00000000", "0X01"), patterns("0", "1"));
+    assert_eq!(patterns("000", "0x03"), patterns("0X00", "3"));
+    assert_eq!(patterns("0x10", "0x02"), [6, 10, 18, 6]);
+}
 fn temp() -> Context {
     Context {
         confirmed: true,
