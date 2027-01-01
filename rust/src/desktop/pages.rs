@@ -113,8 +113,7 @@ impl App {
         }
         let compact = self.page == "compact";
         if self.page == "welcome" && id != "welcome" && !self.layout.welcomed {
-            self.layout.welcomed = true;
-            let _ = self.layout.save(&self.data);
+            let _ = self.update_layout(|layout| layout.welcomed = true);
         }
         self.page = id;
         if id == "notifications" {

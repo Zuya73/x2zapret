@@ -268,6 +268,14 @@ impl App {
         self.refresh_options(settings::load(&self.data)?);
         Ok(())
     }
+    fn update_layout(&mut self, edit: impl FnOnce(&mut Layout)) -> Fallible<()> {
+        // A later successful save must not silently include a failed change.
+        let mut next = self.layout.clone();
+        edit(&mut next);
+        next.save(&self.data)?;
+        self.layout = next;
+        Ok(())
+    }
     fn refresh_options(&mut self, opts: Value) {
         // A restore can finish while a port tab is open. Refresh an untouched
         // field, but never replace a draft or advance its conflict baseline.
@@ -314,10 +322,7 @@ impl App {
             Cmd::JumpTo(id) => self.jump_to(id)?,
             Cmd::Dense => {
                 if self.page == "Tools" {
-                    let mut next = self.layout.clone();
-                    next.dense = !next.dense;
-                    next.save(&self.data)?;
-                    self.layout = next;
+                    self.update_layout(|layout| layout.dense ^= true)?;
                     self.choose_tool(self.cursor);
                 }
             }
@@ -330,31 +335,23 @@ impl App {
                 self.unread = 0;
                 self.output()
             }
-            Cmd::Channel(name) => {
-                toggle(&mut self.layout.muted, name);
-                self.layout.save(&self.data)?;
-            }
+            Cmd::Channel(name) => self.update_layout(|layout| toggle(&mut layout.muted, name))?,
             Cmd::Card(id) => {
                 if self.layout.visible_cards.len() == 1 && self.layout.visible_cards[0] == id {
                     return Err("Оставьте хотя бы одну карточку".into());
                 }
-                toggle(&mut self.layout.visible_cards, id);
-                self.layout.save(&self.data)?;
+                self.update_layout(|layout| toggle(&mut layout.visible_cards, id))?;
             }
             Cmd::MoveCard(a, b) => {
                 if a.max(b) < self.layout.visible_cards.len() {
-                    self.layout.visible_cards.swap(a, b);
-                    self.layout.save(&self.data)?
+                    self.update_layout(|layout| layout.visible_cards.swap(a, b))?;
                 }
             }
             Cmd::Run(key) => self.launch(key, false)?,
             Cmd::Preset(control) => self.select_preset(control)?,
             Cmd::Star(id) => {
                 let previous = (self.page == "Tools").then(|| self.selection());
-                let mut next = self.layout.clone();
-                toggle(&mut next.favorites, id);
-                next.save(&self.data)?;
-                self.layout = next;
+                self.update_layout(|layout| toggle(&mut layout.favorites, id))?;
                 if let Some(selected) = previous {
                     self.restore_selection(selected);
                 }
@@ -400,10 +397,7 @@ impl App {
                     _ => "Light",
                 }),
             )?,
-            Cmd::Narrow => {
-                self.layout.narrow ^= true;
-                self.layout.save(&self.data)?
-            }
+            Cmd::Narrow => self.update_layout(|layout| layout.narrow ^= true)?,
             Cmd::Compact => self.open_page(if self.page == "compact" {
                 if self.tools_return.is_some() {
                     "Tools"
@@ -414,17 +408,17 @@ impl App {
                 "compact"
             }),
             Cmd::Pin => {
-                self.layout.pinned ^= true;
-                self.layout.save(&self.data)?;
+                self.update_layout(|layout| layout.pinned ^= true)?;
                 unsafe { self.apply_window_effects() }
             }
             Cmd::Opacity => {
-                self.layout.opacity = Some(match self.layout.opacity.unwrap_or(1.0) {
-                    v if v > 0.95 => 0.85,
-                    v if v > 0.8 => 0.7,
-                    _ => 1.0,
-                });
-                self.layout.save(&self.data)?;
+                self.update_layout(|layout| {
+                    layout.opacity = Some(match layout.opacity.unwrap_or(1.0) {
+                        v if v > 0.95 => 0.85,
+                        v if v > 0.8 => 0.7,
+                        _ => 1.0,
+                    });
+                })?;
                 unsafe { self.apply_window_effects() }
             }
             Cmd::Option(key) => match key {
@@ -472,14 +466,10 @@ impl App {
                     self.update(key, json!(values[(i + 1) % values.len()]))?
                 }
                 "welcome" => {
-                    self.layout.welcomed = true;
-                    self.layout.save(&self.data)?;
+                    self.update_layout(|layout| layout.welcomed = true)?;
                     self.goto("Home")
                 }
-                _ => {
-                    toggle(&mut self.layout.muted, key);
-                    self.layout.save(&self.data)?
-                }
+                _ => self.update_layout(|layout| toggle(&mut layout.muted, key))?,
             },
             Cmd::Export => {
                 if !self.can_export() {

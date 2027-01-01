@@ -454,6 +454,24 @@ impl App {
         let original = window_size()?;
         self.handle(Cmd::Compact)?;
         let saved = self.normal_size;
+        // Use an existing file in the disposable profile as a non-directory.
+        // A failed command must not leak into the next successful layout save.
+        let before = json!(self.layout);
+        self.data.push("settings.json");
+        let rejected = [
+            Cmd::Pin,
+            Cmd::Opacity,
+            Cmd::Narrow,
+            Cmd::Channel(workspace::CHANNELS[0]),
+            Cmd::Card("live"),
+            Cmd::MoveCard(0, 1),
+        ]
+        .into_iter()
+        .all(|cmd| self.handle(cmd).is_err());
+        self.data.pop();
+        if !rejected || json!(self.layout) != before {
+            return Err("Неудачная запись изменила настройки интерфейса".into());
+        }
         self.handle(Cmd::Pin)?;
         self.handle(Cmd::Opacity)?;
         self.handle(Cmd::Pin)?;
