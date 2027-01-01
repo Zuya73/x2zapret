@@ -71,14 +71,18 @@ impl App {
     }
     pub(super) fn restore_selection(&mut self, selection: Selection) {
         self.category = selection.category;
-        self.query = selection.query;
+        // Reordering favorites leaves the query intact. Rewriting the same
+        // EDIT text would discard both the selection and the undo history.
+        if self.query != selection.query {
+            self.query = selection.query;
+            set(self.field, &self.query);
+        }
         let index = selection
             .items
             .get(selection.index)
             .and_then(|id| self.tool_items().iter().position(|e| e.id == *id))
             .unwrap_or(selection.index);
         self.choose_tool(index);
-        set(self.field, &self.query);
     }
     fn visit(&self) -> Visit {
         Visit {

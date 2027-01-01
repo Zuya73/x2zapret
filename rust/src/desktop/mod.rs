@@ -606,8 +606,9 @@ impl App {
         {
             return;
         }
-        let restore_search = matches!(cmd, Cmd::Page("Tools") | Cmd::History(_));
+        let restore_search = matches!(cmd, Cmd::Page("Tools") | Cmd::History(_) | Cmd::Compact);
         let search = restore_search
+            || (self.page == "Tools" && matches!(cmd, Cmd::Star(_)))
             || matches!(
                 cmd,
                 Cmd::Search

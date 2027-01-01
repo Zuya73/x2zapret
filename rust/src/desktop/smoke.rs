@@ -115,6 +115,8 @@ impl App {
         Ok(())
     }
     unsafe fn check_collections(&mut self, root: &std::path::Path) -> Fallible<()> {
+        use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+
         self.handle(Cmd::Search)?;
         self.handle(Cmd::Favorites)?;
         self.handle(Cmd::History(-1))?;
@@ -174,6 +176,16 @@ impl App {
         {
             return Err("Потерян запрос при расширении поиска".into());
         }
+        SendMessageW(self.field, EM_SETSEL, 1, 4);
+        for _ in 0..2 {
+            SetFocus(self.hwnd);
+            self.click(Cmd::Star("stability"));
+            if GetFocus() != self.field
+                || SendMessageW(self.field, EM_GETSEL, 0, 0) != (1 | (4 << 16))
+            {
+                return Err("Изменение избранного сбросило выделение в поиске".into());
+            }
+        }
         self.handle(Cmd::History(-1))?;
         if self.category != "Очистка" || get(self.field) != "джиттер" {
             return Err("История не восстановила категорию и запрос".into());
@@ -181,6 +193,19 @@ impl App {
         self.click(Cmd::ClearQuery);
         if self.category != "Очистка" || !self.query.is_empty() || GetFocus() != self.field {
             return Err("Очистка запроса сбросила категорию или фокус".into());
+        }
+        self.click(Cmd::Search);
+        self.query = "мини".into();
+        set(self.field, &self.query);
+        self.click(Cmd::Page("compact"));
+        SetFocus(self.hwnd);
+        self.keyboard(VK_ESCAPE);
+        if self.page != "Tools"
+            || get(self.field) != "мини"
+            || GetFocus() != self.field
+            || SendMessageW(self.field, EM_GETSEL, 0, 0) != (4 | (4 << 16))
+        {
+            return Err("Выход из мини-окна не вернул курсор в конец запроса".into());
         }
         for page in ["Logs", "notifications"] {
             self.handle(Cmd::Page(page))?;
