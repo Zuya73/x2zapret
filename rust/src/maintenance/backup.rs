@@ -70,17 +70,20 @@ fn capture(ctx: &Context) -> ResultOf<(Snapshot, Original)> {
     ))
 }
 
+fn encode_portable(mut portable: Snapshot) -> Report {
+    if let Some(fields) = portable.settings.as_object_mut() {
+        fields.retain(|name, _| archive::shared_key(name));
+    }
+    archive::encode(&portable)
+}
+
 fn save(ctx: &Context, data: &Snapshot, reason: &str) -> Report {
     let stamp = clock::format(clock::now())
         .replace([':', '-', 'Z'], "")
         .replace('T', "-");
     let name = format!("x2-{stamp}-0000000-{reason}-{}.json", files::nonce());
     let path = ctx.data.join("backups").join(&name);
-    let mut portable = data.clone();
-    if let Some(fields) = portable.settings.as_object_mut() {
-        fields.retain(|name, _| archive::shared_key(name));
-    }
-    files::write(&path, archive::encode(&portable)?.as_bytes(), false)?;
+    files::write(&path, encode_portable(data.clone())?.as_bytes(), false)?;
     Ok(name)
 }
 pub fn before_update(ctx: &Context) -> Report {
@@ -94,6 +97,22 @@ fn local_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'))
+}
+
+// Files from the same second share a timestamp prefix. Order them by the
+// nanoseconds and counter in files::nonce(), before comparing the reason.
+fn history_key(name: &str) -> (&str, u128, u64, &str) {
+    fn parse(name: &str) -> Option<(&str, u128, u64)> {
+        let (prefix, counter) = name.strip_suffix(".json")?.rsplit_once('-')?;
+        let (prefix, _pid) = prefix.rsplit_once('-')?;
+        let (prefix, nanos) = prefix.rsplit_once('-')?;
+        let (stamp, _reason) = prefix.rsplit_once('-')?;
+        let ns = u128::from_str_radix(nanos, 16).ok()?;
+        let n = u64::from_str_radix(counter, 16).ok()?;
+        Some((stamp, ns, n))
+    }
+    let (stamp, ns, n) = parse(name).unwrap_or((name, 0, 0));
+    (stamp, ns, n, name)
 }
 
 fn history(ctx: &Context) -> ResultOf<Vec<String>> {
@@ -111,7 +130,7 @@ fn history(ctx: &Context) -> ResultOf<Vec<String>> {
             entries.push(name);
         }
     }
-    entries.sort_unstable_by(|a, b| b.cmp(a));
+    entries.sort_unstable_by(|a, b| history_key(b).cmp(&history_key(a)));
     entries.truncate(100);
     Ok(entries)
 }
@@ -247,6 +266,17 @@ fn commit(ctx: &Context, old: &Original, new: &Snapshot) -> ResultOf<()> {
         .map(String::as_bytes)
         .chain([settings.as_bytes()])
         .collect();
+    // Local settings kept by prepare() and pretty printing can make the
+    // restored files too large for capture(), preventing a subsequent undo.
+    if data.iter().map(|bytes| bytes.len() as u64).sum::<u64>() > files::LIMIT {
+        return Err("После восстановления объём данных превысит 16 МиБ.".into());
+    }
+    // Undo also needs a safety archive. Escaping text and adding settings
+    // absent from the incoming backup can push that archive over the limit.
+    let mut safety = new.clone();
+    safety.created = clock::format(clock::now());
+    safety.version = VERSION.split('-').next().unwrap_or(VERSION).into();
+    encode_portable(safety)?;
     let mut completed: Vec<(PathBuf, usize)> = vec![];
     let result = (|| -> ResultOf<()> {
         for (i, name) in NAMES.iter().enumerate() {
@@ -352,6 +382,60 @@ pub fn run(action: &str, input: &str, ctx: &Context) -> Report {
         }
         _ => Err("Неизвестное действие.".into()),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn latest_backup_in_the_same_second_uses_save_order_across_reasons() {
+    let ctx = super::tests::temp();
+    let dir = ctx.data.join("backups");
+    fs::create_dir(&dir).unwrap();
+    let (mut snapshot, _) = capture(&ctx).unwrap();
+    for (suffix, theme) in [
+        ("Manual-100-1-1", "Dark"),
+        ("Imported-101-1-f", "Light"),
+        ("BeforeRestore-101-1-10", "System"),
+    ] {
+        let name = format!("x2-20261231-235959-0000000-{suffix}.json");
+        snapshot.settings = json!({"theme": theme});
+        fs::write(dir.join(name), archive::encode(&snapshot).unwrap()).unwrap();
+    }
+    assert_eq!(choose(&ctx, "").unwrap().settings["theme"], "System");
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn restore_rejects_oversized_merged_data_before_writing_lists() {
+    let ctx = super::tests::temp();
+    let local = json!({"future": "x".repeat(1024)});
+    fs::write(ctx.data.join("settings.json"), local.to_string()).unwrap();
+    let (current, old) = capture(&ctx).unwrap();
+    let mut incoming = current.clone();
+    incoming.settings = json!({"theme": "Light"});
+    incoming.lists[0] = "#".repeat(files::LIMIT as usize - 1024);
+    let (next, _) = prepare(&ctx, incoming, &current).unwrap();
+    assert!(commit(&ctx, &old, &next).unwrap_err().contains("16 МиБ"));
+    assert_eq!(capture(&ctx).unwrap().1, old);
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn restore_keeps_room_for_an_encoded_undo_snapshot() {
+    let ctx = super::tests::temp();
+    let alerts = json!({"sensorAlerts": [{"sensorId": "a".repeat(2048), "above": 90}]});
+    fs::write(ctx.data.join("settings.json"), alerts.to_string()).unwrap();
+    let (current, old) = capture(&ctx).unwrap();
+    let mut incoming = current.clone();
+    incoming.settings = json!({});
+    // A plus sign is encoded as six ASCII bytes in portable v1 archives.
+    incoming.lists[0] = format!("#{}", "+".repeat((files::LIMIT as usize - 1024) / 6));
+    assert!(archive::encode(&incoming).is_ok());
+    let (next, _) = prepare(&ctx, incoming, &current).unwrap();
+    assert!(commit(&ctx, &old, &next).unwrap_err().contains("16 МиБ"));
+    assert_eq!(capture(&ctx).unwrap().1, old);
+    fs::remove_dir_all(ctx.data.parent().unwrap()).unwrap();
 }
 
 #[cfg(test)]
