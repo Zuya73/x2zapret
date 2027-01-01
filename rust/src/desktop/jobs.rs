@@ -11,6 +11,7 @@ fn user_stopped(key: &str, requested: bool, error: &str) -> bool {
                 "Отменено"
                     | "Операция отменена"
                     | "Операция остановлена"
+                    | "Подбор отменён"
                     | "Проверка отменена"
                     | "Проверка остановлена"
                     | "Проверка остановлена пользователем"
@@ -518,6 +519,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::user_stopped;
+
+    #[test]
+    fn cancelled_profile_selection_does_not_hide_recovery_errors() {
+        for key in ["quick", "selected", "full", "dpi", "dpi-selected"] {
+            for message in ["Подбор отменён", "Подбор отменён."] {
+                assert!(user_stopped(key, true, message));
+                assert!(!user_stopped(key, false, message));
+            }
+            assert!(!user_stopped(
+                key,
+                true,
+                "Не удалось вернуть профиль general · Подбор отменён."
+            ));
+        }
+    }
 
     #[test]
     fn only_a_requested_stop_or_scene_exit_is_a_cancellation() {
