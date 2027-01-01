@@ -6,13 +6,13 @@
 
 **x2zapret** — приложение на Rust для Windows 10 и 11 x64. Подбирает профиль подключения для Discord и YouTube, запускает локальный прокси для Telegram Desktop и помогает найти причины проблем с сетью и компьютером. В **X2 Tools** собраны 45 разделов в десяти категориях.
 
-**[Установщик для Windows x64 · 1.0.0](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/x2zapret-Setup-1.0.0-x64.exe)** · [Переносимая версия ZIP](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/x2zapret-rust-1.0.0-win-x64.zip) · [SHA-256](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/SHA256SUMS.txt)
+**[Установщик для Windows x64 · 1.0.1](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/x2zapret-Setup-1.0.1-x64.exe)** · [Переносимая версия ZIP](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/x2zapret-rust-1.0.1-win-x64.zip) · [SHA-256](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/SHA256SUMS.txt)
 
-[Что нового](https://github.com/Zuya73/x2zapret/releases/tag/rust-v1.0.0) · [Руководство](docs/USER-GUIDE.md) · [Сообщить об ошибке](https://github.com/Zuya73/x2zapret/issues/new?template=bug_report.yml)
+[Что нового](https://github.com/Zuya73/x2zapret/releases/tag/rust-v1.0.1) · [Руководство](docs/USER-GUIDE.md) · [Сообщить об ошибке](https://github.com/Zuya73/x2zapret/issues/new?template=bug_report.yml)
 
 ## Установка
 
-**Через мастер**. Запустите установщик, выберите папку и ярлыки. Все файлы уже внутри EXE. Для обновления закройте x2zapret через значок рядом с часами и запустите новую версию установщика. Версия 1.0.0 доступна в стабильном канале «Центра обновлений».
+**Через мастер**. Запустите установщик, выберите папку и ярлыки. Все файлы уже внутри EXE. Для обновления закройте x2zapret через значок рядом с часами и запустите новую версию установщика. Версия 1.0.1 доступна в стабильном канале «Центра обновлений».
 
 **Переход со старой версии**. Если клиент был установлен в `C:\Program Files\x2zapret`, закройте его через значок рядом с часами. Мастер предложит открыть список приложений Windows для удаления прежнего x2zapret. [Как сохранить настройки и списки](docs/USER-GUIDE.md).
 
@@ -21,7 +21,7 @@
 <details>
 <summary>Как выглядит установщик</summary>
 
-![Мастер x2zapret](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Setup.png)
+![Мастер x2zapret](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Setup.png)
 
 </details>
 
@@ -35,7 +35,7 @@
 
 Нажмите **Ctrl + K** для поиска по всему каталогу или **Ctrl + J** для выбора по категориям. Звезда рядом с инструментом добавляет его в избранное. В сборке из текущих исходников «Избранное» и «Недавние» открываются прямо из боковой панели. [Навигация и сочетания клавиш](rust/README.md#навигация-в-x2-tools).
 
-![Каталог X2 Tools в режиме плиток](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Tools-grid.png)
+![Каталог X2 Tools в режиме плиток](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Tools-grid.png)
 
 | Что хотите проверить | С чего начать |
 | --- | --- |
@@ -54,7 +54,7 @@
 <details>
 <summary>Снимки интерфейса и отчёт самопроверки</summary>
 
-[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Tools-light.png) · [Плитки](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Tools-grid.png) · [Поиск](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Tools-search.png) · [Переход между результатами](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Tools-switch.png) · [Автоподбор](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Tests-light.png) · [Настройки](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Settings-dark.png) · [CPU и память](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/loadtest-light.png) · [GPU](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/gpu-test-dark.png) · [3D · Flux](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/Flux-3D.png) · [Нагрузка процессов](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/miner-dark.png) · [Регистратор](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/timeline-dark.png) · [История](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/bench-light.png) · [Проверка ПК](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/health-dark.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.0/smoke.json)
+[Обзор](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Home-dark.png) · [X2 Tools](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Tools-light.png) · [Плитки](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Tools-grid.png) · [Поиск](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Tools-search.png) · [Переход между результатами](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Tools-switch.png) · [Автоподбор](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Tests-light.png) · [Настройки](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Settings-dark.png) · [CPU и память](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/loadtest-light.png) · [GPU](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/gpu-test-dark.png) · [3D · Flux](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/Flux-3D.png) · [Нагрузка процессов](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/miner-dark.png) · [Регистратор](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/timeline-dark.png) · [История](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/bench-light.png) · [Проверка ПК](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/health-dark.png) · [Результаты проверки архива](https://github.com/Zuya73/x2zapret/releases/download/rust-v1.0.1/smoke.json)
 
 </details>
 
