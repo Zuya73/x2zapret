@@ -66,13 +66,13 @@ fn enum_text<'a>(v: &Value, names: &'a [&'a str]) -> Option<&'a str> {
     names.iter().copied().find(|s| s.eq_ignore_ascii_case(text))
 }
 
-// Imported settings allow case-insensitive property names and numeric enum representations.
-// Preserve the original numeric GameFilterMode values independently of UI button order.
-pub(crate) fn canonical_fields(value: &mut Value) {
-    let Some(fields) = value.as_object_mut() else {
+// Legacy settings and workspace JSON both allowed case-insensitive keys.
+// Prefer the canonical spelling if a newer client has already saved it.
+fn canonical_names(fields: &mut serde_json::Map<String, Value>, schema: &Value) {
+    let Some(schema) = schema.as_object() else {
         return;
     };
-    for standard in defaults().as_object().unwrap().keys() {
+    for standard in schema.keys() {
         let aliases: Vec<_> = fields
             .keys()
             .filter(|s| *s != standard && s.eq_ignore_ascii_case(standard))
@@ -84,6 +84,14 @@ pub(crate) fn canonical_fields(value: &mut Value) {
             }
         }
     }
+}
+
+// Preserve the original numeric GameFilterMode values independently of UI button order.
+pub(crate) fn canonical_fields(value: &mut Value) {
+    let Some(fields) = value.as_object_mut() else {
+        return;
+    };
+    canonical_names(fields, &defaults());
     for (key, names) in [
         ("ipSet", &["None", "Loaded", "Any"][..]),
         ("gameFilter", &["Disabled", "TcpAndUdp", "Tcp", "Udp"][..]),
@@ -437,10 +445,18 @@ pub struct Layout {
     pub opacity: Option<f64>,
 }
 impl Layout {
+    fn document(bytes: &[u8]) -> Option<Value> {
+        let mut raw = serde_json::from_str::<Value>(files::text(bytes).ok()?).ok()?;
+        canonical_names(
+            raw.as_object_mut()?,
+            &serde_json::to_value(Self::default()).ok()?,
+        );
+        Some(raw)
+    }
+
     // A malformed preference should not reset unrelated workspace choices.
     // Leave the original bytes intact for save() to back up before repair.
-    fn recover(bytes: &[u8]) -> Option<Self> {
-        let mut raw = serde_json::from_slice::<Value>(bytes).ok()?;
+    fn recover(mut raw: Value) -> Option<Self> {
         let known = serde_json::to_value(Self::default()).ok()?;
         raw.as_object_mut()?.retain(|key, value| {
             let Some(default) = known.get(key) else {
@@ -459,12 +475,8 @@ impl Layout {
     pub fn load(data: &Path) -> Self {
         let mut obj: Self = read(&data.join("workspace.json"))
             .ok()
-            .and_then(|b| {
-                let bytes = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b);
-                serde_json::from_slice(bytes)
-                    .ok()
-                    .or_else(|| Self::recover(bytes))
-            })
+            .and_then(|bytes| Self::document(&bytes))
+            .and_then(|raw| Self::deserialize(&raw).ok().or_else(|| Self::recover(raw)))
             .unwrap_or_default();
         let mut seen = std::collections::BTreeSet::new();
         obj.favorites
@@ -475,9 +487,7 @@ impl Layout {
         let path = data.join("workspace.json");
         let mut next = serde_json::to_value(self).map_err(err)?;
         if let Some(raw) = files::read(&path)? {
-            if let Ok(Value::Object(previous)) =
-                serde_json::from_slice::<Value>(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw))
-            {
+            if let Some(Value::Object(previous)) = Self::document(&raw) {
                 if serde_json::from_value::<Self>(Value::Object(previous.clone())).is_err() {
                     save(
                         &data.join(format!("workspace.json.damaged-{}", files::nonce())),
@@ -662,6 +672,34 @@ mod migration_tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn legacy_workspace_names_round_trip_without_duplicate_keys() {
+        let root = tmp();
+        let data = root.join("rust");
+        let legacy = root.join("workspace.json");
+        let raw = br#"{"Favorites":["bench","health"],"NARROW":true,
+            "VisibleCards":["live","favorites"],"Pinned":true,"pinned":false,"Future":42}"#;
+        save(&legacy, raw).unwrap();
+        initialize(&data, &root.join("old"), repo()).unwrap();
+        let mut layout = Layout::load(&data);
+        assert_eq!(layout.favorites, ["bench", "health"]);
+        assert_eq!(layout.visible_cards, ["live", "favorites"]);
+        assert!(layout.narrow && !layout.pinned);
+        layout.narrow = false;
+        layout.save(&data).unwrap();
+        let saved: Value =
+            serde_json::from_slice(&read(&data.join("workspace.json")).unwrap()).unwrap();
+        assert_eq!(saved["favorites"], json!(["bench", "health"]));
+        assert_eq!(saved["visibleCards"], json!(["live", "favorites"]));
+        assert_eq!(saved["Future"], 42);
+        for alias in ["Favorites", "VisibleCards", "NARROW", "Pinned"] {
+            assert!(saved.get(alias).is_none());
+        }
+        assert!(!Layout::load(&data).narrow);
+        assert_eq!(read(&legacy).unwrap(), raw);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn damaged_workspace_fields_do_not_reset_other_preferences() {
         let data = tmp();
