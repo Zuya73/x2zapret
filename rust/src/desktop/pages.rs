@@ -2,7 +2,7 @@
 use super::*;
 impl App {
     pub(super) fn can_export(&self) -> bool {
-        self.has_report && self.job.as_ref().is_none_or(|job| job.id != self.page)
+        self.has_report && !self.running_here()
     }
     pub(super) fn empty_report_hint(&self) -> &'static str {
         match self.page {

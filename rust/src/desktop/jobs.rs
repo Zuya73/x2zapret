@@ -236,17 +236,18 @@ impl App {
                 self.notice(job.id, bad, &format!("{}  ·  {}", job.label, msg));
                 self.say(bad, format!("{}  ·  {}", job.label, msg));
                 self.results.insert(job.id, msg);
+                // Silent checks leave the current report and its selection intact.
+                if (self.page == job.id || matches!(self.page, "Logs" | "notifications"))
+                    && self.page != "lists"
+                {
+                    self.output()
+                }
             }
             if let Ok(opts) = settings::load(&self.data) {
                 self.refresh_options(opts)
             }
             if job.id == "backups" {
                 self.layout = workspace::load(&self.data)
-            }
-            if (self.page == job.id || matches!(self.page, "Logs" | "notifications"))
-                && self.page != "lists"
-            {
-                self.output()
             }
             if self.closing {
                 unsafe {
@@ -297,6 +298,34 @@ impl App {
     // Runs only in the isolated --smoke profile. Use the real UI cancellation
     // and completion paths without starting a hardware workload.
     pub(super) unsafe fn check_workflows(&mut self) -> Fallible<()> {
+        use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+
+        const REPORT: &str = "Готовый отчёт о версиях";
+        self.results.insert("updates", REPORT.into());
+        self.handle(Cmd::Page("updates"))?;
+        self.job = Some(Job {
+            id: "updates",
+            key: "scheduled",
+            label: "Проверка обновлений",
+            started: Instant::now(),
+            worker: thread::spawn(|| Ok(String::new())),
+        });
+        self.arrange();
+        if !self.can_export() || IsWindowVisible(self.report) == 0 {
+            return Err("Фоновая проверка заблокировала готовый отчёт".into());
+        }
+        SendMessageW(self.report, EM_SETSEL, 2, 7);
+        let start = Instant::now();
+        while self.busy() && start.elapsed() < Duration::from_secs(5) {
+            self.poll();
+            thread::sleep(Duration::from_millis(1));
+        }
+        if self.busy()
+            || get(self.report) != REPORT
+            || SendMessageW(self.report, EM_GETSEL, 0, 0) != (2 | (7 << 16))
+        {
+            return Err("Пустой ответ фоновой проверки сбросил выделение отчёта".into());
+        }
         for page in ["Logs", "notifications"] {
             self.open_catalog("История");
             self.handle(Cmd::Page(page))?;

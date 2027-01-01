@@ -12,7 +12,7 @@ impl App {
             ("К обзору", "Home")
         }
     }
-    fn running_here(&self) -> bool {
+    pub(super) fn running_here(&self) -> bool {
         self.job.as_ref().is_some_and(|job| {
             job.id == self.page
                 && job.key != "scheduled"
