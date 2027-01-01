@@ -264,15 +264,14 @@ fn time_range(series: &[Metric]) -> String {
 }
 
 fn metrics(series: &[Metric], limits: &monitor::Limits) -> String {
-    let mut groups = BTreeMap::<(&str, &str), Vec<f64>>::new();
+    let mut groups = BTreeMap::<(&str, &str), (&str, Vec<f64>)>::new();
     for item in series {
-        groups
-            .entry((&item.name, &item.unit))
-            .or_default()
-            .push(item.value)
+        let (last_seen, values) = groups.entry((&item.name, &item.unit)).or_default();
+        *last_seen = &item.time;
+        values.push(item.value);
     }
     let mut rows = vec![time_range(series)];
-    for ((name, unit), values) in groups {
+    for ((name, unit), (last_seen, values)) in groups {
         let (min, max) = values
             .iter()
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
@@ -282,6 +281,9 @@ fn metrics(series: &[Metric], limits: &monitor::Limits) -> String {
         let last = values[n - 1];
         let id = monitor::code(name, unit);
         let mut row = format!("[{id}] {name} · {last:.1} {unit}");
+        if series.last().is_some_and(|m| m.time != last_seen) {
+            row.push_str(&format!(" · последнее показание {last_seen}"));
+        }
         if n > 1 {
             let graph = values
                 .chunks(n.div_ceil(48))
@@ -590,6 +592,20 @@ function Get-CimInstance($ClassName,$Namespace) {
         assert_eq!(field(" =1+1"), "\"' =1+1\"");
         assert_eq!(field("тест;\"x\""), "\"тест;\"\"x\"\"\"");
     }
+    #[test]
+    fn disconnected_sensor_retains_its_own_last_reading_time() {
+        let series =
+            [("GPU", "10:00"), ("GPU", "10:05"), ("CPU", "11:00")].map(|(name, time)| Metric {
+                name: name.into(),
+                time: time.into(),
+                unit: "%".into(),
+                value: 45.0,
+            });
+        let output = metrics(&series, &monitor::Limits::new());
+        assert!(output.contains("GPU · 45.0 % · последнее показание 10:05"));
+        assert_eq!(output.matches("последнее показание").count(), 1);
+    }
+
     #[test]
     fn elevated_temperature_and_equal_samples() {
         let values = (0..4)

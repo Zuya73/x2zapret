@@ -69,28 +69,31 @@ fn store(limits: &Limits, ctx: &Context) -> Result<(), String> {
 }
 
 fn parse(input: &str, series: &[Metric]) -> Result<Limit, String> {
-    let (query, right, above) = if let Some((q, v)) = input.rsplit_once('>') {
-        (q, v, true)
-    } else if let Some((q, v)) = input.rsplit_once('<') {
-        (q, v, false)
-    } else {
+    let Some(operator) = input.rfind(['>', '<']) else {
         return Err("Пример порога: Загрузка CPU > 85. Можно указать код вместо названия.".into());
     };
-    let value = right
+    let above = input.as_bytes()[operator] == b'>';
+    let value = input[operator + 1..]
         .trim()
         .replace(',', ".")
         .parse::<f64>()
         .ok()
         .filter(|n| n.is_finite() && n.abs() <= 1e9)
         .ok_or("Введите конечное число без единиц.")?;
-    let key = query.trim().trim_matches(['[', ']']);
+    let key = input[..operator].trim();
     if key.is_empty() {
         return Err("Укажите код или название датчика.".into());
     }
+    // Brackets delimit a displayed code but can also be part of a sensor name.
+    let code_key = key
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(key);
+    let name = key.to_lowercase();
     let mut found = BTreeMap::new();
     for m in series {
         let id = code(&m.name, &m.unit);
-        if key.eq_ignore_ascii_case(&id) || key.to_lowercase() == m.name.to_lowercase() {
+        if code_key.eq_ignore_ascii_case(&id) || name == m.name.to_lowercase() {
             found.insert((&m.name, &m.unit), m);
         }
     }
@@ -282,6 +285,22 @@ mod tests {
             assert!(parse(bad, &series).is_err())
         }
     }
+    #[test]
+    fn thresholds_preserve_brackets_and_arrows_in_sensor_names() {
+        let mut metric = sample(45.0);
+        metric.name = "Батарея BAT [1]".into();
+        let id = code(&metric.name, &metric.unit);
+        let series = [metric];
+        for key in ["Батарея BAT [1]", &format!("[{id}]")] {
+            let limit = parse(&format!("{key} < 50"), &series).unwrap();
+            assert_eq!(limit.name, series[0].name);
+            assert!(limit.triggered(45.0));
+        }
+        let mut sensor = sample(45.0);
+        sensor.name = "CPU -> FAN".into();
+        assert!(parse("CPU -> FAN < 50", &[sensor]).unwrap().triggered(45.0));
+    }
+
     #[test]
     fn history_export_is_ordered_and_does_not_publish_partial_data() {
         let dir =
