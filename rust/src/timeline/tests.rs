@@ -268,6 +268,22 @@ fn sparse_data_and_slow_providers_never_fabricate_matches() {
 }
 
 #[test]
+fn events_only_use_readings_completed_by_the_event_time() {
+    let a = series();
+    let report = |at: u64| {
+        let log = serde_json::json!({"unavailable":0,"events":[
+            {"at":START+at,"source":"Display","id":4101,"level":3,"app":null}
+        ]});
+        events::render(serde_json::from_value(log).unwrap(), &a, false)
+    };
+    assert!(report(2099).contains("рядом с замером 0"));
+    assert!(report(4099).contains("CPU 94.0%"));
+    assert!(report(4100).contains("CPU 20.0%"));
+    assert!(report(14_000).contains("рядом с замером 1"));
+    assert!(report(14_001).contains("рядом с замером 0"));
+}
+
+#[test]
 fn events_filter_provider_and_correlate_only_prior_samples() {
     let log = serde_json::json!({"unavailable":1,"events":[
         {"at":START+2500,"source":"Application Error","id":1000,"level":2,"app":"demo.exe"},

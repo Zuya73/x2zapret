@@ -88,7 +88,12 @@ pub(super) fn render(mut log: Log, archive: &Archive, whea: bool) -> String {
             event.id
         );
         if let Some(row) = archive.samples.iter().rev().find(|row| {
-            row.at <= event.at && event.at - row.at <= 10_000 && row.usable_for_matching()
+            // The recorder timestamps the start of polling, before reading the sensors.
+            event
+                .at
+                .checked_sub(row.at)
+                .is_some_and(|age| (row.elapsed..=10_000).contains(&age))
+                && row.usable_for_matching()
         }) {
             nearby += 1;
             let _ = writeln!(
