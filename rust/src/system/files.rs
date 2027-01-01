@@ -471,12 +471,14 @@ fn quarantine(review: &mut Review, input: &str, ctx: &Context) -> Report {
             review.held.push(Some((item, path)));
             Ok(())
         })();
-        failed |= result.is_err();
-        output.push_str(&format!(
-            "\n{} · {}",
-            i + 1,
-            result.err().unwrap_or_else(|| "перенесён".into())
-        ));
+        let status = match result {
+            Ok(()) => format!("перенесён · номер для возврата {}", review.held.len()),
+            Err(error) => {
+                failed = true;
+                error
+            }
+        };
+        output.push_str(&format!("\nСтрока {} · {status}", i + 1));
     }
     review.listed.clear();
     if failed { Err(output) } else { Ok(output) }
@@ -484,27 +486,59 @@ fn quarantine(review: &mut Review, input: &str, ctx: &Context) -> Report {
 
 fn restore(review: &mut Review, input: &str, ctx: &Context) -> Report {
     let selected = numbers(input)?;
-    if selected
-        .iter()
-        .any(|n| review.held.get(*n).and_then(Option::as_ref).is_none())
-    {
-        return Err("Выберите номер из карантина текущего сеанса.".into());
-    }
-    let mut output = String::new();
+    // Catch known conflicts before moving any file. The actual move still
+    // checks the destination again in case it changed during verification.
+    let mut destinations = BTreeSet::new();
+    let mut plan = Vec::new();
     for i in selected {
         check(ctx)?;
-        if let Some((original, stored)) = &review.held[i] {
-            let held = Candidate {
-                path: stored.clone(),
-                ..original.clone()
-            };
-            folder(original.path.parent().ok_or("Нет исходной папки.")?, true)?;
-            fingerprint(&held, ctx)?;
-            check(ctx)?;
-            move_new(stored, &original.path)?;
-            output.push_str(&format!("Возвращено: {}\n", original.path.display()));
-            review.held[i] = None;
+        let (original, stored) = review
+            .held
+            .get(i)
+            .and_then(Option::as_ref)
+            .ok_or("Выберите номер из карантина текущего сеанса.")?;
+        folder(original.path.parent().ok_or("Нет исходной папки.")?, true)?;
+        if !destinations.insert(&original.path) {
+            return Err(format!(
+                "Выбраны несколько версий файла {}. Выберите одну.",
+                original.path.display()
+            ));
         }
+        if original.path.try_exists().map_err(io)? {
+            return Err(format!(
+                "Номер {} · путь уже занят · {}",
+                i + 1,
+                original.path.display()
+            ));
+        }
+        let held = Candidate {
+            path: stored.clone(),
+            ..original.clone()
+        };
+        validate(&held)?;
+        plan.push((i, held, original.path.clone()));
+    }
+    let mut output = String::new();
+    for (i, held, target) in plan {
+        let result = (|| -> Result<(), String> {
+            check(ctx)?;
+            fingerprint(&held, ctx)?;
+            folder(target.parent().ok_or("Нет исходной папки.")?, true)?;
+            check(ctx)?;
+            move_new(&held.path, &target)
+        })();
+        if let Err(error) = result {
+            if output.is_empty() && ctx.cancelled() {
+                return Err(error);
+            }
+            return Err(format!(
+                "{output}Не удалось вернуть №{} · {} · {error}",
+                i + 1,
+                target.display()
+            ));
+        }
+        output.push_str(&format!("Возвращено: {}\n", target.display()));
+        review.held[i] = None;
     }
     Ok(output)
 }
@@ -600,6 +634,43 @@ mod tests {
         assert!(restore(&mut review, "1", &ctx).is_err())
     }
     #[test]
+    fn quarantine_reports_the_restore_number_instead_of_reusing_the_scan_index() {
+        let (_dir, ctx, mut review) = fixture();
+        let selected = review.listed[1].path.clone();
+        let report = quarantine(&mut review, "2", &ctx).unwrap();
+        assert!(
+            report.contains("Строка 2 · перенесён · номер для возврата 1"),
+            "{report}"
+        );
+        restore(&mut review, "1", &ctx).unwrap();
+        assert_eq!(fs::read(selected).unwrap(), b"abcd");
+    }
+
+    fn held_pair() -> (Temp, Context, Review) {
+        let (dir, ctx, mut review) = fixture();
+        fs::write(dir.0.join("third"), b"abcd").unwrap();
+        scan("duplicates", "scan", &dir.0, &mut review, &ctx).unwrap();
+        quarantine(&mut review, "1,2", &ctx).unwrap();
+        (dir, ctx, review)
+    }
+
+    #[test]
+    fn occupied_second_destination_does_not_partially_restore_the_batch() {
+        let (_dir, ctx, mut review) = held_pair();
+        let first = review.held[0].as_ref().unwrap().0.path.clone();
+        let second = review.held[1].as_ref().unwrap().0.path.clone();
+        fs::write(&second, b"keep").unwrap();
+        let error = restore(&mut review, "1,2", &ctx).unwrap_err();
+        assert!(!first.exists(), "{error}");
+        assert_eq!(fs::read(&second).unwrap(), b"keep");
+        assert!(review.held.iter().all(Option::is_some));
+        fs::remove_file(&second).unwrap();
+        restore(&mut review, "1,2", &ctx).unwrap();
+        assert_eq!(fs::read(first).unwrap(), b"abcd");
+        assert_eq!(fs::read(second).unwrap(), b"abcd");
+    }
+
+    #[test]
     fn rechecks_the_retained_copy_even_when_timestamp_is_unchanged() {
         let (_dir, ctx, mut review) = fixture();
         let original = review.listed[0].path.clone();
@@ -632,6 +703,26 @@ mod tests {
             .unwrap();
         assert!(restore(&mut review, "1", &ctx).is_err());
         assert!(path.exists() && !original.path.exists());
+    }
+
+    #[test]
+    fn late_fingerprint_failure_reports_the_file_already_restored() {
+        let (_dir, ctx, mut review) = held_pair();
+        let first = review.held[0].as_ref().unwrap().0.path.clone();
+        let (second, stored) = review.held[1].clone().unwrap();
+        fs::write(&stored, b"xxxx").unwrap();
+        File::options()
+            .write(true)
+            .open(&stored)
+            .unwrap()
+            .set_modified(second.modified)
+            .unwrap();
+        let error = restore(&mut review, "1,2", &ctx).unwrap_err();
+        assert!(error.contains(&format!("Возвращено: {}", first.display())));
+        assert!(error.contains("Не удалось вернуть №2"));
+        assert_eq!(fs::read(first).unwrap(), b"abcd");
+        assert!(review.held[0].is_none() && review.held[1].is_some());
+        assert!(stored.exists() && !second.path.exists());
     }
     #[test]
     fn old_temporary_files_only_and_cancel_before_scan() {
