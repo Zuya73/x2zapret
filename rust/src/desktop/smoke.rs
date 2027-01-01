@@ -509,6 +509,8 @@ impl App {
         }
         self.handle(Cmd::Star("pc"))?;
         self.goto("lists");
+        set(self.report, "\u{feff}draft.example.org");
+        self.handle(Cmd::Save)?;
         set(self.report, "example.org");
         self.handle(Cmd::Save)?;
         self.goto("lists");

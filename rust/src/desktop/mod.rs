@@ -186,6 +186,11 @@ fn toggle(list: &mut Vec<String>, id: &str) {
         list.push(id.into())
     }
 }
+fn same_list(saved: &str, on_disk: &str) -> bool {
+    // Pasted text can leave a BOM in the editor even after a successful save.
+    let normalize = |text: &str| text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    normalize(saved) == normalize(on_disk)
+}
 fn get(field: HWND) -> String {
     unsafe {
         let mut buf = vec![0; GetWindowTextLengthW(field) as usize + 1];
@@ -496,10 +501,11 @@ impl App {
                         self.data.join("lists").join(settings::LISTS[self.list]),
                     )
                     .map_err(err)?;
-                    if self.edited_list.as_ref().is_none_or(|old| {
-                        old.replace("\r\n", "\n")
-                            != on_disk.trim_start_matches('\u{feff}').replace("\r\n", "\n")
-                    }) {
+                    if self
+                        .edited_list
+                        .as_ref()
+                        .is_none_or(|old| !same_list(old, &on_disk))
+                    {
                         return Err("Список изменился на диске. Скопируйте свои правки и откройте его заново.".into());
                     }
                     settings::validate_list(self.list, &s)?;
@@ -617,3 +623,18 @@ impl App {
     }
 }
 pub use shell::start;
+
+#[cfg(test)]
+mod tests {
+    use super::same_list;
+
+    #[test]
+    fn pasted_bom_does_not_cause_a_false_save_conflict() {
+        let pasted = "\u{feff}example.org\r\n# test";
+        assert!(same_list(pasted, pasted));
+        assert!(same_list(pasted, "example.org\n# test"));
+        assert!(same_list("example.org\n# test", pasted));
+        assert!(!same_list(pasted, "\u{feff}other.example.org\n# test"));
+        assert!(!same_list(pasted, "example.org\n# edited"));
+    }
+}
