@@ -1,5 +1,5 @@
 use super::*;
-use crate::live::frames::fields;
+use crate::live::frames::{fields, number};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -135,14 +135,6 @@ pub(super) fn analyze(text: &str, offset: i64, archive: &Archive, ctx: &Context)
         index("ProcessID"),
         index("SwapChainAddress"),
     ];
-    let number = |text: &str| {
-        let v = text.trim();
-        if sep == ';' && v.contains(',') {
-            v.replace(',', ".").parse::<f64>().ok()
-        } else {
-            v.parse::<f64>().ok()
-        }
-    };
     let mut groups = BTreeMap::<[Cow<'_, str>; 3], Stream>::new();
     let first_at = archive.samples[0].at.saturating_sub(MATCH_MS);
     let mut ignored = 0;

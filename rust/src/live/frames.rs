@@ -73,6 +73,16 @@ pub(crate) fn fields(line: &str, sep: char) -> Result<Vec<Cow<'_, str>>, String>
     Ok(row)
 }
 
+// After splitting the row, a decimal comma can also come from a quoted CSV field.
+pub(crate) fn number(cell: &str) -> Option<f64> {
+    let value = cell.trim();
+    if value.contains(',') {
+        value.replace(',', ".").parse().ok()
+    } else {
+        value.parse().ok()
+    }
+}
+
 pub(super) fn parse(text: &str, ctx: &Context) -> Report {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let first = lines.next().ok_or("Пустая таблица.")?;
@@ -105,17 +115,7 @@ pub(super) fn parse(text: &str, ctx: &Context) -> Report {
             skipped += 1;
             continue;
         }
-        let value = cells[duration].trim();
-        let value = if sep == ';' && value.contains(',') {
-            Cow::Owned(value.replace(',', "."))
-        } else {
-            Cow::Borrowed(value)
-        };
-        let Some(ms) = value
-            .parse::<f64>()
-            .ok()
-            .filter(|n| (0.001..=60_000.0).contains(n))
-        else {
+        let Some(ms) = number(&cells[duration]).filter(|n| (0.001..=60_000.0).contains(n)) else {
             skipped += 1;
             continue;
         };
@@ -213,6 +213,13 @@ mod tests {
                 .unwrap()
                 .contains("FPS 62.5")
         );
+    }
+    #[test]
+    fn quoted_decimal_commas_do_not_drop_frames_or_merge_columns() {
+        let csv = "Application,FrameTime\ngame.exe,\"16,5\"\ngame.exe,23.5\ngame.exe,10,5";
+        let s = parse(csv, &context()).unwrap();
+        assert!(s.contains("2 кадров · средний FPS 50.0"));
+        assert!(s.contains("пропущено строк 1"));
     }
     #[test]
     fn slowest_frames_are_time_weighted() {

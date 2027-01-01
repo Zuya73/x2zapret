@@ -154,6 +154,13 @@ fn frames_are_time_aligned_and_do_not_mix_swap_chains() {
 }
 
 #[test]
+fn quoted_decimal_commas_align_frame_time_and_duration() {
+    let csv = "TimeInSeconds,FrameTime\n\"2,25\",\"52,5\"";
+    let s = frames::analyze(csv, 0, &series(), &context()).unwrap();
+    assert!(s.contains("52.5 мс · кадр +2.25 с · замер +2.00 с"));
+}
+
+#[test]
 fn old_presentmon_semicolon_decimal_comma_and_signed_offset() {
     let ctx = context();
     let csv = "TimeInSeconds;MsBetweenPresents\n8,5;52,5\n2,0;NaN";
