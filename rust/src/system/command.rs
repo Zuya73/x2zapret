@@ -31,12 +31,24 @@ pub(crate) fn system(name: &str) -> Result<Command, String> {
     c.current_dir(&dir);
     Ok(c)
 }
-fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<std::io::Result<Vec<u8>>> {
+const OUTPUT_LIMIT: u64 = 4 * 1024 * 1024;
+const TOO_LARGE: &str = "Вывод команды превышает 4 МиБ. Неполный отчёт не показан.";
+enum Capture {
+    Text(String),
+    TooLarge,
+}
+
+fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<std::io::Result<Capture>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
-        (&mut pipe).take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
-        std::io::copy(&mut pipe, &mut std::io::sink())?;
-        Ok(bytes)
+        (&mut pipe).take(OUTPUT_LIMIT).read_to_end(&mut bytes)?;
+        // Keep draining so the child can exit, but never decode a partial
+        // character or hand truncated JSON/XML to a caller.
+        if std::io::copy(&mut pipe, &mut std::io::sink())? > 0 {
+            Ok(Capture::TooLarge)
+        } else {
+            Ok(Capture::Text(decode(bytes)))
+        }
     })
 }
 #[cfg(windows)]
@@ -124,30 +136,36 @@ pub(super) fn execute(cmd: &mut Command, ctx: &Context, timeout: u64, changing: 
         }
         thread::sleep(Duration::from_millis(100));
     };
-    let read = |handle: thread::JoinHandle<std::io::Result<Vec<u8>>>| -> Report {
-        let data = handle
+    let read = |handle: thread::JoinHandle<std::io::Result<Capture>>| {
+        handle
             .join()
             .map_err(|_| "Не удалось прочитать вывод.")?
-            .map_err(io)?;
-        Ok(decode(data))
+            .map_err(io)
     };
-    let output = read(stdout)?;
-    let error = read(stderr)?;
-    if !status.success() {
-        if status.code() == Some(3010) && changing {
-            return Ok("Изменения применены. Перезагрузите компьютер вручную.".into());
-        }
-        return Err(format!(
-            "Код Windows {}. {}",
-            status.code().unwrap_or(-1),
-            if error.is_empty() { output } else { error }
-        ));
+    command_report(status.code(), changing, read(stdout)?, read(stderr)?)
+}
+
+fn command_report(code: Option<i32>, changing: bool, output: Capture, error: Capture) -> Report {
+    if code == Some(3010) && changing {
+        return Ok("Изменения применены. Перезагрузите компьютер вручную.".into());
     }
-    Ok(if output.is_empty() {
-        "Команда завершена с кодом 0.".into()
-    } else {
-        output
-    })
+    if code != Some(0) {
+        let detail = match error {
+            Capture::Text(s) if s.is_empty() => output,
+            other => other,
+        };
+        let message = match detail {
+            Capture::Text(s) => s,
+            Capture::TooLarge => TOO_LARGE.into(),
+        };
+        return Err(format!("Код Windows {}. {message}", code.unwrap_or(-1)));
+    }
+    match output {
+        Capture::Text(s) if s.is_empty() => Ok("Команда завершена с кодом 0.".into()),
+        Capture::Text(s) => Ok(s),
+        Capture::TooLarge if changing => Ok(format!("Команда завершена с кодом 0. {TOO_LARGE}")),
+        Capture::TooLarge => Err(TOO_LARGE.into()),
+    }
 }
 
 pub(crate) fn ps(script: &str, action: &str, input: &str, changing: bool, ctx: &Context) -> Report {
@@ -195,6 +213,45 @@ fn command_output_encodings() {
         assert_eq!(decode(raw), text.trim());
         assert_eq!(decode(text.as_bytes().to_vec()), text.trim());
     }
+}
+
+#[test]
+fn capture_limit_preserves_exact_output_and_command_status() {
+    use Capture::{Text, TooLarge};
+    let at_limit = std::io::repeat(b'x').take(OUTPUT_LIMIT);
+    let captured = drain(at_limit).join().unwrap().unwrap();
+    assert!(matches!(captured, Text(s) if s.len() as u64 == OUTPUT_LIMIT));
+    let success = command_report(Some(0), true, TooLarge, Text(String::new())).unwrap();
+    assert!(success.contains("кодом 0") && success.contains(TOO_LARGE));
+    assert!(
+        command_report(Some(3010), true, TooLarge, TooLarge)
+            .unwrap()
+            .contains("Перезагрузите")
+    );
+    let failure = command_report(Some(5), false, TooLarge, Text("ошибка".into())).unwrap_err();
+    assert_eq!(failure, "Код Windows 5. ошибка");
+    let error = command_report(Some(6), false, Text(String::new()), TooLarge).unwrap_err();
+    assert!(error.contains("Windows 6") && error.contains(TOO_LARGE));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn oversized_query_never_returns_a_partial_report() {
+    let ctx = Context {
+        data: Default::default(),
+        bundle: Default::default(),
+        cancel: Default::default(),
+        confirmed: false,
+    };
+    // The UTF-8 bytes of the final character straddle the capture limit.
+    let result = ps(
+        "[Console]::Write(('x' * 4194303) + 'Я')",
+        "test",
+        "",
+        false,
+        &ctx,
+    );
+    assert!(matches!(result, Err(message) if message.contains("4 МиБ")));
 }
 
 // Parse only. No script is executed, including those for shutdown, the registry and repairs.
